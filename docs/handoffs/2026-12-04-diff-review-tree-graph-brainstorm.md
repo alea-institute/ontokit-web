@@ -1,12 +1,12 @@
 ---
-topic: Diff review inside Tree and Graph views (ce-brainstorm, in progress)
+topic: Diff review inside Tree and Graph views (ce-brainstorm complete)
 ---
 # Handoff: diff review inside Tree and Graph (brainstorm)
 
 ## State
-- ce-brainstorm running; tier Deep (feature), visual. Brainstorm only, no implementation.
+- ce-brainstorm complete; owner confirmed the synthesis 2026-12-04. Requirements-only plan: `docs/plans/2026-12-04-1059-feat-diff-review-tree-graph-plan.md`.
 - Sketch page (Claude Artifact, private): https://claude.ai/artifact/3xfqmAhfy6tkADUJzC9cMc
-- Picks put to the owner, one at a time: 1 tree shape (rec: changed branches only, toggle to full); 2 detail pane (rec: inline in usual sections); 3 review controls (rec: one top bar in Tree and Graph); 4 large drafts (rec: bulk by filter, spot-check in tree).
+- Owner chose the recommended option on all four picks: 1 tree shape (rec: changed branches only, toggle to full); 2 detail pane (rec: inline in usual sections); 3 review controls (rec: one top bar in Tree and Graph); 4 large drafts (rec: bulk by filter, spot-check in tree).
 - Carried forward, not re-asked (owner, 2026-12-04): per-change accept/reject with bulk by filter; AI draft arrives as a draft branch; accept builds a clean PR of accepted changes; AI revisions arrive as proposals; filters for change type, language, origin. Graph reach from owner's words: parents (lineage to roots), siblings and children on demand.
 
 ## Verified findings
@@ -18,4 +18,4 @@ topic: Diff review inside Tree and Graph views (ce-brainstorm, in progress)
 - FOLIO Explorer Entity Graph: hand-written SVG + ELK layered top-down, all ancestors to roots, subClassOf solid blue, seeAlso dashed purple, no edge text labels, single server call.
 
 ## Next
-- Collect the four picks, then write `docs/plans/<date>-feat-diff-review-tree-graph-plan.md` (requirements-only unified plan) and present the ce-brainstorm handoff.
+- Run `ce-doc-review` (adversarial) on the plan, then `ce-plan` to enrich it in place. Graph repair (R1-R3) is the first shippable unit.
