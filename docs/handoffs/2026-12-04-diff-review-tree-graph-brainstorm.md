@@ -1,21 +1,24 @@
 ---
-topic: Diff review inside Tree and Graph views (ce-brainstorm complete)
+topic: Diff review inside Tree and Graph views (ce-plan complete)
 ---
-# Handoff: diff review inside Tree and Graph (brainstorm)
+# Handoff: diff review inside Tree and Graph
 
 ## State
-- ce-brainstorm complete; owner confirmed the synthesis 2026-12-04. Requirements-only plan: `docs/plans/2026-12-04-1059-feat-diff-review-tree-graph-plan.md`.
+- ce-brainstorm and ce-plan complete on 2026-12-04. The plan is implementation-ready: `docs/plans/2026-12-04-1059-feat-diff-review-tree-graph-plan.md` (Product Contract R1-R25, KTD1-KTD13, units U1-U12, Verification Contract, Definition of Done).
+- Document review ran on the enriched plan (coherence, feasibility, scope-guardian, design-lens, security-lens, adversarial, plus a cross-model pass): 17 fixes applied; 1 proposed fix recorded under the plan's "Deferred / Open Questions" (the graph diff should also load the base-side neighbourhood so removed child classes appear as ghosts).
 - Sketch page (Claude Artifact, private): https://claude.ai/artifact/3xfqmAhfy6tkADUJzC9cMc
-- Owner chose the recommended option on all four picks: 1 tree shape (rec: changed branches only, toggle to full); 2 detail pane (rec: inline in usual sections); 3 review controls (rec: one top bar in Tree and Graph); 4 large drafts (rec: bulk by filter, spot-check in tree).
-- Carried forward, not re-asked (owner, 2026-12-04): per-change accept/reject with bulk by filter; AI draft arrives as a draft branch; accept builds a clean PR of accepted changes; AI revisions arrive as proposals; filters for change type, language, origin. Graph reach from owner's words: parents (lineage to roots), siblings and children on demand.
+- Owner decisions (2026-12-04) live in the plan's Key Decisions with session-settled labels; do not re-ask them.
 
-## Verified findings
-- Production Graph view: web calls `GET /api/v1/projects/{id}/ontology/graph/{iri}?ancestors_depth=5...`; production API answers 404; panel shows "0 nodes, 0 edges" with no error (Playwright run 2026-12-04, anonymous, FOLIO "Area of Law").
-- API branch `drain/1120-diff-generative` serves the graph at `/ontology/classes/graph` instead; web branch `entity-graph-pr` calls that path; `upstream-queue/entity-graph` and siblings call `/ontology/graph/{iri}`. Repair = align route + error state; separate first unit.
-- main's graph (0.3.0) is a client-side BFS that is blank without a session (`lib/hooks/useGraphData.ts` accessToken guard) and fans out up to ~150 requests.
-- Compare API (ontokit-api PR #89, `docs/api/compare.md`): 17 change types; translations and synonyms are `label_*` with language/property; no per-entity or per-subtree counts and no entity-IRI filter, so tree roll-ups need API work or client aggregation; `depends_on` ties changes to an `entity_added`.
-- Tree markers exist on `drain/1120-integration` (`EntityTreeNode.tsx` CHANGE_MARKERS) fed by a 7-day event window, not base-vs-head compare; no roll-ups.
-- FOLIO Explorer Entity Graph: hand-written SVG + ELK layered top-down, all ancestors to roots, subClassOf solid blue, seeAlso dashed purple, no edge text labels, single server call.
+## Delivery shape
+- PR1 (web): U1 graph repair, already in flight on `fix/graph-view-route-1204` from `drain/1120-integration`.
+- PR2 (ontokit-api, base `claude/compare-review-1204-reviewed` @ 5dda8f7b): U2 then U4 then U3 in one worktree; U5 in parallel, then U6.
+- PR3 (web, base `claude/compare-review-1204-reviewed`, PR #94's head): U7 starts at once against the plan's contracts; U8; then U9, U10, U11 in parallel (U11 after the branch merges U1's branch); U12 runs on the home box with a browser. PR3 merges only after PR2 deploys.
+
+## Verified facts that shaped the plan
+- PR #94 is not an ancestor of `drain/1120-integration` (checked 2026-12-04), so the web review units base on PR #94's head (KTD1).
+- `fix/graph-view-route-1204` was not visible on origin at planning time.
+- Production Graph view calls `/ontology/graph/{iri}` and gets 404; the API serves `/ontology/classes/graph` on `drain/1120-diff-generative`.
+- The API's `change_id` hashes the change's content, and the `entity_added` id hashes only the declaration; hence the dependency fingerprint in KTD7.
 
 ## Next
-- Run `ce-doc-review` (adversarial) on the plan, then `ce-plan` to enrich it in place. Graph repair (R1-R3) is the first shippable unit.
+- The orchestrating session dispatches the units. Implementation has not started; do not start ce-work from this handoff without that dispatch.
