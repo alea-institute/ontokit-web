@@ -216,10 +216,11 @@ describe("OntologyNode", () => {
     );
   });
 
-  it("sets aria-label without expand hint for regular nodes", () => {
-    render(<OntologyNode {...makeProps({ nodeType: "class" })} />);
-    const btn = screen.getByRole("button");
-    expect(btn.getAttribute("aria-label")).toBe("TestClass");
+  it("names a regular node by its visible label and child count, with no expand hint", () => {
+    render(<OntologyNode {...makeProps({ nodeType: "class", childCount: 2 })} />);
+    // No aria-label: the name comes from the card's own text, so it always contains what a sighted user reads.
+    const btn = screen.getByRole("button", { name: "TestClass 2 children" });
+    expect(btn.hasAttribute("aria-label")).toBe(false);
   });
 
   it("marks a class that needs a parent, in words and in its accessible name", () => {
