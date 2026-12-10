@@ -81,6 +81,11 @@ export async function getEntityGraph(
   }
 
   const { nodes, edges } = parsed.data;
+  const nodeIds = new Set(nodes.map(node => node.id));
+  if (edges.some(({ source, target }) => !nodeIds.has(source) || !nodeIds.has(target))) {
+    throw new Error("Invalid graph response");
+  }
+
   return {
     nodes: nodes.map(node => ({
       id: node.id,
