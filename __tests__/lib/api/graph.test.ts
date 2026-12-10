@@ -63,6 +63,23 @@ describe("getEntityGraph", () => {
     ]);
   });
 
+  it("accepts an edge that references a returned external node by ID", async () => {
+    const externalId = "external-node";
+    fetcher.mockResolvedValueOnce(Response.json({
+      ...body,
+      nodes: [
+        ...body.nodes,
+        { id: externalId, iri: "https://external.example.test/Related", label: "Related", node_type: "external" },
+      ],
+      edges: [{ id: "see", source: focus, target: externalId, edge_type: "seeAlso" }],
+    }));
+
+    await expect(getEntityGraph("project", focus)).resolves.toMatchObject({
+      nodes: expect.arrayContaining([{ id: externalId, label: "Related", nodeType: "external" }]),
+      edges: [{ id: "see", source: focus, target: externalId, edgeType: "seeAlso" }],
+    });
+  });
+
   it("tries the legacy route once when the current route returns 404", async () => {
     fetcher
       .mockResolvedValueOnce(Response.json({ detail: "Not Found" }, { status: 404 }))
@@ -106,6 +123,16 @@ describe("getEntityGraph", () => {
     () => Response.json({ ...body, nodes: [{ id: focus, label: "Focus", node_type: "unknown" }] }),
   ])("rejects a malformed success response without falling back (case %#)", async makeResponse => {
     fetcher.mockResolvedValueOnce(makeResponse());
+    await expect(getEntityGraph("project", focus)).rejects.toThrow("Invalid graph response");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["source", "target"])("rejects a missing edge %s without falling back", async endpoint => {
+    fetcher.mockResolvedValueOnce(Response.json({
+      ...body,
+      edges: [...body.edges, { ...body.edges[0], id: "invalid", [endpoint]: "missing-node" }],
+    }));
+
     await expect(getEntityGraph("project", focus)).rejects.toThrow("Invalid graph response");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
