@@ -74,8 +74,11 @@ async function section(name = 'Team Members') { return within((await screen.find
 async function memberMenu() { const ui = await section(); await ui.findByText('Target Admin'); fireEvent.click(ui.getByRole('button', { name: '' })); return ui; }
 async function selectMember() {
   const ui = await section(); fireEvent.click(ui.getByRole('button', { name: 'Add Member' }));
-  fireEvent.change(ui.getByPlaceholderText('Search by name, username, or email...'), { target: { value: 'Target' } });
-  fireEvent.mouseDown(await ui.findByRole('option', { name: /Target Admin/ })); return ui;
+  const search = ui.getByRole('combobox', { name: 'Search by name, username, or email' });
+  fireEvent.change(search, { target: { value: 'Target' } });
+  const listbox = await ui.findByRole('listbox', { name: 'Member search results' });
+  fireEvent.mouseDown(within(listbox).getByRole('option', { name: /Target Admin/ }));
+  return ui;
 }
 const writes = (h: ReturnType<typeof mount>, suffix: string) => h.fetcher.mock.calls.filter(([url, init]) => new URL(String(url)).pathname.endsWith(suffix) && init?.method === 'POST');
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); navigation.push.mockClear(); });
@@ -104,7 +107,9 @@ describe('settings membership and join decisions through real UI and HTTP', () =
   });
 
   it('searches users and adds an admin, updating shared member and project caches', async () => {
-    const h = mount(); const ui = await selectMember(); fireEvent.change(ui.getByRole('combobox'), { target: { value: 'admin' } });
+    const h = mount(); const ui = await selectMember();
+    const roleSelect = ui.getByRole('option', { name: 'Admin' }).closest('select')!;
+    fireEvent.change(roleSelect, { target: { value: 'admin' } });
     fireEvent.click(ui.getByRole('button', { name: 'Add' })); await screen.findByText('Member added successfully');
     expect(JSON.parse(String(writes(h, '/members')[0][1]?.body))).toEqual({ user_id: 'admin', role: 'admin' });
     expect(h.client.getQueryData(projectQueryKeys.detail('project', true))).toMatchObject({ member_count: 1 });
@@ -114,9 +119,9 @@ describe('settings membership and join decisions through real UI and HTTP', () =
 
   it.each(['clear button', 'edit query'])('clears a selected member with %s before a new selection', async action => {
     const h = mount(); const ui = await selectMember();
-    const search = ui.getByPlaceholderText('Search by name, username, or email...') as HTMLInputElement;
+    const search = ui.getByRole('combobox', { name: 'Search by name, username, or email' });
     expect((ui.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(false);
-    if (action === 'clear button') fireEvent.click(within(search.parentElement!).getByRole('button'));
+    if (action === 'clear button') fireEvent.click(ui.getByRole('button', { name: 'Clear member search' }));
     else fireEvent.change(search, { target: { value: 'Someone else' } });
     expect((ui.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(ui.getByRole('button', { name: 'Add' }));
