@@ -48,12 +48,21 @@ describe.each([
   ["index", createIndexWebSocket, "ontology/index-ws"],
   ["lint", createLintWebSocket, "lint/ws"],
   ["quality", createQualityWebSocket, "quality/ws"],
-] as const)("%s WebSocket fallback", (_name, createWebSocket, endpoint) => {
+] as const)("%s WebSocket URL", (_name, createWebSocket, endpoint) => {
   it.each([
-    ["https://api.example.com:8443/base", "wss://api.example.com:8443/base"],
-    ["http://localhost:8000", "ws://localhost:8000"],
-  ])("derives the scheme from %s and preserves the encoded token", (apiUrl, expectedUrl) => {
+    ["HTTPS base", "https://api.example.com:8443/base", "", "wss://api.example.com:8443/base"],
+    ["HTTP base", "http://localhost:8000", "", "ws://localhost:8000"],
+    ["HTTPS base with a trailing slash", "https://api.example.com:8443/base/", "", "wss://api.example.com:8443/base"],
+    ["HTTP base with a trailing slash", "http://localhost:8000/", "", "ws://localhost:8000"],
+    [
+      "explicit base with a trailing slash",
+      "https://api.example.com",
+      "wss://socket.example.com/base/",
+      "wss://socket.example.com/base",
+    ],
+  ])("joins the %s and encodes the token", (_case, apiUrl, wsUrl, expectedUrl) => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", apiUrl);
+    vi.stubEnv("NEXT_PUBLIC_WS_URL", wsUrl);
     const socketConstructor = vi.fn(function () { return {}; });
     vi.stubGlobal("WebSocket", socketConstructor);
 
