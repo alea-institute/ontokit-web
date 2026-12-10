@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useId } from "react";
 import { Search, X, Loader2, Check } from "lucide-react";
 import {
   userSettingsApi,
@@ -10,6 +10,7 @@ import { ApiError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
 const MAX_QUERY_LENGTH = 100;
+const SEARCH_LABEL = "Search by name, username, or email";
 const FORBIDDEN_MESSAGE = "Only project admins can search for people to add.";
 
 interface UserSearchInputProps {
@@ -38,11 +39,21 @@ export function UserSearchInput({
   const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(
     null
   );
+  const listboxId = useId();
+  const isListboxOpen = isOpen && results.length > 0;
+  const activeOption = isListboxOpen ? results[highlightIndex] : undefined;
+  const getOptionId = (userId: string) =>
+    `${listboxId}-option-${encodeURIComponent(userId)}`;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = useRef(0);
+
+  const closeDropdown = useCallback(() => {
+    setIsOpen(false);
+    setHighlightIndex(-1);
+  }, []);
 
   const cancelSearch = useCallback(() => {
     requestRef.current++;
@@ -55,7 +66,7 @@ export function UserSearchInput({
       if (request !== requestRef.current || disabled) return;
       if (searchQuery.length < 2) {
         setResults([]);
-        setIsOpen(false);
+        closeDropdown();
         return;
       }
 
@@ -75,7 +86,7 @@ export function UserSearchInput({
       } catch (err) {
         if (request !== requestRef.current) return;
         setResults([]);
-        setIsOpen(false);
+        closeDropdown();
         if (err instanceof ApiError && err.status === 403) {
           setNotice(FORBIDDEN_MESSAGE);
         }
@@ -83,7 +94,7 @@ export function UserSearchInput({
         if (request === requestRef.current) setIsLoading(false);
       }
     },
-    [token, projectId, disabled]
+    [token, projectId, disabled, closeDropdown]
   );
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -91,7 +102,7 @@ export function UserSearchInput({
     cancelSearch();
     const request = requestRef.current;
     setResults([]);
-    setIsOpen(false);
+    closeDropdown();
     setIsLoading(false);
     setNotice(null);
     setQuery(val);
@@ -112,7 +123,7 @@ export function UserSearchInput({
     setIsLoading(false);
     setSelectedUser(user);
     setQuery(user.display_name || user.username);
-    setIsOpen(false);
+    closeDropdown();
     setResults([]);
     onSelect(user.id);
   };
@@ -123,14 +134,14 @@ export function UserSearchInput({
     setQuery("");
     setSelectedUser(null);
     setResults([]);
-    setIsOpen(false);
     setNotice(null);
     onClear();
     inputRef.current?.focus();
+    closeDropdown();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!isOpen) return;
+    if (!isListboxOpen) return;
 
     switch (e.key) {
       case "ArrowDown":
@@ -145,12 +156,12 @@ export function UserSearchInput({
         break;
       case "Enter":
         e.preventDefault();
-        if (highlightIndex >= 0 && highlightIndex < results.length) {
-          handleSelect(results[highlightIndex]);
+        if (activeOption) {
+          handleSelect(activeOption);
         }
         break;
       case "Escape":
-        setIsOpen(false);
+        closeDropdown();
         break;
     }
   };
@@ -162,23 +173,23 @@ export function UserSearchInput({
         containerRef.current &&
         !containerRef.current.contains(e.target as Node)
       ) {
-        setIsOpen(false);
+        closeDropdown();
       }
     };
 
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  }, [closeDropdown]);
 
   // A credential or enabled-state change invalidates both queued and active work.
   useEffect(() => {
     cancelSearch();
     setResults([]);
-    setIsOpen(false);
+    closeDropdown();
     setIsLoading(false);
     setNotice(null);
     return cancelSearch;
-  }, [token, projectId, disabled, cancelSearch]);
+  }, [token, projectId, disabled, cancelSearch, closeDropdown]);
 
   const isSelected = !!value && !!selectedUser;
 
@@ -195,7 +206,15 @@ export function UserSearchInput({
         <input
           ref={inputRef}
           type="text"
-          placeholder="Search by name, username, or email..."
+          role="combobox"
+          aria-label={SEARCH_LABEL}
+          aria-autocomplete="list"
+          aria-expanded={isListboxOpen}
+          aria-controls={isListboxOpen ? listboxId : undefined}
+          aria-activedescendant={
+            activeOption ? getOptionId(activeOption.id) : undefined
+          }
+          placeholder={`${SEARCH_LABEL}...`}
           value={query}
           maxLength={MAX_QUERY_LENGTH}
           onChange={handleInputChange}
@@ -218,6 +237,7 @@ export function UserSearchInput({
         {(query || isSelected) && (
           <button
             type="button"
+            aria-label="Clear member search"
             onClick={handleClear}
             disabled={disabled}
             className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
@@ -249,11 +269,17 @@ export function UserSearchInput({
       )}
 
       {/* Dropdown */}
-      {isOpen && (
-        <ul className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800">
+      {isListboxOpen && (
+        <ul
+          id={listboxId}
+          role="listbox"
+          aria-label="Member search results"
+          className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-800"
+        >
           {results.map((user, index) => (
             <li
               key={user.id}
+              id={getOptionId(user.id)}
               role="option"
               aria-selected={highlightIndex === index}
               onMouseDown={(e) => {
