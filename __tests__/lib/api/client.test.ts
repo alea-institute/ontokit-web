@@ -473,6 +473,7 @@ describe("api.uploadWithProgress", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     globalThis.XMLHttpRequest = OriginalXHR;
   });
 
@@ -591,6 +592,7 @@ describe("api.uploadWithProgress", () => {
   });
 
   it("rejects with network error message when server is unreachable", async () => {
+    vi.useFakeTimers();
     // The error handler does a fetch probe to API_BASE
     mockFetch.mockRejectedValueOnce(new Error("network down"));
 
@@ -602,9 +604,11 @@ describe("api.uploadWithProgress", () => {
 
     await expect(promise).rejects.toThrow(ApiError);
     await expect(promise).rejects.toThrow("Could not reach the server");
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("rejects with server error message when server is reachable but CORS blocked", async () => {
+    vi.useFakeTimers();
     // Probe succeeds — server is reachable
     mockFetch.mockResolvedValueOnce({ ok: true });
 
@@ -616,6 +620,39 @@ describe("api.uploadWithProgress", () => {
 
     await expect(promise).rejects.toThrow(ApiError);
     await expect(promise).rejects.toThrow("server encountered an error");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("aborts a stalled HEAD probe and rejects the upload at the probe deadline", async () => {
+    vi.useFakeTimers();
+    mockFetch.mockImplementationOnce((_url: string, options: RequestInit) => {
+      const signal = options.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+
+    const onFulfilled = vi.fn();
+    const onRejected = vi.fn();
+    const promise = api.uploadWithProgress("/api/v1/upload", new FormData());
+    void promise.then(onFulfilled, onRejected);
+    MockXHR.instances[0].dispatchEvent("error");
+
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(onFulfilled).not.toHaveBeenCalled();
+    expect(onRejected).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onRejected).toHaveBeenCalledExactlyOnceWith(expect.any(ApiError));
+    expect(onRejected).toHaveBeenCalledWith(expect.objectContaining({
+      status: 0,
+      statusText: "Network Error",
+      message: expect.stringContaining("Could not reach the server"),
+    }));
+    expect(mockFetch).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
+      method: "HEAD",
+      signal: expect.objectContaining({ aborted: true }),
+    }));
   });
 
   it("rejects with timeout error", async () => {

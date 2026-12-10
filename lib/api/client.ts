@@ -270,6 +270,8 @@ interface UploadWithProgressOptions {
   onProgress?: (progress: UploadProgress) => void;
 }
 
+const UPLOAD_FAILURE_PROBE_TIMEOUT_MS = 2_000;
+
 /**
  * Upload a file with progress tracking using XMLHttpRequest
  */
@@ -332,12 +334,20 @@ function uploadFileWithProgress<T>(
       // XHR "error" fires for both true network failures and CORS-blocked
       // server errors (e.g. a 500 without CORS headers). Probe the API root
       // to distinguish the two cases so the user gets an actionable message.
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), UPLOAD_FAILURE_PROBE_TIMEOUT_MS);
       let serverReachable = false;
       try {
-        await fetch(`${API_BASE}/`, { method: "HEAD", mode: "cors" });
+        await fetch(`${API_BASE}/`, {
+          method: "HEAD",
+          mode: "cors",
+          signal: controller.signal,
+        });
         serverReachable = true;
       } catch {
-        // probe failed — server truly unreachable
+        // Treat a failed or timed-out probe as unreachable.
+      } finally {
+        clearTimeout(timeoutId);
       }
 
       reject(
