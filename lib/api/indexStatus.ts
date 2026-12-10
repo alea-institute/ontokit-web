@@ -15,6 +15,24 @@ export interface IndexWebSocketMessage {
   error?: string;
 }
 
+function isIndexWebSocketMessage(
+  value: unknown,
+  projectId: string,
+): value is IndexWebSocketMessage {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const { type, project_id, branch, entity_count, error } = value as Record<string, unknown>;
+  return (
+    (type === "index_started" || type === "index_complete" || type === "index_failed") &&
+    project_id === projectId &&
+    (branch === undefined || typeof branch === "string") &&
+    (entity_count === undefined || typeof entity_count === "number") &&
+    (error === undefined || typeof error === "string")
+  );
+}
+
 /**
  * Create a WebSocket connection for ontology index updates.
  */
@@ -35,8 +53,10 @@ export function createIndexWebSocket(
 
   ws.onmessage = (event) => {
     try {
-      const data = JSON.parse(event.data) as IndexWebSocketMessage;
-      onMessage(data);
+      const data: unknown = JSON.parse(event.data);
+      if (isIndexWebSocketMessage(data, projectId)) {
+        onMessage(data);
+      }
     } catch {
       console.error("Failed to parse index WebSocket message");
     }
