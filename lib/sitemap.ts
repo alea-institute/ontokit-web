@@ -17,6 +17,13 @@ const SITEMAP_PATH =
 
 /** Route prefixes excluded from the sitemap (auth-required or disallowed by robots.txt). */
 const DISALLOWED_PREFIXES = ["/api", "/auth", "/settings", "/projects/new"];
+const XML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&apos;",
+};
 
 /**
  * Scan the app/ directory for all page.tsx files and return the public static routes.
@@ -67,12 +74,7 @@ function buildLocationTag(url: string): string {
 }
 
 function escapeXmlText(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
+  return value.replace(/[&<>"']/g, (character) => XML_ESCAPES[character]);
 }
 
 function buildSitemapXml(entries: string[]): string {

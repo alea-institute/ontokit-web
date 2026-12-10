@@ -132,7 +132,7 @@ describe("generateSitemap", () => {
 
   it("round-trips generated project location and lastmod as XML text", async () => {
     const project = {
-      id: `model&<draft>"'`,
+      id: `model&<draft>"'&amp;`,
       updated_at: `2026-09-18<&>"'`,
     };
     mocks.readdirSync.mockReturnValue(["page.tsx"]);
@@ -143,7 +143,7 @@ describe("generateSitemap", () => {
     await generateSitemap();
 
     const xml: string = mocks.writeFile.mock.calls[0][1];
-    expect(xml).toContain("model&amp;&lt;draft&gt;&quot;&apos;");
+    expect(xml).toContain("model&amp;&lt;draft&gt;&quot;&apos;&amp;amp;");
     expect(xml).toContain("2026-09-18&lt;&amp;&gt;&quot;&apos;");
     const document = new DOMParser().parseFromString(xml, "application/xml");
     expect(document.querySelector("parsererror")).toBeNull();
