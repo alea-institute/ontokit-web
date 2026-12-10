@@ -111,14 +111,42 @@ describe("createIndexWebSocket", () => {
     expect(ws.url).not.toContain("?token=");
   });
 
-  it("calls onMessage with parsed JSON data on ws.onmessage", () => {
+  it.each([
+    ["null", null],
+    ["a primitive", "index_started"],
+    ["an array", [{ type: "index_started", project_id: "p1" }]],
+    ["a missing type", { project_id: "p1" }],
+    ["an unknown type", { type: "index_progress", project_id: "p1" }],
+    ["a missing project ID", { type: "index_started" }],
+    ["a non-string project ID", { type: "index_started", project_id: 1 }],
+    ["a different project ID", { type: "index_started", project_id: "p2" }],
+    ["a non-string branch", { type: "index_started", project_id: "p1", branch: null }],
+    ["a non-number count", { type: "index_complete", project_id: "p1", entity_count: "0" }],
+    ["a non-string error", { type: "index_failed", project_id: "p1", error: false }],
+  ])("ignores well-formed JSON with %s", (_description, frame) => {
     const onMessage = vi.fn();
     const ws = createIndexWebSocket("p1", onMessage);
 
-    const msg = { type: "index_started", project_id: "p1" };
-    ws.onmessage!({ data: JSON.stringify(msg) } as MessageEvent);
+    ws.onmessage!({ data: JSON.stringify(frame) } as MessageEvent);
 
-    expect(onMessage).toHaveBeenCalledWith(msg);
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it("forwards valid index events after ignoring a frame on the same socket", () => {
+    const onMessage = vi.fn();
+    const ws = createIndexWebSocket("p1", onMessage);
+    const messages = [
+      { type: "index_started", project_id: "p1" },
+      { type: "index_complete", project_id: "p1", branch: "main", entity_count: 0 },
+      { type: "index_failed", project_id: "p1", error: "Indexing failed" },
+    ];
+
+    ws.onmessage!({ data: "null" } as MessageEvent);
+    for (const message of messages) {
+      ws.onmessage!({ data: JSON.stringify(message) } as MessageEvent);
+    }
+
+    expect(onMessage.mock.calls).toEqual(messages.map((message) => [message]));
   });
 
   it("handles JSON parse error in onmessage gracefully", () => {
