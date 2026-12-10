@@ -96,8 +96,9 @@ export function distinctChangeFilterValues<T extends string>(values: readonly T[
   return [...new Set(values)].filter((value) => sanitizeChangeFilterText(value));
 }
 
-function sanitizeChangeCursor(cursor: string | null | undefined) {
-  return boundedText(cursor || undefined, MAX_CURSOR_LENGTH);
+function sanitizeChangeCursor(cursor: unknown) {
+  if (typeof cursor !== "string" || cursor.length === 0) return undefined;
+  return boundedText(cursor, MAX_CURSOR_LENGTH);
 }
 
 export function isChangeOrigin(value: string): value is ChangeOrigin {
