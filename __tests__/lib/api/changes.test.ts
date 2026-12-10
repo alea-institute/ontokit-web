@@ -5,6 +5,11 @@ import { changesApi, type EntityChange, type OriginChangeEvent } from "@/lib/api
 describe("changesApi", () => {
   beforeEach(resetFetch);
 
+  const malformedCursors = [
+    { kind: "an array", cursor: ["next"] },
+    { kind: "an object", cursor: { length: 1 } },
+  ];
+
   it("serializes the feed window, repeated filters and an opaque cursor", async () => {
     mockOk({ items: [], next_cursor: null });
 
@@ -31,6 +36,40 @@ describe("changesApi", () => {
       ["limit", "25"], ["cursor", "next+/="],
     ]);
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
+  });
+
+  it.each(malformedCursors)("normalizes $kind from the feed to a null cursor", async ({ cursor }) => {
+    mockOk({ items: [], next_cursor: cursor });
+
+    expect((await changesApi.list("project-1")).next_cursor).toBeNull();
+  });
+
+  it.each(malformedCursors)("omits $kind from the outgoing cursor parameter", async ({ cursor }) => {
+    mockOk({ items: [], next_cursor: null });
+
+    // Simulate an untyped caller passing malformed runtime data.
+    await changesApi.list("project-1", undefined, { cursor: cursor as unknown as string });
+
+    expect(new URL(mockFetch.mock.calls[0][0]).searchParams.has("cursor")).toBe(false);
+  });
+
+  it("round-trips an opaque cursor into the next request", async () => {
+    const cursor = "next+/=";
+    mockOk({ items: [], next_cursor: cursor });
+    mockOk({ items: [], next_cursor: null });
+
+    const page = await changesApi.list("project-1");
+    expect(page.next_cursor).toBe(cursor);
+    await changesApi.list("project-1", undefined, { cursor: page.next_cursor ?? undefined });
+
+    expect(new URL(mockFetch.mock.calls[1][0]).searchParams.getAll("cursor")).toEqual([cursor]);
+  });
+
+  it.each([4096, 4097])("enforces the feed cursor limit for a %i-character response", async (length) => {
+    const cursor = "c".repeat(length);
+    mockOk({ items: [], next_cursor: cursor });
+
+    expect((await changesApi.list("project-1")).next_cursor).toBe(length === 4096 ? cursor : null);
   });
 
   it("types nullable event metadata and the actor ID that redacted readers receive as null", () => {
