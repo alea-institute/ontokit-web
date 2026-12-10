@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { ApiError } from "@/lib/api/client";
 import { projectApi, type Project } from "@/lib/api/projects";
 
@@ -214,7 +214,7 @@ describe("projectApi", () => {
     });
   });
 
-  // --- import (without progress) ---
+  // --- import ---
 
   describe("import", () => {
     it("calls POST /api/v1/projects/import with FormData", async () => {
@@ -243,6 +243,83 @@ describe("projectApi", () => {
       expect(options.headers.get("Authorization")).toBe("Bearer tok");
     });
 
+    describe.each(["fetch", "XHR"] as const)("%s receipts", (transport) => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
+      function mockResponse(body: string, status = 200, statusText = "OK") {
+        if (transport === "fetch") {
+          mockFetch.mockResolvedValueOnce({
+            ok: status >= 200 && status < 300,
+            status,
+            statusText,
+            text: () => Promise.resolve(body),
+          });
+          return;
+        }
+
+        const xhr = XMLHttpRequest.prototype;
+        vi.spyOn(xhr, "status", "get").mockReturnValue(status);
+        vi.spyOn(xhr, "statusText", "get").mockReturnValue(statusText);
+        vi.spyOn(xhr, "responseText", "get").mockReturnValue(body);
+        vi.spyOn(xhr, "send").mockImplementation(function (this: XMLHttpRequest) {
+          this.upload.dispatchEvent(new ProgressEvent("load"));
+          this.dispatchEvent(new ProgressEvent("load"));
+        });
+      }
+
+      function importProject(onProgress = vi.fn()) {
+        const file = new File(["content"], "ontology.ttl", { type: "text/turtle" });
+        return projectApi.import(
+          { file, is_public: true },
+          "tok",
+          transport === "XHR" ? onProgress : undefined,
+        );
+      }
+
+      it.each([
+        ["an empty body", ""],
+        ["malformed JSON", "{"],
+        ["a null payload", "null"],
+        ["a missing project ID", "{}"],
+        ["a non-string project ID", '{"id":42}'],
+        ["an empty project ID", '{"id":""}'],
+        ["a whitespace-only project ID", '{"id":"  "}'],
+      ])("rejects %s with an ApiError", async (_scenario, body) => {
+        mockResponse(body);
+
+        const result = importProject();
+        await expect(result).rejects.toThrow(ApiError);
+        await expect(result).rejects.toThrow(/project ID/i);
+      });
+
+      it("returns the receipt intact and reports progress when requested", async () => {
+        const receipt = { id: "p1", name: "Imported", file_path: "/tmp/ont.ttl" };
+        mockResponse(JSON.stringify(receipt), 201, "Created");
+        const onProgress = vi.fn();
+
+        await expect(importProject(onProgress)).resolves.toEqual(receipt);
+        if (transport === "XHR") {
+          expect(onProgress).toHaveBeenCalledWith({
+            loaded: 100,
+            total: 100,
+            percentage: 100,
+            phase: "processing",
+          });
+        }
+      });
+
+      it("preserves an HTTP error from the upload", async () => {
+        mockResponse("Unsupported ontology format", 415, "Unsupported Media Type");
+
+        await expect(importProject()).rejects.toMatchObject({
+          name: "ApiError",
+          status: 415,
+          message: "Unsupported ontology format",
+        });
+      });
+    });
   });
 
   // --- scanGitHubRepoFiles ---

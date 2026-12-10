@@ -2,7 +2,7 @@
  * Projects API client
  */
 
-import { api, type UploadProgress } from "./client";
+import { ApiError, api, type UploadProgress } from "./client";
 
 // Types
 export type ProjectRole = "owner" | "admin" | "editor" | "suggester" | "viewer";
@@ -213,7 +213,7 @@ export const projectApi = {
    * @param token - Access token
    * @param onProgress - Optional progress callback for upload tracking
    */
-  import: (
+  import: async (
     data: ProjectImportData,
     token: string,
     onProgress?: (progress: UploadProgress) => void
@@ -228,21 +228,29 @@ export const projectApi = {
       formData.append("description", data.description);
     }
 
-    // Use progress-enabled upload if callback provided
-    if (onProgress) {
-      return api.uploadWithProgress<ProjectImportResponse>(
-        "/api/v1/projects/import",
-        formData,
-        {
-          headers: { Authorization: `Bearer ${token}` },
+    const endpoint = "/api/v1/projects/import";
+    const headers = { Authorization: `Bearer ${token}` };
+    const receipt = onProgress
+      ? await api.uploadWithProgress<ProjectImportResponse | undefined>(endpoint, formData, {
+          headers,
           onProgress,
-        }
+        })
+      : await api.upload<ProjectImportResponse | undefined>(endpoint, formData, { headers })
+          .catch((error: unknown) => {
+            // The fetch helper rejects malformed JSON. XHR resolves it as undefined.
+            if (error instanceof SyntaxError) return undefined;
+            throw error;
+          });
+
+    if (typeof receipt?.id !== "string" || !receipt.id.trim()) {
+      throw new ApiError(
+        502,
+        "Invalid Import Receipt",
+        "The import response is missing a valid project ID."
       );
     }
 
-    return api.upload<ProjectImportResponse>("/api/v1/projects/import", formData, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    return receipt;
   },
 
   /**
