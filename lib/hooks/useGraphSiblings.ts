@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { projectOntologyApi } from "@/lib/api/client";
 import type { SiblingEntry } from "@/lib/graph/lineage";
 
@@ -15,35 +15,42 @@ interface UseGraphSiblingsOptions {
 }
 
 /**
- * Children of the focus class's parents, one tree request per parent. The
- * list includes the focus itself; `buildGraphView` filters it out. A failed
- * request only costs that parent's siblings.
+ * Children of the focus class's parents, returned in parent order as each
+ * request succeeds. The list includes the focus, which `buildGraphView` filters out.
  */
 export function useGraphSiblings({ projectId, parentIris, accessToken, branch }: UseGraphSiblingsOptions): SiblingEntry[] {
-  const [loaded, setLoaded] = useState<{ key: string; entries: SiblingEntry[] }>({ key: "", entries: [] });
   const parentsKey = parentIris.slice(0, MAX_PARENTS).join("\n");
-  const key = `${projectId}\n${branch ?? ""}\n${parentsKey}`;
+  const request = useMemo(
+    () => ({ projectId, accessToken, branch, parentsKey }),
+    [projectId, accessToken, branch, parentsKey],
+  );
+  const [loaded, setLoaded] = useState<{ request: typeof request; entries: SiblingEntry[] }>();
 
   useEffect(() => {
+    const { projectId, accessToken, branch, parentsKey } = request;
     if (!parentsKey) return;
     let cancelled = false;
-    const parents = parentsKey.split("\n");
-    Promise.allSettled(parents.map(parent => projectOntologyApi.getClassChildren(projectId, parent, accessToken, branch)))
-      .then(results => {
-        if (cancelled) return;
-        const entries: SiblingEntry[] = [];
-        results.forEach((result, index) => {
-          if (result.status !== "fulfilled") return;
-          for (const node of result.value.nodes ?? []) {
-            entries.push({ id: node.iri, label: node.label, parentId: parents[index], childCount: node.child_count, deprecated: node.deprecated });
-          }
-        });
-        setLoaded({ key, entries });
-      });
-    return () => { cancelled = true; };
-  }, [projectId, accessToken, branch, parentsKey, key]);
+    const entriesByParent: SiblingEntry[][] = [];
 
-  return parentsKey && loaded.key === key ? loaded.entries : EMPTY;
+    parentsKey.split("\n").forEach(async (parent, index) => {
+      const response = await projectOntologyApi.getClassChildren(projectId, parent, accessToken, branch)
+        .catch(() => undefined);
+      if (cancelled || !response) return;
+
+      entriesByParent[index] = (response.nodes ?? []).map(node => ({
+        id: node.iri,
+        label: node.label,
+        parentId: parent,
+        childCount: node.child_count,
+        deprecated: node.deprecated,
+      }));
+      setLoaded({ request, entries: entriesByParent.flat() });
+    });
+
+    return () => { cancelled = true; };
+  }, [request]);
+
+  return loaded?.request === request ? loaded.entries : EMPTY;
 }
 
 const EMPTY: SiblingEntry[] = [];
