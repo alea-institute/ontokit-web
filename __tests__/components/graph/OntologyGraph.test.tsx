@@ -160,6 +160,30 @@ describe("OntologyGraph", () => {
     expect(screen.queryByText(/resolved/)).toBeNull();
   });
 
+  // --- Phone options sheet ---
+
+  it("offers the graph options behind a labelled toggle that reports its state", () => {
+    render(<OntologyGraph {...defaultProps} />);
+    const toggle = screen.getByRole("button", { name: /^Graph options/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const sheet = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(sheet?.contains(screen.getByLabelText("Reset graph"))).toBe(true);
+    expect(sheet?.className).toContain("max-md:hidden");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(sheet?.className).not.toContain("max-md:hidden");
+    expect(screen.getByTestId("graph-controls").dataset.sheet).toBe("open");
+  });
+
+  it("offers a close button beside the options only when the caller gives one", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<OntologyGraph {...defaultProps} />);
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    rerender(<OntologyGraph {...defaultProps} onClose={onClose} closeLabel="Details" />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   // --- Layout direction toggle ---
 
   it("defaults to Top-Down layout", () => {

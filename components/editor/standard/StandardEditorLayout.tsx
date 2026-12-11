@@ -326,6 +326,11 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
   const showGraph = reviewView ? reviewView === "graph" : ownShowGraph;
   const graphPaneRef = useRef<HTMLDivElement>(null);
   usePhoneGraphHeight(graphPaneRef, !!reviewView && showGraph);
+  // A phone browsing the graph gives it the screen: scroll the project header away.
+  useEffect(() => {
+    if (reviewView || !ownShowGraph || !isSinglePaneViewport()) return;
+    graphPaneRef.current?.scrollIntoView?.({ block: "start" });
+  }, [reviewView, ownShowGraph]);
   const setShowGraph = useCallback((show: boolean) => {
     if (!reviewView) setOwnShowGraph(show);
     else if (show !== (reviewView === "graph")) guardReviewNavigation(() => onReviewViewChange?.(show ? "graph" : "tree"));
@@ -801,12 +806,15 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
         {showGraph && (
           // Phones drop the fixed-height chain, but React Flow needs a definite
           // height: fill the viewport below the sticky header (4rem) and the
-          // sticky Back bar (~3.25rem). In review a phone gives the canvas what
-          // the screen has left above the docked sheet's one-line peek.
-          <div ref={graphPaneRef} data-testid="graph-pane" className={cn("flex h-full flex-col max-md:min-h-80", reviewView ? "min-w-0 max-md:h-[var(--review-graph-h,60dvh)] md:max-lg:h-3/5 lg:flex-1" : "max-md:h-[calc(100dvh-7.25rem)]")}>
-            {/* In review the bar's Tree, Graph, and List switch owns the view. */}
+          // sticky Back bar (~3.25rem); opening the graph scrolls the project
+          // header away (scroll-margin keeps the pane clear of the sticky rows).
+          // In review a phone gives the canvas what the screen has left above
+          // the docked sheet's one-line peek.
+          <div ref={graphPaneRef} data-testid="graph-pane" className={cn("flex h-full flex-col max-md:min-h-80", reviewView ? "min-w-0 max-md:h-[var(--review-graph-h,60dvh)] md:max-lg:h-3/5 lg:flex-1" : "max-md:h-[calc(100dvh-7.25rem)] max-md:scroll-mt-[7.25rem]")}>
+            {/* In review the bar's Tree, Graph, and List switch owns the view. On a phone
+                the graph's own bar under the canvas carries "Details". */}
             {!reviewView && (
-            <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-1.5 dark:border-slate-700">
+            <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-1.5 max-md:hidden dark:border-slate-700">
               <button
                 onClick={() => setShowGraph(false)}
                 className="flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700"
@@ -829,6 +837,8 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
                 labelHints={treeLabelHints}
                 // Clicking a node refocuses the graph; "Back to Details" leaves it.
                 onNavigateToClass={navigateToNode}
+                onClose={reviewView ? undefined : () => setShowGraph(false)}
+                closeLabel="Details"
               />
             </div>
           </div>

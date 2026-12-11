@@ -196,3 +196,17 @@ body {
 .collab-cursor-label {
   @apply absolute -top-5 left-0 px-1.5 py-0.5 text-xs text-white rounded-sm whitespace-nowrap;
 }
+
+/* Graph zoom controls: React Flow draws 26px buttons; a thumb needs 44px on a phone.
+   Unlayered, so it outranks the library's own unlayered stylesheet by specificity. */
+@media (width < 48rem) {
+  .graph-touch-controls .react-flow__controls-button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .graph-touch-controls .react-flow__controls-button svg {
+    max-width: 1rem;
+    max-height: 1rem;
+  }
+}
