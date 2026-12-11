@@ -22,6 +22,7 @@ import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { useToast } from "@/lib/context/ToastContext";
 import { useProject, derivePermissions } from "@/lib/hooks/useProject";
+import { useRouteCapabilities } from "@/lib/hooks/useRouteCapabilities";
 import { isClientAuthDisabled, shouldShowAuthUI } from "@/lib/auth-mode";
 import type { OntologySourceEditorRef } from "@/components/editor/OntologySourceEditor";
 
@@ -34,6 +35,7 @@ export default function ProjectViewerPage() {
 
   // Project data from shared React Query cache
   const { project, isRetiredRedirecting, isLoading, error, errorKind } = useProject(projectId, session?.accessToken);
+  const routes = useRouteCapabilities();
   const { canManage, hasOntology } = derivePermissions(project, session?.accessToken);
   // Project settings need a token for every read and action, so auth-disabled
   // mode never links there, even when the API reports an owner role.
@@ -115,18 +117,22 @@ export default function ProjectViewerPage() {
               <div className="flex items-center gap-2">
                 <DemoProjectLink sourceProjectId={projectId} />
                 <ShareButton projectId={projectId} />
-                <Link
-                  href={`/projects/${projectId}/changes`}
-                  className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-primary-400"
-                >
-                  Changes
-                </Link>
-                <Link
-                  href={`/projects/${projectId}/compare`}
-                  className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-primary-400"
-                >
-                  Compare
-                </Link>
+                {routes.changes && (
+                  <Link
+                    href={`/projects/${projectId}/changes`}
+                    className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-primary-400"
+                  >
+                    Changes
+                  </Link>
+                )}
+                {routes.compare && (
+                  <Link
+                    href={`/projects/${projectId}/compare`}
+                    className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-white dark:focus-visible:ring-primary-400"
+                  >
+                    Compare
+                  </Link>
+                )}
                 <Link href={`/projects/${projectId}/dashboard`}>
                   <Button variant="ghost" size="sm" title="Project dashboard" className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white">
                     <LayoutDashboard className="h-4 w-4" />
@@ -194,6 +200,7 @@ function ViewerContent({
   const { defaultBranch, isLoading: isBranchLoading } = useBranch();
   const resolvedBranch = isBranchLoading ? undefined : defaultBranch;
 
+  const routes = useRouteCapabilities();
   const viewer = useProjectViewer({
     projectId,
     accessToken,
@@ -316,18 +323,22 @@ function ViewerContent({
                 selectedIri={selectedIri}
                 selectedLabel={selectedNodeFallback?.label}
               />
-              <Link
-                href={`/projects/${projectId}/changes`}
-                className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 max-md:h-11 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white dark:focus-visible:ring-primary-400"
-              >
-                Changes
-              </Link>
-              <Link
-                href={`/projects/${projectId}/compare`}
-                className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 max-md:h-11 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white dark:focus-visible:ring-primary-400"
-              >
-                Compare
-              </Link>
+              {routes.changes && (
+                <Link
+                  href={`/projects/${projectId}/changes`}
+                  className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 max-md:h-11 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white dark:focus-visible:ring-primary-400"
+                >
+                  Changes
+                </Link>
+              )}
+              {routes.compare && (
+                <Link
+                  href={`/projects/${projectId}/compare`}
+                  className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 max-md:h-11 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white dark:focus-visible:ring-primary-400"
+                >
+                  Compare
+                </Link>
+              )}
 
               {/* Dashboard link */}
               <Link href={`/projects/${projectId}/dashboard`} aria-label="Project dashboard">
