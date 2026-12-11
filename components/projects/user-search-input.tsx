@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 const MAX_QUERY_LENGTH = 100;
 const DEFAULT_RETRY_SECONDS = 5;
 const MAX_RETRY_SECONDS = 60;
+const MAX_AUTO_RETRIES = 3;
+const RATE_LIMITED_MESSAGE = "Search is still rate limited. Edit your search to try again.";
 const FORBIDDEN_MESSAGE = "Only project admins can search for people to add.";
 
 interface UserSearchInputProps {
@@ -46,9 +48,11 @@ export function UserSearchInput({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = useRef(0);
   const blockedUntilRef = useRef(0);
+  const retryCountRef = useRef(0);
 
   const cancelSearch = useCallback(() => {
     requestRef.current++;
+    retryCountRef.current = 0;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = null;
   }, []);
@@ -79,6 +83,7 @@ export function UserSearchInput({
           10
         );
         if (request !== requestRef.current) return;
+        retryCountRef.current = 0;
         setResults(response.items);
         setIsOpen(response.items.length > 0);
         setHighlightIndex(-1);
@@ -89,14 +94,23 @@ export function UserSearchInput({
         if (err instanceof ApiError && err.status === 403) {
           setNotice(FORBIDDEN_MESSAGE);
         } else if (err instanceof ApiError && err.status === 429) {
+          // Without a readable Retry-After (older API), back off 5, 10, 20... seconds.
+          const attempt = retryCountRef.current;
+          const fallbackSeconds = DEFAULT_RETRY_SECONDS * 2 ** attempt;
           const seconds = Math.min(
-            Math.max(err.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS, 1),
+            Math.max(err.retryAfterSeconds ?? fallbackSeconds, 1),
             MAX_RETRY_SECONDS
           );
           blockedUntilRef.current = Date.now() + seconds * 1000;
-          setNotice(`Too many searches. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`);
-          // Retry once the limit lifts, if the query is still current.
-          debounceRef.current = setTimeout(() => doSearch(searchQuery, request), seconds * 1000);
+          if (attempt >= MAX_AUTO_RETRIES) {
+            // Stop retrying automatically; the next keystroke starts a fresh search.
+            setNotice(RATE_LIMITED_MESSAGE);
+          } else {
+            retryCountRef.current = attempt + 1;
+            setNotice(`Too many searches. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`);
+            // Retry once the limit lifts, if the query is still current.
+            debounceRef.current = setTimeout(() => doSearch(searchQuery, request), seconds * 1000);
+          }
         }
       } finally {
         if (request === requestRef.current) setIsLoading(false);

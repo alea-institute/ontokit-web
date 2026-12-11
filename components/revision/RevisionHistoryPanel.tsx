@@ -1,5 +1,6 @@
 "use client";
 
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useCallback, useEffect, useState } from "react";
 import { revisionsApi, type RevisionCommit } from "@/lib/api/revisions";
 import { cn } from "@/lib/utils";
@@ -213,7 +214,7 @@ export function RevisionHistoryPanel({
                           {commit.is_merge && commit.merged_branch && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 px-1.5 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-900/30 dark:text-purple-300">
                               <GitMerge className="h-2.5 w-2.5" />
-                              {commit.merged_branch}
+                              {branchDisplayName(commit.merged_branch)}
                             </span>
                           )}
 

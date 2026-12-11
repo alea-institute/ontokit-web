@@ -35,6 +35,12 @@ function makePR(overrides: Partial<PullRequest> = {}): PullRequest {
 }
 
 describe("PRListItem", () => {
+  it("shows a neutral label instead of a raw suggestion branch name", () => {
+    render(<PRListItem pr={makePR({ source_branch: "suggest/user-abc123/draft" })} projectId="proj-1" />);
+    expect(screen.queryByText(/user-abc123/)).toBeNull();
+    expect(screen.getByText(/^Suggestion branch /)).toBeDefined();
+  });
+
   it("renders the PR title", () => {
     render(<PRListItem pr={makePR()} projectId="proj-1" />);
     expect(screen.getByText("Add Person class")).toBeDefined();

@@ -1,5 +1,6 @@
 "use client";
 
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { type PullRequest } from "@/lib/api/pullRequests";
 import { cn } from "@/lib/utils";
 import {
@@ -104,9 +105,9 @@ export function PRListItem({ pr, projectId, className }: PRListItemProps) {
 
           {/* Branch info */}
           <div className="mt-1 text-sm text-slate-500">
-            <span className="font-mono text-xs">{pr.source_branch}</span>
+            <span className="font-mono text-xs">{branchDisplayName(pr.source_branch)}</span>
             <span className="mx-2">into</span>
-            <span className="font-mono text-xs">{pr.target_branch}</span>
+            <span className="font-mono text-xs">{branchDisplayName(pr.target_branch)}</span>
           </div>
 
           {/* Meta info */}
