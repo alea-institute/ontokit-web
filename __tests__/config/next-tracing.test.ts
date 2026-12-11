@@ -7,7 +7,8 @@ describe("next.config production trace", () => {
     for (const tree of ["./ui-tests/**", "./e2e/**", "./docs/**"]) expect(excludes).toContain(tree);
   });
 
-  it("never excludes app/, which the sitemap scans at run time", () => {
+  it("names the app/ pages the sitemap scans at run time", () => {
+    expect(nextConfig.outputFileTracingIncludes?.["/api/sitemap"]).toContain("./app/**/page.tsx");
     const excludes = nextConfig.outputFileTracingExcludes?.["*"] ?? [];
     expect(excludes.some((glob) => glob.startsWith("./app") || glob === "./**")).toBe(false);
   });
