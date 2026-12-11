@@ -31,6 +31,7 @@ import { changeSummary, countLabel, describeFilters } from "@/lib/compare/format
 import { loadMoveAdjustment, loadMoveClosureIds } from "@/lib/compare/decisionUnits";
 import {
   cascadeOfError,
+  cascadeOverturns,
   cascadeRefused,
   invalidOrphanParent,
   orphanAnnouncement,
@@ -493,6 +494,14 @@ export function useReviewSession({
     const options: DecisionWriteOptions | undefined = confirmed?.preview.reverses_rejections.length || orphan
       ? { ...(confirmed?.preview.reverses_rejections.length ? { reverse_rejections: true } : {}), ...policyOptions(orphan) }
       : undefined;
+    if (orphan?.policy === "reject_descendants" && orphan.overwrite && prompt) {
+      // The API takes no expected count for a cascade overwrite, so check here: count again right before
+      // the write, and if more acceptances would be overturned than the dialog showed, ask again.
+      const fresh = await backend.previewDecisions(target, request);
+      if (cascadeOverturns(fresh.cascade) !== cascadeOverturns(prompt.cascade) && fresh.orphans?.length) {
+        return hold(fresh.orphans, fresh, { again: "overturns", cascade: fresh.cascade });
+      }
+    }
     let result: DecisionResult;
     try {
       result = await backend.setDecisions(target, [mark], options);

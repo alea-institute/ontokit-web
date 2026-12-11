@@ -7,10 +7,7 @@ import { changeId } from "./changeId";
  * values come from a real ontology.
  */
 
-export const COMPARE_DEMO_PROJECT_ID = "compare-demo";
-export const COMPARE_DEMO_LARGE_PROJECT_ID = "compare-demo-large";
-/** The demo ontology plus a draft-added class with children, for the "children left without a parent" flow. */
-export const COMPARE_DEMO_ORPHANS_PROJECT_ID = "compare-demo-orphans";
+export { COMPARE_DEMO_PROJECT_ID, COMPARE_DEMO_LARGE_PROJECT_ID, COMPARE_DEMO_ORPHANS_PROJECT_ID } from "./demoProjects";
 export const COMPARE_DEMO_BASE = "main";
 export const COMPARE_DEMO_HEAD = "ai-draft/enrichment-2026-12-04";
 export const COMPARE_DEMO_BATCH = "enrich-2026-12-04";

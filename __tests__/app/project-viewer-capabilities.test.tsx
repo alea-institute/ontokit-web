@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { viewerState, sessionState } = vi.hoisted(() => ({
+const { viewerState, sessionState, routeState } = vi.hoisted(() => ({
+  routeState: { compare: true, changes: true },
   viewerState: {
     canSuggest: true,
   },
@@ -31,6 +32,10 @@ vi.mock("@/lib/hooks/useProject", () => ({
     errorKind: null,
   }),
   derivePermissions: () => ({ canManage: false, hasOntology: true }),
+}));
+
+vi.mock("@/lib/hooks/useRouteCapabilities", () => ({
+  useRouteCapabilities: () => routeState,
 }));
 
 vi.mock("@/lib/hooks/useTrustCapabilities", () => ({
@@ -103,6 +108,8 @@ import ProjectViewerPage from "@/app/projects/[id]/page";
 describe("Project viewer capability affordances", () => {
   beforeEach(() => {
     viewerState.canSuggest = true;
+    routeState.compare = true;
+    routeState.changes = true;
     sessionState.data = null;
     sessionState.status = "unauthenticated";
     vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "disabled");
@@ -123,5 +130,22 @@ describe("Project viewer capability affordances", () => {
     render(<ProjectViewerPage />);
 
     expect(screen.getByRole("link", { name: "Try demo marker" })).toBeDefined();
+  });
+
+  it("shows the Changes and Compare links when the API has those routes", () => {
+    render(<ProjectViewerPage />);
+
+    expect(screen.getAllByRole("link", { name: "Changes" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Compare" }).length).toBeGreaterThan(0);
+  });
+
+  it("hides the Changes and Compare links when the API lacks those routes", () => {
+    routeState.compare = false;
+    routeState.changes = false;
+
+    render(<ProjectViewerPage />);
+
+    expect(screen.queryByRole("link", { name: "Changes" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Compare" })).toBeNull();
   });
 });
