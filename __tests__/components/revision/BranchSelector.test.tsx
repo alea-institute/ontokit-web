@@ -528,6 +528,34 @@ describe("formatSyncTime", () => {
     expect(screen.getByText("Last synced 3d ago")).toBeDefined();
   });
 
+  describe("a requested branch the list never names", () => {
+    beforeEach(() => { vi.mocked(mockBranchState.refreshBranches).mockClear(); });
+
+    it("refreshes the loaded list once, then reports Branch not found instead of waiting forever", async () => {
+      render(<BranchSelector lockedReason="Exit review to switch branches" requestedBranch="ai-draft/missing" />);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe("Branch not found: ai-draft/missing");
+      expect(mockBranchState.refreshBranches).toHaveBeenCalledTimes(1);
+      expect(mockSwitchBranch).not.toHaveBeenCalled();
+    });
+
+    it("waits while the list is still loading", async () => {
+      mockBranchState = { ...mockBranchState, isLoading: true };
+      render(<BranchSelector requestedBranch="ai-draft/missing" />);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(mockBranchState.refreshBranches).not.toHaveBeenCalled();
+    });
+
+    it("follows the branch when the refresh brings it in", async () => {
+      const { rerender } = render(<BranchSelector requestedBranch="ai-draft/new" />);
+      mockBranchState = { ...mockBranchState, branches: [...mockBranchState.branches, { ...mockBranchState.branches[1], name: "ai-draft/new" }] };
+      rerender(<BranchSelector requestedBranch="ai-draft/new" />);
+      await waitFor(() => expect(mockSwitchBranch).toHaveBeenCalledWith("ai-draft/new", { persist: false }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
   describe("locked during review", () => {
     it("stays focusable, names the reason, and opens no menu", async () => {
       const user = userEvent.setup();
