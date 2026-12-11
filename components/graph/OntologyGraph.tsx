@@ -15,7 +15,7 @@ import {
   type Position,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowDown, ArrowRight, ListFilter, LocateFixed, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ChevronUp, ListFilter, LocateFixed, RotateCcw } from "lucide-react";
 import { useReviewMode, type ReviewModeValue } from "@/components/review/ReviewModeProvider";
 import { useGraphChanges } from "@/lib/hooks/useGraphChanges";
 import { selectReviewGhost } from "@/lib/hooks/useReviewTree";
@@ -48,6 +48,10 @@ interface OntologyGraphProps {
   onViewChange?: (view: GraphViewOptions) => void;
   /** What to say when nothing is in focus, in place of "Pick a class". */
   emptyState?: { title: string; body: string };
+  /** Leave the graph. On a phone the sheet under the canvas offers it, next to the graph options. */
+  onClose?: () => void;
+  /** The close button's words, such as "Details". */
+  closeLabel?: string;
 }
 
 interface BandData {
@@ -95,7 +99,8 @@ function GraphKey({ edgeTypes: present, nodeChanges = [], edgeChanges = [], filt
     <div
       aria-label="Key"
       role="group"
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+      // The key follows the canvas; on a phone it sits in the options sheet with the toolbar.
+      className="order-last flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 max-md:py-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
     >
       {present.map(type => (
         <span key={type} className="flex items-center gap-1.5">
@@ -173,7 +178,7 @@ function ViewSwitch({ label, count, checked, onChange }: {
       disabled={count === 0}
       onClick={() => onChange(!checked)}
       className={cn(
-        "group flex items-center gap-2 rounded-sm px-2 py-1 text-xs font-medium transition-colors",
+        "group flex items-center gap-2 rounded-sm px-2 py-1 text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
         "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700",
         "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary-500",
         "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
@@ -308,6 +313,8 @@ function GraphPanel({
   view: controlledView,
   onViewChange,
   emptyState,
+  onClose,
+  closeLabel = "Back",
   source,
   reviewing,
 }: OntologyGraphProps & { source: GraphSource; reviewing?: GraphReviewing }) {
@@ -317,6 +324,12 @@ function GraphPanel({
   const flowRef = useRef<ReactFlowInstance<Node, Edge> | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const descriptionId = useId();
+  const controlsId = useId();
+  // Phones browse with the canvas first: the toolbar and the key wait in a sheet under it.
+  // Review keeps its own phone layout, with the selected class docked under the graph.
+  const phoneSheet = !reviewing;
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const controlsToggle = useRef<HTMLButtonElement | null>(null);
   const [flowReady, setFlowReady] = useState(false);
   const [direction, setDirection] = useState<GraphDirection>("TB");
   const [localView, setLocalView] = useState<GraphViewOptions>(DEFAULT_GRAPH_VIEW);
@@ -502,10 +515,62 @@ function GraphPanel({
   const presentEdgeChanges = EDGE_CHANGE_ORDER.filter(change => graphView.edges.some(e => e.change === change));
   const { counts } = graphView;
 
+  const layoutName = direction === "TB" ? "Top-Down" : "Left-Right";
+  const closeControls = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || !controlsOpen || !controlsToggle.current?.offsetParent) return;
+    event.stopPropagation();
+    setControlsOpen(false);
+    controlsToggle.current.focus();
+  };
+
   return (
     <div className="relative flex h-full flex-col">
+      {/* Graph controls: a toolbar above the canvas and a key below it on wider screens. On a
+          phone they wait in a sheet under the canvas, beside a thumb-height bar that opens it. */}
+      <div
+        data-testid="graph-controls"
+        data-sheet={phoneSheet ? (controlsOpen ? "open" : "closed") : undefined}
+        onKeyDown={phoneSheet ? closeControls : undefined}
+        className={phoneSheet ? "md:contents max-md:relative max-md:z-20 max-md:order-last" : "contents"}
+      >
+      {phoneSheet && (
+        <div className="flex min-h-[3.25rem] items-center gap-1 border-t border-slate-200 bg-white px-2 py-1 md:hidden dark:border-slate-700 dark:bg-slate-800">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-primary-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-400 dark:hover:bg-slate-700"
+            >
+              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+              {closeLabel}
+            </button>
+          )}
+          <button
+            ref={controlsToggle}
+            type="button"
+            aria-expanded={controlsOpen}
+            aria-controls={controlsId}
+            onClick={() => setControlsOpen(open => !open)}
+            className="ml-auto inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md border border-slate-200 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 aria-expanded:border-primary-300 aria-expanded:bg-primary-50 aria-expanded:text-primary-800 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700 dark:aria-expanded:border-primary-500/50 dark:aria-expanded:bg-primary-500/10 dark:aria-expanded:text-primary-200"
+          >
+            Graph options
+            <span className="truncate text-xs font-normal text-slate-500 tabular-nums dark:text-slate-400">
+              {graphView.nodes.length} nodes · {layoutName}
+            </span>
+            <ChevronUp aria-hidden="true" className={cn("h-4 w-4 shrink-0 motion-safe:transition-transform", controlsOpen && "rotate-180")} />
+          </button>
+        </div>
+      )}
+      <div
+        id={controlsId}
+        className={phoneSheet ? cn(
+          "md:contents",
+          "max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:flex max-md:max-h-[60dvh] max-md:flex-col max-md:overflow-y-auto max-md:overscroll-contain max-md:rounded-t-2xl max-md:border-t max-md:border-slate-200 max-md:bg-white max-md:pt-2 max-md:shadow-[0_-8px_24px_-12px_rgb(15_23_42/0.35)] dark:max-md:border-slate-700 dark:max-md:bg-slate-800",
+          !controlsOpen && "max-md:hidden",
+        ) : "contents"}
+      >
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-slate-200 bg-white px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-slate-200 bg-white px-3 py-1.5 max-md:border-b-0 dark:border-slate-700 dark:bg-slate-800">
         <ViewSwitch label="Siblings" count={counts.siblings} checked={viewOptions.siblings && counts.siblings > 0}
           onChange={on => setViewOptions({ ...viewOptions, siblings: on })} />
         <ViewSwitch label="Children" count={counts.children} checked={viewOptions.children && counts.children > 0}
@@ -514,7 +579,7 @@ function GraphPanel({
         <button
           onClick={toggleDirection}
           className={cn(
-            "flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors",
+            "flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
             "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700",
           )}
           aria-label={`${direction === "TB" ? "Top-Down" : "Left-Right"}. Switch to ${direction === "TB" ? "left-to-right" : "top-to-bottom"} layout`}
@@ -528,7 +593,7 @@ function GraphPanel({
         </button>
         <button
           onClick={resetGraph}
-          className="flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+          className="flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 max-md:min-h-11 max-md:text-sm dark:text-slate-200 dark:hover:bg-slate-700"
           aria-label="Reset graph"
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -540,6 +605,17 @@ function GraphPanel({
           {graphView.nodes.length} nodes, {graphView.edges.length} edges
           {resolvedCount > 0 && ` (${resolvedCount} resolved)`}
         </span>
+      </div>
+      <GraphKey
+        edgeTypes={presentEdgeTypes}
+        nodeChanges={presentNodeChanges}
+        edgeChanges={presentEdgeChanges}
+        filterNote={reviewing?.filterNote}
+        hasRoot={graphView.nodes.some(n => n.nodeType === "root")}
+        hasUnexplored={graphView.nodes.some(n => n.nodeType === "unexplored")}
+        hasExternal={graphView.nodes.some(n => n.nodeType === "external")}
+      />
+      </div>
       </div>
 
       {/* Graph */}
@@ -580,7 +656,13 @@ function GraphPanel({
         >
           <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
           {/* A fitted lineage is widest at its children, so in review the controls sit clear of that row. */}
-          <Controls showInteractive={false} showFitView={false} position={framesWhole ? "top-left" : "bottom-left"}>
+          <Controls
+            showInteractive={false}
+            showFitView={false}
+            position={framesWhole ? "top-left" : "bottom-left"}
+            // A thumb needs 44px targets on a phone.
+            className="graph-touch-controls"
+          >
             <button
               onClick={() => centerFocus(200)}
               className="react-flow__controls-button"
@@ -601,15 +683,7 @@ function GraphPanel({
         </ReactFlow>
       </div>
 
-      <GraphKey
-        edgeTypes={presentEdgeTypes}
-        nodeChanges={presentNodeChanges}
-        edgeChanges={presentEdgeChanges}
-        filterNote={reviewing?.filterNote}
-        hasRoot={graphView.nodes.some(n => n.nodeType === "root")}
-        hasUnexplored={graphView.nodes.some(n => n.nodeType === "unexplored")}
-        hasExternal={graphView.nodes.some(n => n.nodeType === "external")}
-      />
+
     </div>
   );
 }
