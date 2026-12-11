@@ -69,7 +69,7 @@ describe("useReviewSession: classes left without a parent", () => {
     await act(async () => { await result.current.decide(pick(await items(), "Sublease", "entity_added"), "rejected"); });
     await act(async () => { expect(await result.current.resolveOrphans({ policy: "reject_descendants" })).toMatchObject({ status: "saved", updated: 10 }); });
     expect(write).toHaveBeenCalledTimes(1);
-    expect(write.mock.calls[0][2]).toEqual({ orphan_policy: "reject_descendants" });
+    expect(write.mock.calls[0][2]).toEqual({ orphan_policy: "reject_descendants", expected_overturns: 0 });
     expect(result.current.orphanPrompt).toBeUndefined();
     expect(await rejectedCount()).toBe(10);
     expect(announced.at(-1)).toBe("Rejected 10 changes, including Commercial sublease and Residential sublease.");
@@ -129,7 +129,7 @@ describe("useReviewSession: classes left without a parent", () => {
     const write = vi.spyOn(backend, "setDecisions");
     await act(async () => { expect((await result.current.decide(pick(await items(), "Sublease", "entity_added"), "rejected")).status).toBe("saved"); });
     expect(result.current.orphanPrompt).toBeUndefined();
-    expect(write.mock.calls[0][2]).toEqual({ orphan_policy: "reject_descendants" });
+    expect(write.mock.calls[0][2]).toEqual({ orphan_policy: "reject_descendants", expected_overturns: 0 });
     expect(announced.at(-1)).toContain("Your saved choice for classes without a parent applied; 10 changes decided.");
 
     act(() => result.current.forgetOrphanPolicy());
@@ -264,7 +264,7 @@ describe("useReviewSession: classes left without a parent", () => {
     await act(async () => {
       expect(await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).toMatchObject({ status: "saved", updated: 10 });
     });
-    expect(write.mock.calls[0][2]).toEqual({ orphan_policy: "reject_descendants", overwrite: true });
+    expect(write.mock.calls[0][2]).toEqual({ orphan_policy: "reject_descendants", overwrite: true, expected_overturns: 2 });
     expect(pick(await items(), "Commercial sublease", "label_added").decision?.decision).toBe("rejected");
   });
 
@@ -280,7 +280,7 @@ describe("useReviewSession: classes left without a parent", () => {
     expect(result.current.orphanPrompt).toMatchObject({ again: "overturns", cascade: { will_overwrite: { accepted: 2 } } });
     expect(await rejectedCount()).toBe(0);
     await act(async () => { expect(await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).toMatchObject({ status: "saved", updated: 10 }); });
-    expect(write.mock.calls.at(-1)![2]).toEqual({ orphan_policy: "reject_descendants", overwrite: true });
+    expect(write.mock.calls.at(-1)![2]).toEqual({ orphan_policy: "reject_descendants", overwrite: true, expected_overturns: 2 });
   });
 
   it("asks again instead of overturning an acceptance that landed after the dialog showed its count", async () => {
@@ -300,6 +300,46 @@ describe("useReviewSession: classes left without a parent", () => {
     // The reviewer confirms the new count and the write goes through.
     await act(async () => { expect(await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).toMatchObject({ status: "saved" }); });
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again when an acceptance lands after the recount: the API refuses the stale count", async () => {
+    const result = await ready(session());
+    const all = await items();
+    await fixture.setDecisions(result.current.pair!, [{ change_id: pick(all, "Commercial sublease", "label_added").change_id, decision: "accepted" }]);
+    await act(async () => { await result.current.decide(pick(all, "Sublease", "entity_added"), "rejected"); });
+    expect(result.current.orphanPrompt!.cascade?.will_overwrite?.accepted).toBe(2);
+    // The acceptance lands after the client's recount, just before the write reaches the API.
+    const residential = pick(all, "Residential sublease", "label_added").change_id;
+    let landed = false;
+    const write = vi.spyOn(backend, "setDecisions").mockImplementation(async (pair, marks, options) => {
+      if (!landed) { landed = true; await fixture.setDecisions(pair, [{ change_id: residential, decision: "accepted" }]); }
+      return fixture.setDecisions(pair, marks, options);
+    });
+    await act(async () => { expect((await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).status).toBe("confirm"); });
+    expect(write.mock.calls[0][2]).toMatchObject({ overwrite: true, expected_overturns: 2 });
+    expect(result.current.orphanPrompt).toMatchObject({ again: "overturns" });
+    const recounted = result.current.orphanPrompt!.cascade!.will_overwrite!.accepted;
+    expect(recounted).toBeGreaterThan(2);
+    // Nothing was written but the other reviewer's acceptance.
+    expect((await items()).filter((item) => item.decision?.decision === "rejected")).toHaveLength(0);
+    // Confirming the new count sends it, and the write goes through.
+    await act(async () => { expect(await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).toMatchObject({ status: "saved" }); });
+    expect(write.mock.calls.at(-1)![2]).toMatchObject({ overwrite: true, expected_overturns: recounted });
+    expect(pick(await items(), "Residential sublease", "label_added").decision?.decision).toBe("rejected");
+  });
+
+  it("still writes against an API that ignores expected_overturns", async () => {
+    const result = await ready(session());
+    const all = await items();
+    await fixture.setDecisions(result.current.pair!, [{ change_id: pick(all, "Commercial sublease", "label_added").change_id, decision: "accepted" }]);
+    await act(async () => { await result.current.decide(pick(all, "Sublease", "entity_added"), "rejected"); });
+    // An older API drops the unknown field.
+    vi.spyOn(backend, "setDecisions").mockImplementation((pair, marks, options) => {
+      const { expected_overturns: _ignored, ...older } = options ?? {};
+      return fixture.setDecisions(pair, marks, older);
+    });
+    await act(async () => { expect(await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).toMatchObject({ status: "saved", updated: 10 }); });
+    expect(pick(await items(), "Commercial sublease", "label_added").decision?.decision).toBe("rejected");
   });
 
   it("shows the question closing on Cancel and keeps the action wrappers fixed", async () => {

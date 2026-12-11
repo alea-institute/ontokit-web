@@ -30,6 +30,7 @@ import { ApiError, getApiErrorMessage } from "@/lib/api/client";
 import { changeSummary, countLabel, describeFilters } from "@/lib/compare/format";
 import { loadMoveAdjustment, loadMoveClosureIds } from "@/lib/compare/decisionUnits";
 import {
+  cascadeMismatch,
   cascadeOfError,
   cascadeOverturns,
   cascadeRefused,
@@ -491,12 +492,19 @@ export function useReviewSession({
       } else if (hasClosure(previewed.preview)) return ask(previewed.preview);
     }
     const closure = confirmed !== undefined;
+    // The overturn count the reviewer saw. The API checks it under its write lock and refuses a
+    // different count with 409 `count_mismatch`; an older API ignores it.
+    const shown = orphan?.policy === "reject_descendants" ? prompt?.cascade ?? confirmed?.preview.cascade : undefined;
     const options: DecisionWriteOptions | undefined = confirmed?.preview.reverses_rejections.length || orphan
-      ? { ...(confirmed?.preview.reverses_rejections.length ? { reverse_rejections: true } : {}), ...policyOptions(orphan) }
+      ? {
+        ...(confirmed?.preview.reverses_rejections.length ? { reverse_rejections: true } : {}),
+        ...policyOptions(orphan),
+        ...(shown ? { expected_overturns: cascadeOverturns(shown) } : {}),
+      }
       : undefined;
     if (orphan?.policy === "reject_descendants" && orphan.overwrite && prompt) {
-      // The API takes no expected count for a cascade overwrite, so check here: count again right before
-      // the write, and if more acceptances would be overturned than the dialog showed, ask again.
+      // An API without the `expected_overturns` check would overturn whatever it finds, so count
+      // again right before the write, and if the count moved, ask again.
       const fresh = await backend.previewDecisions(target, request);
       if (cascadeOverturns(fresh.cascade) !== cascadeOverturns(prompt.cascade) && fresh.orphans?.length) {
         return hold(fresh.orphans, fresh, { again: "overturns", cascade: fresh.cascade });
@@ -516,9 +524,10 @@ export function useReviewSession({
         }
         return hold(stranded, preview, { cascade: cascadeOfError(failure), ...(orphan ? { again: "policy_refused" as const } : {}) });
       }
-      const overturned = orphan?.policy === "reject_descendants" && !orphan.overwrite ? cascadeRefused(failure) : undefined;
+      const overturned = orphan?.policy !== "reject_descendants" ? undefined
+        : orphan.overwrite || shown ? cascadeMismatch(failure) : cascadeRefused(failure);
       if (overturned) {
-        // An acceptance landed after the preview: nothing was stored. Show the count and ask again.
+        // The overturn count moved after the dialog showed it: nothing was stored. Show the new count and ask again.
         const preview = await backend.previewDecisions(target, request);
         if (preview.orphans?.length) return hold(preview.orphans, preview, { again: "overturns", cascade: preview.cascade ?? overturned });
       }

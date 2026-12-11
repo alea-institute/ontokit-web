@@ -224,6 +224,12 @@ export interface DecisionWriteOptions {
   orphan_parent?: string;
   /** Let `reject_descendants` overturn changes the reviewer already accepted on the children. */
   overwrite?: boolean;
+  /**
+   * With `reject_descendants` on PUT only: the number of acceptances the dialog said the cascade
+   * overturns. The API checks it under its write lock and answers 409 `count_mismatch` with the
+   * current `cascade` if it differs, storing nothing. An API without the check ignores it.
+   */
+  expected_overturns?: number;
 }
 
 export interface BulkDecisionOptions extends DecisionWriteOptions {
