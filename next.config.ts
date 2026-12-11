@@ -8,6 +8,22 @@ const nextConfig: NextConfig = {
   // Standalone output for Docker deployments (copies only needed files to .next/standalone)
   output: "standalone",
 
+  // lib/sitemap.ts reads app/ with a dynamic path built from process.cwd(), which makes the
+  // file tracer pull the whole project into .next/standalone. Keep tests, docs, scripts and
+  // root notes out of the production image. app/ stays: the sitemap scans it at run time.
+  outputFileTracingExcludes: {
+    "*": [
+      "./ui-tests/**",
+      "./e2e/**",
+      "./docs/**",
+      "./__tests__/**",
+      "./scripts/**",
+      "./*.md",
+      "./playwright*.ts",
+      "./tsconfig.tsbuildinfo",
+    ],
+  },
+
   // Enable React strict mode for better development experience
   reactStrictMode: true,
 
