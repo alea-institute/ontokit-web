@@ -8,7 +8,7 @@ import {
 import { ApiError } from "@/lib/api/client";
 import { projectApi } from "@/lib/api/projects";
 import { isClientAuthDisabled } from "@/lib/auth-mode";
-import { demoBackend, isCompareDemoProject } from "@/lib/compare/fixtureBackend";
+import { isCompareDemoProject, lazyDemoBackend } from "@/lib/compare/demoProjects";
 
 export const compareKey = (projectId: string, viewer: string | null) => ["compare", projectId, viewer] as const;
 
@@ -20,7 +20,7 @@ export function isHeadMovedError(error: unknown) {
 
 export function useCompareBackend(projectId: string, accessToken?: string): CompareBackend {
   return useMemo(
-    () => (isCompareDemoProject(projectId) ? demoBackend(projectId) : compareApi(projectId, accessToken)),
+    () => (isCompareDemoProject(projectId) ? lazyDemoBackend(projectId) : compareApi(projectId, accessToken)),
     [projectId, accessToken],
   );
 }

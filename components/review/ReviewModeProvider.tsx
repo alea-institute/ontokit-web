@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAnnounce } from "@/components/ui/ScreenReaderAnnouncer";
 import type { CompareBackend, CompareDecision, CompareItem, CompareTreeKind } from "@/lib/api/compare";
-import { isCompareDemoProject } from "@/lib/compare/fixtureBackend";
+import { isCompareDemoProject } from "@/lib/compare/demoProjects";
 import { changeSummary, countLabel, describeFilters } from "@/lib/compare/format";
 import { useCompareBackend } from "@/lib/hooks/useCompare";
 import { useDefaultBranch } from "@/lib/context/BranchContext";
