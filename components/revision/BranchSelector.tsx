@@ -85,13 +85,16 @@ export function BranchSelector({
     }
   }, [currentBranch, onBranchChange]);
 
+  // A request can arrive before the branch list does (review code loads on entry); act on it once
+  // the list names the branch.
+  const requestKnown = !!requestedBranch && branches.some((branch) => branch.name === requestedBranch);
   useEffect(() => {
-    if (!requestedBranch || requestedBranch === currentBranch) return;
+    if (!requestedBranch || !requestKnown || requestedBranch === currentBranch) return;
     // Review is a visit, not a choice of working branch: the saved preference stays put.
     void switchBranch(requestedBranch, { persist: false }).catch(() => undefined);
     // Only a new request moves the selector; a later manual switch stands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestedBranch]);
+  }, [requestedBranch, requestKnown]);
 
   const handleSwitchBranch = async (name: string) => {
     if (name === currentBranch) {

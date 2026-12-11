@@ -1,7 +1,8 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
+import { preloadReviewMode } from "@/components/review/ReviewModeProvider";
 import { ClassTree } from "@/components/editor/ClassTree";
 import { RecentChangesTree } from "@/components/editor/shared/RecentChangesToggle";
 import { IndividualList } from "@/components/editor/standard/IndividualList";
@@ -144,6 +145,9 @@ afterEach(() => {
   cleanup();
   client.clear();
 });
+
+// Review code loads on entry; load it up front so each test starts with it in place.
+beforeAll(() => preloadReviewMode());
 
 describe("class tree in review", () => {
   it("shows only the changed branch with its count, and every class behind one switch (AE1)", async () => {
