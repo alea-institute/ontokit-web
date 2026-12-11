@@ -30,11 +30,16 @@ export function cascadeOfError(error: unknown): OrphanCascade | undefined {
 
 /** The cascade a 409 `count_mismatch` carries when "reject children too" needs `overwrite: true`. */
 export function cascadeRefused(error: unknown): OrphanCascade | undefined {
+  const cascade = cascadeMismatch(error);
+  return cascade && cascadeOverturns(cascade) > 0 ? cascade : undefined;
+}
+
+/** The current cascade a 409 `count_mismatch` carries, whatever its count: the API's answer to a stale `expected_overturns`. */
+export function cascadeMismatch(error: unknown): OrphanCascade | undefined {
   if (!(error instanceof ApiError) || error.status !== 409) return undefined;
   const detail = error.detail as { code?: unknown; cascade?: unknown } | null;
   if (!detail || typeof detail !== "object" || detail.code !== "count_mismatch") return undefined;
-  const cascade = readCascade(detail.cascade);
-  return cascade && cascadeOverturns(cascade) > 0 ? cascade : undefined;
+  return readCascade(detail.cascade);
 }
 
 /** Accept only a well-formed cascade; anything else reads as "not reported". */

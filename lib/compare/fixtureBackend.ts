@@ -404,7 +404,9 @@ export function createFixtureBackend({ items, hierarchy, base = COMPARE_DEMO_BAS
       const cascade = cascadeItems(orphans, planned);
       // Overturning an acceptance the reviewer already made needs their say-so.
       const overturned = cascade.filter((item) => acceptedNow(item.change_id)).length;
-      if (overturned && !options?.overwrite) throw apiError(409, {
+      // Like the API: a stale `expected_overturns` stores nothing and reports the current cascade.
+      const stale = options?.expected_overturns !== undefined && options.expected_overturns !== overturned;
+      if ((overturned && !options?.overwrite) || stale) throw apiError(409, {
         code: "count_mismatch", will_overwrite: 0,
         cascade: { changes: cascade.length, will_overwrite: { accepted: overturned, rejected: 0 } },
       });
