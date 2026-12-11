@@ -7,17 +7,31 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 export class ApiError extends Error {
   public readonly detail: unknown;
   public readonly userMessage: string;
+  /** Seconds to wait before retrying, from a `Retry-After` header (429/503). */
+  public readonly retryAfterSeconds: number | null;
 
   constructor(
     public status: number,
     public statusText: string,
-    rawBody: string
+    rawBody: string,
+    retryAfter?: string | null
   ) {
     super(rawBody);
+    this.retryAfterSeconds = parseRetryAfter(retryAfter);
     this.name = "ApiError";
     this.detail = apiErrorDetail(rawBody);
     this.userMessage = apiErrorDisplayMessage(this.detail, rawBody, statusText);
   }
+}
+
+/** Parses a Retry-After value (delta-seconds or HTTP date) into whole seconds. */
+export function parseRetryAfter(value: string | null | undefined, now = Date.now()): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  const when = Date.parse(trimmed);
+  if (Number.isNaN(when)) return null;
+  return Math.max(0, Math.ceil((when - now) / 1000));
 }
 
 function apiErrorDetail(body: string): unknown {
@@ -188,7 +202,8 @@ async function request<T>(
         throw new ApiError(
           response.status,
           response.statusText,
-          await response.text()
+          await response.text(),
+          response.headers?.get?.("Retry-After")
         );
       }
 

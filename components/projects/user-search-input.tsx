@@ -10,6 +10,8 @@ import { ApiError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
 const MAX_QUERY_LENGTH = 100;
+const DEFAULT_RETRY_SECONDS = 5;
+const MAX_RETRY_SECONDS = 60;
 const FORBIDDEN_MESSAGE = "Only project admins can search for people to add.";
 
 interface UserSearchInputProps {
@@ -43,6 +45,7 @@ export function UserSearchInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = useRef(0);
+  const blockedUntilRef = useRef(0);
 
   const cancelSearch = useCallback(() => {
     requestRef.current++;
@@ -56,6 +59,13 @@ export function UserSearchInput({
       if (searchQuery.length < 2) {
         setResults([]);
         setIsOpen(false);
+        return;
+      }
+
+      const waitMs = blockedUntilRef.current - Date.now();
+      if (waitMs > 0) {
+        // Honor Retry-After: wait out the limit, then search again.
+        debounceRef.current = setTimeout(() => doSearch(searchQuery, request), waitMs);
         return;
       }
 
@@ -78,6 +88,15 @@ export function UserSearchInput({
         setIsOpen(false);
         if (err instanceof ApiError && err.status === 403) {
           setNotice(FORBIDDEN_MESSAGE);
+        } else if (err instanceof ApiError && err.status === 429) {
+          const seconds = Math.min(
+            Math.max(err.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS, 1),
+            MAX_RETRY_SECONDS
+          );
+          blockedUntilRef.current = Date.now() + seconds * 1000;
+          setNotice(`Too many searches. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`);
+          // Retry once the limit lifts, if the query is still current.
+          debounceRef.current = setTimeout(() => doSearch(searchQuery, request), seconds * 1000);
         }
       } finally {
         if (request === requestRef.current) setIsLoading(false);

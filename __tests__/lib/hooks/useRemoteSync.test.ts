@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useRemoteSync } from "@/lib/hooks/useRemoteSync";
+import { ApiError } from "@/lib/api/client";
 import type { RemoteSyncConfig, SyncEvent } from "@/lib/api/remoteSync";
 
 // Mock the remoteSyncApi module
@@ -242,5 +243,26 @@ describe("useRemoteSync", () => {
 
     expect(result.current.config).toBeNull();
     expect(result.current.history).toEqual([]);
+  });
+
+  it("treats a 403 on the config as no access, with no error", async () => {
+    mockedGetConfig.mockRejectedValue(new ApiError(403, "Forbidden", '{"detail":"nope"}'));
+    const { result } = renderHook(
+      () => useRemoteSync({ projectId: "proj-1", accessToken: "tok" }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.error).toBeNull();
+    expect(result.current.config).toBeNull();
+    expect(mockedGetHistory).not.toHaveBeenCalled();
+  });
+
+  it("does not call the API when disabled for non-admin roles", async () => {
+    renderHook(
+      () => useRemoteSync({ projectId: "proj-1", accessToken: "tok", enabled: false }),
+      { wrapper: createWrapper() },
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mockedGetConfig).not.toHaveBeenCalled();
   });
 });

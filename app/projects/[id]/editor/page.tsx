@@ -1616,6 +1616,7 @@ export default function EditorPage() {
                   <RemoteSyncIndicator
                     projectId={projectId}
                     accessToken={session?.accessToken}
+                    canManage={canManage}
                   />
                 )}
 
