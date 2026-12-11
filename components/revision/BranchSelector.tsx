@@ -96,6 +96,22 @@ export function BranchSelector({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedBranch, requestKnown]);
 
+  // A request for a branch the loaded list lacks must not wait forever: refresh the list once (the
+  // branch may have been created a moment ago), and if it is still missing say so, as switchBranch does.
+  const [refreshedFor, setRefreshedFor] = useState<string | null>(null);
+  const listSettled = !isLoading && !branchListError;
+  useEffect(() => {
+    if (!requestedBranch || requestKnown || !listSettled || refreshedFor === requestedBranch) return;
+    let live = true;
+    void Promise.resolve(refreshBranches())
+      .catch(() => undefined)
+      .finally(() => { if (live) setRefreshedFor(requestedBranch); });
+    return () => { live = false; };
+  }, [requestedBranch, requestKnown, listSettled, refreshedFor, refreshBranches]);
+  const requestNotFound = !!requestedBranch && !requestKnown && listSettled && refreshedFor === requestedBranch
+    ? `Branch not found: ${branchDisplayName(requestedBranch)}`
+    : null;
+
   const handleSwitchBranch = async (name: string) => {
     if (name === currentBranch) {
       setIsOpen(false);
@@ -190,6 +206,13 @@ export function BranchSelector({
         {!readOnly && <ChevronDown className="h-4 w-4" />}
       </Button>
       {lockedReason && <span id={lockId} className="sr-only">{lockedReason}</span>}
+
+      {requestNotFound && (
+        <div role="alert" className="mt-2 flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
+          <AlertCircle className="h-4 w-4 flex-shrink-0" />
+          <span>{requestNotFound}</span>
+        </div>
+      )}
 
       {branchListError && (
         <div role="alert" className="mt-2 flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
