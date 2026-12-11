@@ -283,6 +283,25 @@ describe("useReviewSession: classes left without a parent", () => {
     expect(write.mock.calls.at(-1)![2]).toEqual({ orphan_policy: "reject_descendants", overwrite: true });
   });
 
+  it("asks again instead of overturning an acceptance that landed after the dialog showed its count", async () => {
+    const result = await ready(session());
+    const all = await items();
+    const sublease = pick(all, "Sublease", "entity_added");
+    await fixture.setDecisions(result.current.pair!, [{ change_id: pick(all, "Commercial sublease", "label_added").change_id, decision: "accepted" }]);
+    await act(async () => { await result.current.decide(sublease, "rejected"); });
+    // The dialog showed 2 overturned acceptances. Another reviewer accepts one more before the confirm.
+    expect(result.current.orphanPrompt!.cascade?.will_overwrite?.accepted).toBe(2);
+    await fixture.setDecisions(result.current.pair!, [{ change_id: pick(all, "Residential sublease", "label_added").change_id, decision: "accepted" }]);
+    const write = vi.spyOn(backend, "setDecisions");
+    await act(async () => { expect((await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).status).toBe("confirm"); });
+    expect(write).not.toHaveBeenCalled();
+    expect(result.current.orphanPrompt).toMatchObject({ again: "overturns" });
+    expect(result.current.orphanPrompt!.cascade!.will_overwrite!.accepted).toBeGreaterThan(2);
+    // The reviewer confirms the new count and the write goes through.
+    await act(async () => { expect(await result.current.resolveOrphans({ policy: "reject_descendants", overwrite: true })).toMatchObject({ status: "saved" }); });
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the question closing on Cancel and keeps the action wrappers fixed", async () => {
     const result = await ready(session());
     const all = await items();
