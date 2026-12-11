@@ -8,6 +8,26 @@ const nextConfig: NextConfig = {
   // Standalone output for Docker deployments (copies only needed files to .next/standalone)
   output: "standalone",
 
+  // lib/sitemap.ts reads app/ with a dynamic path built from process.cwd(). That makes the file
+  // tracer pull the whole project (ui-tests/, e2e/, docs/, scripts/) into .next/standalone. Keep
+  // those out of the production image and name the one thing the sitemap really needs: the page
+  // files under app/, which it scans at run time.
+  outputFileTracingExcludes: {
+    "*": [
+      "./ui-tests/**",
+      "./e2e/**",
+      "./docs/**",
+      "./__tests__/**",
+      "./scripts/**",
+      "./*.md",
+      "./playwright*.ts",
+      "./tsconfig.tsbuildinfo",
+    ],
+  },
+  outputFileTracingIncludes: {
+    "/api/sitemap": ["./app/**/page.tsx"],
+  },
+
   // Enable React strict mode for better development experience
   reactStrictMode: true,
 
