@@ -14,6 +14,7 @@ import {
   type RemoteSyncConfigUpdate,
   type SyncEvent,
 } from "@/lib/api/remoteSync";
+import { ApiError } from "@/lib/api/client";
 
 const JOB_POLL_INTERVAL = 2000; // 2 seconds
 
@@ -41,6 +42,10 @@ interface UseRemoteSyncReturn {
   saveConfig: (data: RemoteSyncConfigCreate | RemoteSyncConfigUpdate) => Promise<void>;
   deleteConfig: () => Promise<void>;
   refetch: () => Promise<void>;
+}
+
+function isForbidden(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403;
 }
 
 export function useRemoteSync({
@@ -71,7 +76,15 @@ export function useRemoteSync({
   // Fetch config via React Query
   const configQuery = useQuery({
     queryKey: remoteSyncQueryKeys.config(projectId, accessToken),
-    queryFn: () => remoteSyncApi.getConfig(projectId, accessToken),
+    queryFn: async () => {
+      try {
+        return await remoteSyncApi.getConfig(projectId, accessToken);
+      } catch (err) {
+        // A 403 means this role cannot manage sync: no config, no error, no retry.
+        if (isForbidden(err)) return null;
+        throw err;
+      }
+    },
     enabled: !!projectId && enabled && !!accessToken,
   });
 

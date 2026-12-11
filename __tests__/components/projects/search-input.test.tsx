@@ -251,4 +251,31 @@ describe("UserSearchInput", () => {
     await user.type(input, "c");
     expect(screen.queryByText("Only project admins can search for people to add.")).toBeNull();
   });
+
+  it("honors Retry-After on 429 with a notice, then searches again", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    mockSearchUsers
+      .mockRejectedValueOnce(new ApiError(429, "Too Many Requests", "{}", "2"))
+      .mockResolvedValueOnce({ items: mockUsers, total: 2 });
+    render(<UserSearchInput {...defaultProps} />);
+
+    await user.type(
+      screen.getByPlaceholderText("Search by name, username, or email..."),
+      "ali"
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByText("Too many searches. Try again in 2 seconds.")).toBeDefined();
+    expect(mockSearchUsers).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(mockSearchUsers).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(1100);
+    });
+    expect(mockSearchUsers).toHaveBeenCalledTimes(2);
+  });
 });

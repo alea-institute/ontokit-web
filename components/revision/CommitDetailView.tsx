@@ -25,6 +25,7 @@ import {
   Minus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 interface CommitDetailViewProps {
   commit: RevisionCommit;
@@ -159,7 +160,7 @@ export function CommitDetailView({
           <div className="mb-4">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-3 py-1 text-sm font-medium text-purple-700 dark:bg-purple-900/30 dark:text-purple-300">
               <GitMerge className="h-4 w-4" />
-              Merged from {commit.merged_branch}
+              Merged from {branchDisplayName(commit.merged_branch)}
             </span>
           </div>
         )}

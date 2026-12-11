@@ -88,7 +88,7 @@ describe("UserSearchInput through the real user settings API and client", () => 
     render(<Harness />);
     await search();
     fireEvent.keyDown(input(), { key: "Enter" });
-    expect(screen.getByRole("status").textContent).toBe("none");
+    expect(screen.getByText("none")).toBeDefined();
     fireEvent.keyDown(input(), { key: "ArrowUp" });
     expect(screen.getAllByRole("option").every(option => option.getAttribute("aria-selected") === "false")).toBe(true);
     for (let i = 0; i < 3; i++) fireEvent.keyDown(input(), { key: "ArrowDown" });
@@ -101,7 +101,7 @@ describe("UserSearchInput through the real user settings API and client", () => 
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(input().value).toBe("sample-b");
-    expect(screen.getByRole("status").textContent).toBe("coverage-b");
+    expect(screen.getByText("coverage-b")).toBeDefined();
     expect(screen.getByText("sample-b")).toBeTruthy();
     expect(screen.queryByRole("option")).toBeNull();
   });
@@ -111,10 +111,10 @@ describe("UserSearchInput through the real user settings API and client", () => 
     await search();
     fireEvent.mouseEnter(screen.getAllByRole("option")[0]);
     fireEvent.keyDown(input(), { key: "Enter" });
-    expect(screen.getByRole("status").textContent).toBe("coverage-a");
+    expect(screen.getByText("coverage-a")).toBeDefined();
     expect(screen.getByText("(sample-a@example.test)")).toBeTruthy();
     fireEvent.change(input(), { target: { value: "b" } });
-    expect(screen.getByRole("status").textContent).toBe("none");
+    expect(screen.getByText("none")).toBeDefined();
     expect(screen.queryByText("(sample-a@example.test)")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     expect(fetchBoundary).toHaveBeenCalledTimes(1);
@@ -125,11 +125,11 @@ describe("UserSearchInput through the real user settings API and client", () => 
     render(<Harness />);
     await search();
     fireEvent.mouseDown(screen.getAllByRole("option")[0]);
-    expect(screen.getByRole("status").textContent).toBe("coverage-a");
+    expect(screen.getByText("coverage-a")).toBeDefined();
     fireEvent.click(screen.getByRole("button"));
     expect(input().value).toBe("");
     expect(document.activeElement).toBe(input());
-    expect(screen.getByRole("status").textContent).toBe("none");
+    expect(screen.getByText("none")).toBeDefined();
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -194,6 +194,63 @@ describe("UserSearchInput through the real user settings API and client", () => 
     expect(container.querySelector(".animate-spin")).toBeNull();
   });
 
+  it("stops automatic retries after three 429s and resumes on the next input", async () => {
+    const limited = () => new Response("slow down", { status: 429, headers: { "Retry-After": "2" } });
+    fetchBoundary.mockImplementation(async () => limited());
+    render(<Harness />);
+    await search();
+    expect(fetchBoundary).toHaveBeenCalledTimes(1);
+    for (let i = 2; i <= 4; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(fetchBoundary).toHaveBeenCalledTimes(i);
+    }
+    expect(screen.getByText("Search is still rate limited. Edit your search to try again.")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(4);
+    fetchBoundary.mockReset();
+    fetchBoundary.mockResolvedValue(response());
+    await search("sample2");
+    expect(fetchBoundary).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(screen.queryByText(/rate limited|Too many/)).toBeNull();
+  });
+
+  it("shows a live countdown while new input waits out a rate limit, then searches", async () => {
+    fetchBoundary.mockImplementation(async () => new Response("slow down", { status: 429, headers: { "Retry-After": "30" } }));
+    render(<Harness />);
+    await search();
+    for (let i = 0; i < 3; i++) await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("Search is still rate limited. Edit your search to try again.")).toBeDefined();
+    fetchBoundary.mockReset();
+    fetchBoundary.mockResolvedValue(response());
+    await search("sample2");
+    expect(fetchBoundary).not.toHaveBeenCalled();
+    const status = () => document.querySelector("p[role=status]")!;
+    expect(status().textContent).toBe("Too many searches. Try again in 30 seconds.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(status().textContent).toBe("Too many searches. Try again in 20 seconds.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(status()).toBeNull();
+  });
+
+  it("backs off progressively when Retry-After is unreadable", async () => {
+    fetchBoundary.mockImplementation(async () => new Response("slow down", { status: 429 }));
+    render(<Harness />);
+    await search();
+    expect(screen.getByText("Too many searches. Try again in 5 seconds.")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Too many searches. Try again in 10 seconds.")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("Too many searches. Try again in 20 seconds.")).toBeDefined();
+  });
+
   it("does not send a debounced request after unmount", async () => {
     const view = render(<Harness />);
     fireEvent.change(input(), { target: { value: "sample" } });
@@ -210,6 +267,6 @@ describe("UserSearchInput through the real user settings API and client", () => 
     expect(input().disabled).toBe(true);
     expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button"));
-    expect(screen.getByRole("status").textContent).toBe("coverage-a");
+    expect(screen.getByText("coverage-a")).toBeDefined();
   });
 });

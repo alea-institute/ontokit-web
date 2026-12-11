@@ -1,5 +1,6 @@
 "use client";
 
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useCallback, useEffect, useState } from "react";
 import {
   pullRequestsApi,
@@ -360,9 +361,9 @@ export function PRDetail({
           {/* Branch info */}
           <div className="mt-2 flex items-center gap-2 text-sm text-slate-500">
             <GitBranch className="h-4 w-4" />
-            <span className="font-mono">{pr.source_branch}</span>
+            <span className="font-mono">{branchDisplayName(pr.source_branch)}</span>
             <ArrowRight className="h-4 w-4" />
-            <span className="font-mono">{pr.target_branch}</span>
+            <span className="font-mono">{branchDisplayName(pr.target_branch)}</span>
           </div>
 
           {/* Meta info */}

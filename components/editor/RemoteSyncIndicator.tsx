@@ -9,16 +9,19 @@ import { remoteSyncApi } from "@/lib/api/remoteSync";
 interface RemoteSyncIndicatorProps {
   projectId: string;
   accessToken?: string;
+  /** Only owners, admins, and superadmins may read the sync config. Default: true. */
+  canManage?: boolean;
 }
 
 export function RemoteSyncIndicator({
   projectId,
   accessToken,
+  canManage = true,
 }: RemoteSyncIndicatorProps) {
   const { data: config } = useQuery({
     queryKey: ["remoteSync", "config", projectId, accessToken],
     queryFn: () => remoteSyncApi.getConfig(projectId, accessToken),
-    enabled: !!projectId && !!accessToken,
+    enabled: !!projectId && !!accessToken && canManage,
     retry: false,
   });
 

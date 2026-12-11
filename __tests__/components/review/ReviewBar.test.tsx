@@ -124,6 +124,17 @@ describe("review bar", () => {
     expect(screen.getByTestId("review-shown").textContent).toBe("All 46 changes shown");
   });
 
+  it("shows a legacy suggestion branch under a neutral label, never its raw name", async () => {
+    const legacy = "suggest/abcd1234/xyz";
+    open(reviewSearch({ base: "main", head: legacy }));
+    const bar = await screen.findByRole("region", { name: "Review" });
+    expect(bar.textContent).not.toContain(legacy);
+    expect(bar.textContent).toMatch(/Suggestion branch [a-z0-9]{1,8} into main/);
+    for (const el of bar.querySelectorAll("[title],[aria-label]")) {
+      expect(`${el.getAttribute("title")} ${el.getAttribute("aria-label")}`).not.toContain(legacy);
+    }
+  });
+
   it("switches the editor to the draft on entry and restores the branch on Exit", async () => {
     open(`branch=main&${reviewSearch()}`);
     await waitFor(() => expect(switched).toEqual([COMPARE_DEMO_HEAD]));

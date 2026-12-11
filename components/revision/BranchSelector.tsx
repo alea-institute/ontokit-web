@@ -1,5 +1,6 @@
 "use client";
 
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useEffect, useId, useRef, useState } from "react";
 import { useBranch } from "@/lib/context/BranchContext";
 import { Button } from "@/components/ui/button";
@@ -127,7 +128,7 @@ export function BranchSelector({
   const handleDeleteBranch = async (name: string, e: React.MouseEvent) => {
     e.stopPropagation();
 
-    if (!confirm(`Are you sure you want to delete branch "${name}"?`)) {
+    if (!confirm(`Are you sure you want to delete branch "${branchDisplayName(name)}"?`)) {
       return;
     }
 
@@ -159,7 +160,7 @@ export function BranchSelector({
         title={lockedReason}
       >
         <GitBranch className="h-4 w-4" />
-        <span className="max-w-32 truncate">{currentBranch}</span>
+        <span className="max-w-32 truncate">{branchDisplayName(currentBranch)}</span>
         {currentBranchInfo?.commit_hash && (
           <code className="rounded-sm bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-500 dark:bg-slate-700 dark:text-slate-400">
             {currentBranchInfo.commit_hash.slice(0, 7)}
@@ -285,7 +286,7 @@ export function BranchSelector({
                     ) : (
                       <div className="h-4 w-4" />
                     )}
-                    <span className="truncate">{branch.name}</span>
+                    <span className="truncate">{branchDisplayName(branch.name)}</span>
                     {branch.is_default && (
                       <span className="rounded-sm bg-slate-200 px-1 py-0.5 text-xs text-slate-600 dark:bg-slate-600 dark:text-slate-300">
                         default

@@ -44,6 +44,15 @@ describe("RemoteSyncIndicator", () => {
     expect(mockGetConfig).not.toHaveBeenCalled();
   });
 
+  it("does not call GET remote-sync when the role cannot manage the project", () => {
+    const { container } = render(
+      <RemoteSyncIndicator projectId="proj-1" accessToken="tok-123" canManage={false} />,
+      { wrapper: createWrapper() },
+    );
+    expect(container.innerHTML).toBe("");
+    expect(mockGetConfig).not.toHaveBeenCalled();
+  });
+
   it("renders nothing when config is disabled", async () => {
     mockGetConfig.mockResolvedValue({ enabled: false, status: "idle" });
     const { container } = render(

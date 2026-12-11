@@ -1,5 +1,6 @@
 "use client";
 
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useState } from "react";
 import { pullRequestsApi, type PullRequest } from "@/lib/api/pullRequests";
 import { useBranch } from "@/lib/context/BranchContext";
@@ -120,7 +121,7 @@ export function PRCreateModal({
                 >
                   {branches.map((branch) => (
                     <option key={branch.name} value={branch.name}>
-                      {branch.name}
+                      {branchDisplayName(branch.name)}
                     </option>
                   ))}
                 </select>
@@ -142,7 +143,7 @@ export function PRCreateModal({
                 >
                   {branches.map((branch) => (
                     <option key={branch.name} value={branch.name}>
-                      {branch.name}
+                      {branchDisplayName(branch.name)}
                     </option>
                   ))}
                 </select>

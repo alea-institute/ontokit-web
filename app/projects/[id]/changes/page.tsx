@@ -30,6 +30,7 @@ import {
 import { ApiError } from "@/lib/api/client";
 import { isChangesValidationError, useChangedEntities, useProjectChanges } from "@/lib/hooks/useProjectChanges";
 import { useProjectHomeHref } from "@/lib/hooks/useProjectHomeHref";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 function matchingItems(pages: ProjectChangesResponse[], kinds: readonly NetChange[]) {
   const items = pages.flatMap((page) => page.items);
@@ -217,7 +218,7 @@ export default function ProjectChangesPage() {
             {activeBranch && (
               <p className="mt-1 flex items-start gap-1.5 wrap-anywhere text-sm text-slate-600 dark:text-slate-400">
                 <GitBranch aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-                Branch: {activeBranch}
+                Branch: {branchDisplayName(activeBranch)}
               </p>
             )}
           </div>

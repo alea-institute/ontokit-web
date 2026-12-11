@@ -1,5 +1,6 @@
 "use client";
 
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useState, useEffect } from "react";
 import {
   pullRequestsApi,
@@ -160,7 +161,7 @@ export function PRActions({
       <div className={cn("space-y-4", className)}>
         <div className="rounded-lg border border-green-200 bg-green-50 p-4 dark:border-green-900/50 dark:bg-green-900/20">
           <p className="mb-3 text-sm text-green-800 dark:text-green-200">
-            This pull request was merged into <strong>{pr.target_branch}</strong>.
+            This pull request was merged into <strong>{branchDisplayName(pr.target_branch)}</strong>.
           </p>
 
           <div className="flex flex-wrap gap-2">
@@ -191,14 +192,14 @@ export function PRActions({
                 className="gap-1"
               >
                 <Trash2 className="h-4 w-4" />
-                Delete Branch &ldquo;{pr.source_branch}&rdquo;
+                Delete Branch &ldquo;{branchDisplayName(pr.source_branch)}&rdquo;
               </Button>
             )}
 
             {sourceBranchExists === false && (
               <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-3 py-1.5 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
                 <Check className="h-4 w-4" />
-                Branch &ldquo;{pr.source_branch}&rdquo; deleted
+                Branch &ldquo;{branchDisplayName(pr.source_branch)}&rdquo; deleted
               </span>
             )}
           </div>
@@ -210,7 +211,7 @@ export function PRActions({
           onOpenChange={setShowDeleteBranchDialog}
           onConfirm={handleDeleteSourceBranch}
           title="Delete Branch"
-          description={`Are you sure you want to delete the branch "${pr.source_branch}"? This action cannot be undone.`}
+          description={`Are you sure you want to delete the branch "${branchDisplayName(pr.source_branch)}"? This action cannot be undone.`}
           confirmLabel="Delete Branch"
           variant="danger"
         />
@@ -383,7 +384,7 @@ export function PRActions({
         onOpenChange={setShowMergeDialog}
         onConfirm={handleMerge}
         title="Merge Pull Request"
-        description={`Are you sure you want to merge "${pr.title}" into ${pr.target_branch}?`}
+        description={`Are you sure you want to merge "${pr.title}" into ${branchDisplayName(pr.target_branch)}?`}
         confirmLabel="Merge"
         variant="default"
       >
@@ -395,7 +396,7 @@ export function PRActions({
             className="h-4 w-4 rounded-sm border-slate-300 text-primary-600 focus:ring-primary-500"
           />
           <span className="text-sm text-slate-700 dark:text-slate-300">
-            Delete source branch &ldquo;{pr.source_branch}&rdquo; after merging
+            Delete source branch &ldquo;{branchDisplayName(pr.source_branch)}&rdquo; after merging
           </span>
         </label>
       </ConfirmDialog>
