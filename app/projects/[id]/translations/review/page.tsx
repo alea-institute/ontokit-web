@@ -13,6 +13,7 @@ import { useProject, derivePermissions } from "@/lib/hooks/useProject";
 import { useProjectHomeHref } from "@/lib/hooks/useProjectHomeHref";
 import { getTranslationErrorMessage, type ProvisionalTranslationRecord } from "@/lib/api/translations";
 import { useTranslationReview } from "@/lib/hooks/useTranslationReview";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 type PendingAction =
   | { kind: "confirm" | "reject"; record: ProvisionalTranslationRecord }
@@ -99,7 +100,7 @@ function TranslationReviewContent({ projectId, token }: { projectId: string; tok
           <Languages className="h-7 w-7 text-primary-600" aria-hidden="true" />
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Translation Review</h1>
-            <p className="text-sm text-slate-500">Branch: {currentBranch}</p>
+            <p className="text-sm text-slate-500">Branch: {branchDisplayName(currentBranch)}</p>
           </div>
         </div>
 

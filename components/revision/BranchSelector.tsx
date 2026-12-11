@@ -128,7 +128,7 @@ export function BranchSelector({
   const handleDeleteBranch = async (name: string, e: React.MouseEvent) => {
     e.stopPropagation();
 
-    if (!confirm(`Are you sure you want to delete branch "${name}"?`)) {
+    if (!confirm(`Are you sure you want to delete branch "${branchDisplayName(name)}"?`)) {
       return;
     }
 

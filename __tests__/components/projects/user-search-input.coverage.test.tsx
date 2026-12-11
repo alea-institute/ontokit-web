@@ -215,6 +215,27 @@ describe("UserSearchInput through the real user settings API and client", () => 
     expect(screen.queryByText(/rate limited|Too many/)).toBeNull();
   });
 
+  it("shows a live countdown while new input waits out a rate limit, then searches", async () => {
+    fetchBoundary.mockImplementation(async () => new Response("slow down", { status: 429, headers: { "Retry-After": "30" } }));
+    render(<Harness />);
+    await search();
+    for (let i = 0; i < 3; i++) await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("Search is still rate limited. Edit your search to try again.")).toBeDefined();
+    fetchBoundary.mockReset();
+    fetchBoundary.mockResolvedValue(response());
+    await search("sample2");
+    expect(fetchBoundary).not.toHaveBeenCalled();
+    const status = () => document.querySelector("p[role=status]")!;
+    expect(status().textContent).toBe("Too many searches. Try again in 30 seconds.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(status().textContent).toBe("Too many searches. Try again in 20 seconds.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(status()).toBeNull();
+  });
+
   it("backs off progressively when Retry-After is unreadable", async () => {
     fetchBoundary.mockImplementation(async () => new Response("slow down", { status: 429 }));
     render(<Harness />);

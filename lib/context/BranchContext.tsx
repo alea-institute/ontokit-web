@@ -15,6 +15,7 @@ import {
   branchesApi,
   type BranchInfo,
 } from "@/lib/api/revisions";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 // --- Query key factory ---
 
@@ -215,7 +216,7 @@ export function BranchProvider({
       // Validate branch exists locally — no backend call needed
       const branchExists = branches.some((b) => b.name === name);
       if (!branchExists) {
-        throw new Error(`Branch not found: ${name}`);
+        throw new Error(`Branch not found: ${branchDisplayName(name)}`);
       }
 
       setCurrentBranch(name);

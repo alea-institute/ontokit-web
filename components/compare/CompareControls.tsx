@@ -29,6 +29,7 @@ import {
 } from "@/lib/compare/format";
 import type { BulkFailure, ReviewConfirmation } from "@/lib/hooks/useReviewSession";
 import { cn } from "@/lib/utils";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 const selectClass = "h-9 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
 
@@ -44,7 +45,7 @@ export function RefPickers({
   const headId = useId();
   const options = (selected: string | undefined) => {
     const all = selected && !refs.includes(selected) ? [selected, ...refs] : refs;
-    return all.map((ref) => <option key={ref} value={ref}>{ref}</option>);
+    return all.map((ref) => <option key={ref} value={ref}>{branchDisplayName(ref)}</option>);
   };
   return (
     <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -351,7 +352,7 @@ export function CreatePullRequest({
   onCreate: (title: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState(`Apply reviewed changes from ${head}`);
+  const [title, setTitle] = useState(`Apply reviewed changes from ${branchDisplayName(head)}`);
   const id = useId();
   if (result) {
     return (

@@ -23,6 +23,7 @@ import { REVIEW_FILTER_KEYS, type ReviewFilterKey, type ReviewView } from "@/lib
 import { cn } from "@/lib/utils";
 import { OrphanDialog } from "./OrphanDialog";
 import { useReviewMode } from "./ReviewModeProvider";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 const focusRing = "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-500 dark:focus-visible:ring-primary-400";
 const number = (value: number) => value.toLocaleString("en-US");
@@ -153,8 +154,8 @@ export function ReviewBar({ onHeightChange }: { onHeightChange?: (height: number
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2 pl-5 pr-3">
         <div className="min-w-0 max-md:order-1">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Review</h2>
-          <p className="max-w-56 truncate text-xs xl:max-w-96 text-slate-600 max-md:hidden dark:text-slate-400" title={`${state.head} into ${state.base}`}>
-            <bdi>{state.head}</bdi> into <bdi>{state.base}</bdi>
+          <p className="max-w-56 truncate text-xs xl:max-w-96 text-slate-600 max-md:hidden dark:text-slate-400" title={`${branchDisplayName(state.head)} into ${branchDisplayName(state.base)}`}>
+            <bdi>{branchDisplayName(state.head)}</bdi> into <bdi>{branchDisplayName(state.base)}</bdi>
           </p>
         </div>
 

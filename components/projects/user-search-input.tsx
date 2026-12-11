@@ -38,6 +38,9 @@ export function UserSearchInput({
   const [isLoading, setIsLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // While a search waits out a rate limit: when the wait ends, and the clock the countdown reads.
+  const [waitUntil, setWaitUntil] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [highlightIndex, setHighlightIndex] = useState(-1);
   const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(
     null
@@ -70,11 +73,15 @@ export function UserSearchInput({
       if (waitMs > 0) {
         // Honor Retry-After: wait out the limit, then search again.
         debounceRef.current = setTimeout(() => doSearch(searchQuery, request), waitMs);
+        setNotice(null);
+        setNow(Date.now());
+        setWaitUntil(blockedUntilRef.current);
         return;
       }
 
       setIsLoading(true);
       setNotice(null);
+      setWaitUntil(null);
       try {
         const response = await userSettingsApi.searchUsers(
           token,
@@ -104,10 +111,13 @@ export function UserSearchInput({
           blockedUntilRef.current = Date.now() + seconds * 1000;
           if (attempt >= MAX_AUTO_RETRIES) {
             // Stop retrying automatically; the next keystroke starts a fresh search.
+            setWaitUntil(null);
             setNotice(RATE_LIMITED_MESSAGE);
           } else {
             retryCountRef.current = attempt + 1;
-            setNotice(`Too many searches. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`);
+            setNotice(null);
+            setNow(Date.now());
+            setWaitUntil(blockedUntilRef.current);
             // Retry once the limit lifts, if the query is still current.
             debounceRef.current = setTimeout(() => doSearch(searchQuery, request), seconds * 1000);
           }
@@ -127,6 +137,7 @@ export function UserSearchInput({
     setIsOpen(false);
     setIsLoading(false);
     setNotice(null);
+    setWaitUntil(null);
     setQuery(val);
 
     // Clear selection if user modifies input
@@ -158,6 +169,7 @@ export function UserSearchInput({
     setResults([]);
     setIsOpen(false);
     setNotice(null);
+    setWaitUntil(null);
     onClear();
     inputRef.current?.focus();
   };
@@ -210,8 +222,22 @@ export function UserSearchInput({
     setIsOpen(false);
     setIsLoading(false);
     setNotice(null);
+    setWaitUntil(null);
     return cancelSearch;
   }, [token, projectId, disabled, cancelSearch]);
+
+  // Tick the countdown once a second while a search is waiting out a rate limit.
+  useEffect(() => {
+    if (waitUntil === null) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [waitUntil]);
+
+  const waitSeconds = waitUntil === null ? 0 : Math.max(1, Math.ceil((waitUntil - now) / 1000));
+  const statusText =
+    waitUntil !== null
+      ? `Too many searches. Try again in ${waitSeconds} ${waitSeconds === 1 ? "second" : "seconds"}.`
+      : notice;
 
   const isSelected = !!value && !!selectedUser;
 
@@ -260,9 +286,9 @@ export function UserSearchInput({
         )}
       </div>
 
-      {notice && (
+      {statusText && (
         <p role="status" className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-          {notice}
+          {statusText}
         </p>
       )}
 

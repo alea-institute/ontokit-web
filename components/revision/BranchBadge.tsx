@@ -3,6 +3,7 @@
 import { useBranch } from "@/lib/context/BranchContext";
 import { cn } from "@/lib/utils";
 import { GitBranch, ArrowUp, AlertCircle } from "lucide-react";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 interface BranchBadgeProps {
   className?: string;
@@ -33,7 +34,7 @@ export function BranchBadge({
       )}
     >
       <GitBranch className="h-3.5 w-3.5" />
-      <span className="font-medium">{currentBranch}</span>
+      <span className="font-medium">{branchDisplayName(currentBranch)}</span>
 
       {showCommitCount && commitsAhead > 0 && (
         <span className="flex items-center gap-0.5 text-xs">

@@ -5,9 +5,14 @@ import { ApiError, parseRetryAfter } from "@/lib/api/client";
 describe("branchDisplayName", () => {
   it("never reveals segments of a new suggestion branch", () => {
     const label = branchDisplayName("suggest/member/sess-abc123");
-    expect(label).toMatch(/^Suggestion branch [a-z0-9]+$/);
+    expect(label).toMatch(/^Suggestion branch [a-z0-9]{1,8}$/);
     expect(label).not.toContain("member");
     expect(label).not.toContain("sess-abc123");
+  });
+  it("shows an eight-character tag", () => {
+    const tags = ["suggest/a/1", "suggest/b/2", "suggest/c/3", "suggest/d/4"].map((n) => branchDisplayName(n).split(" ")[2]);
+    expect(Math.max(...tags.map((t) => t.length))).toBeGreaterThan(5);
+    expect(tags.every((t) => t.length <= 8)).toBe(true);
   });
   it("treats legacy suggestion names as opaque too", () => {
     const label = branchDisplayName("suggest/9f1c-user-id/sess-1");

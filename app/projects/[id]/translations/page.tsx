@@ -17,6 +17,7 @@ import { getTranslationErrorMessage } from "@/lib/api/translations";
 import { useProject, derivePermissions } from "@/lib/hooks/useProject";
 import { useProjectHomeHref } from "@/lib/hooks/useProjectHomeHref";
 import { useTranslationCoverage } from "@/lib/hooks/useTranslationCoverage";
+import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 
 interface TranslationPreviewState {
   preview: TranslationBackfillPreview;
@@ -115,7 +116,7 @@ function TranslationCoverageContent({ projectId, token }: { projectId: string; t
           <Languages className="h-7 w-7 text-primary-600" aria-hidden="true" />
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Translation Coverage</h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">Branch: {currentBranch}</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Branch: {branchDisplayName(currentBranch)}</p>
           </div>
         </div>
 
