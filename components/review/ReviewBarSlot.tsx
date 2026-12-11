@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
-import dynamic from "next/dynamic";
+import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, GitPullRequest, LogOut, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -98,11 +97,22 @@ function ReviewBarFailed({ onHeightChange, retry }: { onHeightChange?: (height: 
   );
 }
 
-// The bar, its filters, and the orphan dialog load only when a review opens.
-const ReviewBar = dynamic(() => import("./ReviewBar").then((module) => module.ReviewBar), {
-  ssr: false,
-  loading: () => <ReviewBarLoading />,
-});
+// The bar, its filters, and the orphan dialog load only when a review opens. The slot loads them
+// itself (not through next/dynamic) so one stand-in holds the bar's height through every wait and a
+// failed chunk shows the same error-with-Retry the review engine does, instead of the page's boundary.
+type Bar = ComponentType<{ onHeightChange?: (height: number) => void }>;
+let loadedBar: Bar | undefined;
+let pendingBar: Promise<Bar> | undefined;
+function loadBar() {
+  pendingBar ??= import("./ReviewBar").then(
+    (module) => (loadedBar = module.ReviewBar),
+    (error: unknown) => {
+      pendingBar = undefined;
+      throw error;
+    },
+  );
+  return pendingBar;
+}
 
 /**
  * The review bar's place in the editor. While the review code loads it holds the
@@ -111,7 +121,24 @@ const ReviewBar = dynamic(() => import("./ReviewBar").then((module) => module.Re
  */
 export function ReviewBarSlot({ onHeightChange }: { onHeightChange?: (height: number) => void }) {
   const { status, retry } = useReviewModeStatus();
-  if (status === "failed") return <ReviewBarFailed onHeightChange={onHeightChange} retry={retry} />;
-  if (status !== "ready") return <ReviewBarLoading onHeightChange={onHeightChange} />;
-  return <ReviewBar onHeightChange={onHeightChange} />;
+  const [Loaded, setLoaded] = useState<Bar | undefined>(() => loadedBar);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (status !== "ready" || Loaded) return;
+    let live = true;
+    loadBar().then(
+      (bar) => { if (live) setLoaded(() => bar); },
+      () => { if (live) setFailed(true); },
+    );
+    return () => { live = false; };
+  }, [status, Loaded, attempt]);
+  const retryAll = useCallback(() => {
+    setFailed(false);
+    setAttempt((count) => count + 1);
+    retry();
+  }, [retry]);
+  if (status === "failed" || failed) return <ReviewBarFailed onHeightChange={onHeightChange} retry={retryAll} />;
+  if (status !== "ready" || !Loaded) return <ReviewBarLoading onHeightChange={onHeightChange} />;
+  return <Loaded onHeightChange={onHeightChange} />;
 }

@@ -1,17 +1,26 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { ReviewBarSlot } from "@/components/review/ReviewBarSlot";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+let ReviewBarSlot: typeof import("@/components/review/ReviewBarSlot").ReviewBarSlot;
 
 const status = vi.hoisted(() => ({ value: { status: "loading" as "off" | "loading" | "ready" | "failed", retry: (() => {}) as () => void } }));
 vi.mock("@/components/review/ReviewModeProvider", () => ({ useReviewModeStatus: () => status.value }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams({ review: "1", base: "main", head: "ai-draft/enrichment-2026-12-04" }),
 }));
-vi.mock("next/dynamic", () => ({ default: () => () => <section aria-label="Review" data-testid="review-bar" /> }));
+const bar = vi.hoisted(() => ({ release: undefined as (() => void) | undefined }));
+vi.mock("@/components/review/ReviewBar", async () => {
+  await new Promise<void>((resolve) => { bar.release = resolve; });
+  return { ReviewBar: () => <section aria-label="Review" data-testid="review-bar" /> };
+});
 
 describe("review bar slot", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    cleanup();
+    vi.resetModules();
+    bar.release = undefined;
     status.value = { status: "loading", retry: vi.fn() };
+    ({ ReviewBarSlot } = await import("@/components/review/ReviewBarSlot"));
   });
 
   it("holds the bar's place and says the review is loading", () => {
@@ -35,10 +44,29 @@ describe("review bar slot", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
-  it("shows the bar once the review code is in place", () => {
+  it("keeps the height reserved while the bar's chunk loads, then shows the bar", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(120);
     status.value = { status: "ready", retry: vi.fn() };
-    render(<ReviewBarSlot />);
-    expect(screen.getByTestId("review-bar")).toBeTruthy();
+    const onHeightChange = vi.fn();
+    render(<ReviewBarSlot onHeightChange={onHeightChange} />);
+    // Ready, but the chunk is still loading: the stand-in stays and no height drop to 0 is reported.
+    expect(screen.getByTestId("review-bar-loading")).toBeTruthy();
+    await waitFor(() => expect(bar.release).toBeTypeOf("function"));
+    expect(onHeightChange.mock.calls.map(([height]) => height)).toEqual([120]);
+    await act(async () => { bar.release?.(); });
+    expect(await screen.findByTestId("review-bar")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it("offers Retry when the bar's chunk fails to load, instead of throwing to the page", async () => {
+    vi.doMock("@/components/review/ReviewBar", () => { throw new Error("chunk failed"); });
+    const retry = vi.fn();
+    status.value = { status: "ready", retry };
+    render(<ReviewBarSlot />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Review could not load. Check the connection, then retry.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 });
