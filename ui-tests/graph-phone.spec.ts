@@ -125,6 +125,16 @@ test("the graph is the main surface on a phone, with its options in a sheet", as
 
   // At least two thirds of the screen is canvas while browsing.
   expect(measured.share).toBeGreaterThanOrEqual(2 / 3);
+  // The graph sits mid-canvas: no blank band above it while the children hang below the focus.
+  const gaps = await page.getByRole("group", { name: /^Graph of / }).evaluate((canvas) => {
+    const frame = canvas.getBoundingClientRect();
+    const nodes = [...canvas.querySelectorAll<HTMLElement>(".react-flow__node:not(.react-flow__node-band)")].map((node) => node.getBoundingClientRect());
+    return { above: Math.min(...nodes.map((box) => box.top)) - frame.top, below: frame.bottom - Math.max(...nodes.map((box) => box.bottom)), height: frame.height };
+  });
+  console.log("gaps", JSON.stringify(gaps));
+  expect(Math.abs(gaps.above - gaps.below)).toBeLessThan(gaps.height / 10);
+  // The bar's Details button reads as a place, not "back".
+  await expect(page.getByRole("button", { name: "Details", exact: true }).locator("svg.lucide-info")).toHaveCount(1);
   // The options wait closed; the bar says so and is thumb-sized.
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(siblings).toBeHidden();

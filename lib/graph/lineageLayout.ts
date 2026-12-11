@@ -323,6 +323,39 @@ export function focusViewport(
 }
 
 /**
+ * A phone's first view: the graph's box centred, at focusViewport's legible zoom.
+ * Centring the focus node would leave an empty band above it when its children
+ * hang below; this centres everything instead, but never pushes the focus node
+ * off the screen.
+ */
+export function boundsViewport(
+  layout: Pick<LineageLayout, "nodes" | "bounds" | "focusId">,
+  container: { width: number; height: number },
+  { padding = 28, minZoom = 0.8, maxZoom = 1 } = {},
+): Viewport {
+  const focus = layout.nodes.get(layout.focusId);
+  const { bounds } = layout;
+  if (!focus || bounds.width <= 0 || bounds.height <= 0) return focusViewport(layout, container, { padding, minZoom, maxZoom });
+  const fit = Math.min(
+    (container.width - padding * 2) / bounds.width,
+    (container.height - padding * 2) / bounds.height,
+  );
+  const zoom = Math.min(maxZoom, Math.max(minZoom, fit));
+  const place = (size: number, start: number, extent: number, nodeStart: number, nodeExtent: number) => {
+    const centred = size / 2 - (start + extent / 2) * zoom;
+    const low = padding - nodeStart * zoom, high = size - padding - (nodeStart + nodeExtent) * zoom;
+    // A focus node larger than the screen stays centred; otherwise it stays inside the padding.
+    if (low > high) return size / 2 - (nodeStart + nodeExtent / 2) * zoom;
+    return Math.min(high, Math.max(low, centred));
+  };
+  return {
+    x: place(container.width, bounds.x, bounds.width, focus.x, focus.width),
+    y: place(container.height, bounds.y, bounds.height, focus.y, focus.height),
+    zoom,
+  };
+}
+
+/**
  * Frame the whole graph: every node inside the container, the graph centred.
  * Review uses this, where the reviewer must see each mark around the class at
  * once. A graph too large to stay legible falls back to the focus-centred view.
