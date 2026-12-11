@@ -141,3 +141,25 @@ it("centres on the focus again after zooming with the real graph controls", asyn
   fireEvent.click(screen.getByRole('button', { name: 'Center on focus' }));
   await waitFor(() => expect(scale(viewport.style.transform)).toBeLessThan(scale(zoomed)));
 });
+
+it("keeps the 'Center on focus' framing when the phone canvas resizes", async () => {
+  const resizes: Array<() => void> = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) { resizes.push(() => this.callback([{ target, contentRect: { width: 800, height: 600 } } as ResizeObserverEntry], this as unknown as ResizeObserver)); }
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} }));
+  const { container } = render(<OntologyGraph {...props} />);
+  await screen.findByRole("button", { name: "Parent" });
+  const viewport = container.querySelector(".react-flow__viewport") as HTMLElement;
+  await waitFor(() => expect(viewport.style.transform).not.toBe("translate(0px,0px) scale(1)"));
+  const wholeGraph = viewport.style.transform;
+  fireEvent.click(screen.getByRole("button", { name: "Center on focus" }));
+  await waitFor(() => expect(viewport.style.transform).not.toBe(wholeGraph));
+  const onFocus = viewport.style.transform;
+  resizes.forEach(resize => resize());
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(viewport.style.transform).toBe(onFocus);
+});

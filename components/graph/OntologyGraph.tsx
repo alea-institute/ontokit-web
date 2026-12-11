@@ -448,13 +448,19 @@ function GraphPanel({
   }, [graphView, layout, navigate, expandNode, siblingStatuses]);
 
   const framesWhole = !!reviewing;
+  const framedOnFocusRef = useRef(false);
+  useEffect(() => { framedOnFocusRef.current = false; }, [focusIri]);
   /**
    * Put the focus node dead centre, zoomed to show the whole graph when it fits legibly. On a phone
    * the automatic framing centres the whole graph instead; "Center on focus" (`onFocus`) still centres the node.
    */
-  const centerFocus = useCallback((duration = 0, onFocus = false) => {
+  const centerFocus = useCallback((duration = 0, onFocus?: boolean) => {
     const canvas = canvasRef.current, flow = flowRef.current;
     if (!canvas || !flow || !layout) return;
+    // "Center on focus" is the reader's framing choice: keep it across resizes (a phone's URL bar
+    // collapsing) and layout changes until the focus class changes. Callers that pass nothing reuse it.
+    if (onFocus) framedOnFocusRef.current = true;
+    onFocus ??= framedOnFocusRef.current;
     const width = canvas.clientWidth || canvas.offsetWidth, height = canvas.clientHeight || canvas.offsetHeight;
     // Review frames every mark around the class; ordinary browsing keeps the focus dead centre, but a
     // phone's narrow canvas centres the whole graph so the children below don't leave a blank band above.
