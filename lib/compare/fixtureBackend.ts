@@ -1017,10 +1017,7 @@ export function createFixtureBackend({ items, hierarchy, base = COMPARE_DEMO_BAS
 
 const backends = new Map<string, FixtureBackend>();
 
-export function isCompareDemoProject(projectId: string) {
-  return process.env.NODE_ENV !== "production"
-    && (projectId === COMPARE_DEMO_PROJECT_ID || projectId === COMPARE_DEMO_LARGE_PROJECT_ID || projectId === COMPARE_DEMO_ORPHANS_PROJECT_ID);
-}
+export { isCompareDemoProject } from "./demoProjects";
 
 /** One backend per demo project for the life of the page, so decisions survive refetches. */
 export function demoBackend(projectId: string) {

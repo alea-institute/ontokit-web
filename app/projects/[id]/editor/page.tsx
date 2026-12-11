@@ -11,7 +11,7 @@ import { NoOntologyFileEmptyState } from "@/components/projects/NoOntologyFileEm
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CommitMessageDialog } from "@/components/editor/CommitMessageDialog";
 import { SourceRevisionConflictBanner } from "@/components/editor/SourceRevisionConflictBanner";
-import { ReviewBar } from "@/components/review/ReviewBar";
+import dynamic from "next/dynamic";
 import { ReviewModeProvider, type ReviewActions } from "@/components/review/ReviewModeProvider";
 import { readReviewParams, writeReviewParams } from "@/lib/review/reviewUrl";
 import { AddEntityDialog, type NewEntityInfo } from "@/components/editor/AddEntityDialog";
@@ -75,6 +75,9 @@ import {
   SourceRevisionConflictError,
   useSourceRevisionGuard,
 } from "@/lib/hooks/useSourceRevisionGuard";
+
+// The review bar, its filters, and the orphan dialog load only when a review opens.
+const ReviewBar = dynamic(() => import("@/components/review/ReviewBar").then((module) => module.ReviewBar), { ssr: false });
 
 /**
  * True when a suggestion card (role="listitem") currently owns focus. Used to
@@ -1699,7 +1702,7 @@ export default function EditorPage() {
         )}
 
         {/* Review bar — present only in review mode; the panes below give up its height. */}
-        <ReviewBar onHeightChange={setReviewBarHeight} />
+        {reviewActive && <ReviewBar onHeightChange={setReviewBarHeight} />}
 
         {/* Main Editor Layout — mode-dependent */}
         {/* Phones: the page itself scrolls instead of fixed-height panes. */}
