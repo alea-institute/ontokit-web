@@ -106,7 +106,8 @@ test("the graph is the main surface on a phone, with its options in a sheet", as
   await openGraph(page);
   await page.waitForTimeout(500);
   const measured = await canvasShare(page);
-  console.log(`${testInfo.project.name} canvas`, JSON.stringify(measured));
+  testInfo.annotations.push({ type: "canvas", description: JSON.stringify(measured) });
+  console.log("canvas", testInfo.project.name, JSON.stringify(measured));
   await screenshot(page, `graph-${testInfo.project.name}-${process.env.GRAPH_PHONE_SHOT_TAG ?? "after"}`);
   // No sideways scrolling at either width.
   expect(measured.scrollWidth).toBeLessThanOrEqual(measured.width);
