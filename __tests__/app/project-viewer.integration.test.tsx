@@ -77,6 +77,8 @@ beforeEach(() => {
   vi.stubGlobal("Worker", class { postMessage() {} terminate() {} });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
+    // The header asks the API which optional routes it has; an empty document means "assume all".
+    if (path === "/openapi.json") return json({ paths: {} });
     requests.push({ path, method: init?.method ?? "GET", search: new URL(String(input)).search, authorization: new Headers(init?.headers).get("Authorization") });
     if (path === "/api/v1/projects") return json({ items: [], total: 0 });
     if (path.endsWith("/ontology/search")) return json({ results: searchResults, total: searchResults.length });
