@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildGraphView, type SiblingEntry } from "@/lib/graph/lineage";
-import { fitViewport, focusViewport, layoutLineage, type Rect } from "@/lib/graph/lineageLayout";
+import { boundsViewport, fitViewport, focusViewport, layoutLineage, type Rect } from "@/lib/graph/lineageLayout";
 import type { GraphData, OntologyGraphEdge, OntologyGraphNode } from "@/lib/graph/types";
 
 const node = (id: string, extra: Partial<OntologyGraphNode> = {}): OntologyGraphNode => ({ id, label: id, nodeType: "class", ...extra });
@@ -184,5 +184,39 @@ describe("fitViewport", () => {
     const focus = layout.nodes.get("Dog")!;
     expect(view.zoom).toBe(0.25);
     expect(view.x + (focus.x + focus.width / 2) * view.zoom).toBeCloseTo(60);
+  });
+});
+
+describe("boundsViewport", () => {
+  // A focus whose children hang below it, the shape that leaves a blank band above on a phone.
+  const parentOnly = layoutLineage(buildGraphView({
+    nodes: [node("A", { nodeType: "focus" }), ...["B", "C", "D", "E", "F", "G"].map((id) => node(id))],
+    edges: ["B", "C", "D", "E", "F", "G"].map((id) => sub(id, "A")),
+  }, "A", [], { siblings: false, children: true }), "TB");
+  const phone = { width: 390, height: 600 };
+  const box = (view: { x: number; y: number; zoom: number }, rect: Rect) => ({
+    left: view.x + rect.x * view.zoom, right: view.x + (rect.x + rect.width) * view.zoom,
+    top: view.y + rect.y * view.zoom, bottom: view.y + (rect.y + rect.height) * view.zoom,
+  });
+
+  it("centres the graph's box vertically instead of the focus node", () => {
+    const view = boundsViewport(parentOnly, phone);
+    const graph = box(view, parentOnly.bounds);
+    // Equal space above and below the graph, where focusViewport leaves the top half empty.
+    expect(Math.abs(graph.top - (phone.height - graph.bottom))).toBeLessThan(1);
+    const centred = box(focusViewport(parentOnly, phone), parentOnly.bounds);
+    expect(graph.top).toBeLessThan(centred.top);
+    expect(view.zoom).toBe(focusViewport(parentOnly, phone).zoom);
+  });
+
+  it("keeps the focus node on screen when the graph is larger than the screen", () => {
+    const layout = lay();
+    for (const container of [phone, { width: 320, height: 240 }]) {
+      const focus = box(boundsViewport(layout, container), layout.nodes.get(layout.focusId)!);
+      expect(focus.left).toBeGreaterThanOrEqual(0);
+      expect(focus.top).toBeGreaterThanOrEqual(0);
+      expect(focus.right).toBeLessThanOrEqual(container.width);
+      expect(focus.bottom).toBeLessThanOrEqual(container.height);
+    }
   });
 });

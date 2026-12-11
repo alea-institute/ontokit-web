@@ -32,7 +32,7 @@ import { TrustExplainer, mintingLockReason, type TrustGate } from "@/components/
 import { useInvalidateChangedEntitiesAfterSave } from "@/lib/hooks/useChangedEntities";
 import { useTreeSearch } from "@/lib/hooks/useTreeSearch";
 import { useFilteredTree } from "@/lib/hooks/useFilteredTree";
-import { Share2, ArrowLeft } from "lucide-react";
+import { Share2, ArrowLeft, Info } from "lucide-react";
 import { DraggableTreeWrapper } from "@/components/editor/shared/DraggableTreeWrapper";
 import { useTreeDragDrop, type DragMode } from "@/lib/hooks/useTreeDragDrop";
 import { useToast } from "@/lib/context/ToastContext";
@@ -326,14 +326,20 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
   const showGraph = reviewView ? reviewView === "graph" : ownShowGraph;
   const graphPaneRef = useRef<HTMLDivElement>(null);
   usePhoneGraphHeight(graphPaneRef, !!reviewView && showGraph);
-  // A phone browsing the graph gives it the screen: scroll the project header away.
+  // A phone browsing the graph gives it the screen: scroll the project header away, once, when the
+  // user opens the graph (not when leaving review with the graph still open).
+  const scrollOnOpen = useRef(false);
   useEffect(() => {
-    if (reviewView || !ownShowGraph || !isSinglePaneViewport()) return;
+    const requested = scrollOnOpen.current;
+    scrollOnOpen.current = false;
+    if (!requested || reviewView || !ownShowGraph || !isSinglePaneViewport()) return;
     graphPaneRef.current?.scrollIntoView?.({ block: "start" });
   }, [reviewView, ownShowGraph]);
   const setShowGraph = useCallback((show: boolean) => {
-    if (!reviewView) setOwnShowGraph(show);
-    else if (show !== (reviewView === "graph")) guardReviewNavigation(() => onReviewViewChange?.(show ? "graph" : "tree"));
+    if (!reviewView) {
+      scrollOnOpen.current = show;
+      setOwnShowGraph(show);
+    } else if (show !== (reviewView === "graph")) guardReviewNavigation(() => onReviewViewChange?.(show ? "graph" : "tree"));
   }, [reviewView, onReviewViewChange, guardReviewNavigation]);
 
   // Entity tab state
@@ -839,6 +845,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
                 onNavigateToClass={navigateToNode}
                 onClose={reviewView ? undefined : () => setShowGraph(false)}
                 closeLabel="Details"
+                closeIcon={Info}
               />
             </div>
           </div>

@@ -391,6 +391,31 @@ describe("StandardEditorLayout", () => {
     expect(screen.getByTestId("class-detail-panel")).toBeDefined();
   });
 
+  it("scrolls the header away on a phone only when the user opens the graph, not when review ends", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(width < 48rem)", media: query, onchange: null,
+      addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+    }));
+    const scroll = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      const props = defaultProps({ nodes: sampleNodes, selectedIri: "http://example.org/ClassA" });
+      const { rerender } = render(<StandardEditorLayout {...props} />);
+      fireEvent.click(screen.getByText("Graph"));
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll).toHaveBeenCalledWith({ block: "start" });
+      // The reviewer enters review and leaves it with the graph still open: no second scroll.
+      rerender(<StandardEditorLayout {...props} reviewView="tree" onReviewViewChange={vi.fn()} />);
+      rerender(<StandardEditorLayout {...props} />);
+      expect(screen.getByTestId("ontology-graph")).toBeDefined();
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+      vi.unstubAllGlobals();
+    }
+  });
+
   // --- Read-only vs editable ---
   it("renders without graph button when no class selected", () => {
     render(<StandardEditorLayout {...defaultProps({ nodes: sampleNodes, selectedIri: null })} />);

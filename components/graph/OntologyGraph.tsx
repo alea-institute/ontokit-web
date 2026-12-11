@@ -15,7 +15,7 @@ import {
   type Position,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowDown, ArrowLeft, ArrowRight, ChevronUp, ListFilter, LocateFixed, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ChevronUp, ListFilter, LocateFixed, RotateCcw, type LucideIcon } from "lucide-react";
 import { useReviewMode, type ReviewModeValue } from "@/components/review/ReviewModeProvider";
 import { useGraphChanges } from "@/lib/hooks/useGraphChanges";
 import { selectReviewGhost } from "@/lib/hooks/useReviewTree";
@@ -31,7 +31,8 @@ import {
   DEFAULT_GRAPH_VIEW,
   type GraphViewOptions,
 } from "@/lib/graph/lineage";
-import { focusViewport, fitViewport, layoutLineage, type GraphDirection } from "@/lib/graph/lineageLayout";
+import { boundsViewport, focusViewport, fitViewport, layoutLineage, type GraphDirection } from "@/lib/graph/lineageLayout";
+import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { GraphChange, GraphData, GraphEdgeType, GraphNodeReview } from "@/lib/graph/types";
 import { NODE_CHANGE_STYLES, OntologyNode, type OntologyNodeData } from "./OntologyNode";
 import { EDGE_CHANGE_STYLES, EDGE_STYLES, OntologyEdge, type OntologyEdgeData } from "./OntologyEdge";
@@ -52,6 +53,8 @@ interface OntologyGraphProps {
   onClose?: () => void;
   /** The close button's words, such as "Details". */
   closeLabel?: string;
+  /** The close button's icon. Defaults to a back arrow; a button that names a place, such as "Details", shows that place's icon. */
+  closeIcon?: LucideIcon;
 }
 
 interface BandData {
@@ -315,6 +318,7 @@ function GraphPanel({
   emptyState,
   onClose,
   closeLabel = "Back",
+  closeIcon: CloseIcon = ArrowLeft,
   source,
   reviewing,
 }: OntologyGraphProps & { source: GraphSource; reviewing?: GraphReviewing }) {
@@ -444,13 +448,17 @@ function GraphPanel({
   }, [graphView, layout, navigate, expandNode, siblingStatuses]);
 
   const framesWhole = !!reviewing;
-  /** Put the focus node dead centre, zoomed to show the whole graph when it fits legibly. */
-  const centerFocus = useCallback((duration = 0) => {
+  /**
+   * Put the focus node dead centre, zoomed to show the whole graph when it fits legibly. On a phone
+   * the automatic framing centres the whole graph instead; "Center on focus" (`onFocus`) still centres the node.
+   */
+  const centerFocus = useCallback((duration = 0, onFocus = false) => {
     const canvas = canvasRef.current, flow = flowRef.current;
     if (!canvas || !flow || !layout) return;
     const width = canvas.clientWidth || canvas.offsetWidth, height = canvas.clientHeight || canvas.offsetHeight;
-    // Review frames every mark around the class; ordinary browsing keeps the focus dead centre.
-    const frame = framesWhole ? fitViewport : focusViewport;
+    // Review frames every mark around the class; ordinary browsing keeps the focus dead centre, but a
+    // phone's narrow canvas centres the whole graph so the children below don't leave a blank band above.
+    const frame = framesWhole ? fitViewport : !onFocus && isSinglePaneViewport() ? boundsViewport : focusViewport;
     void flow.setViewport(frame(layout, { width, height }), { duration });
   }, [layout, framesWhole]);
 
@@ -541,7 +549,7 @@ function GraphPanel({
               onClick={onClose}
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-primary-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-400 dark:hover:bg-slate-700"
             >
-              <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+              <CloseIcon aria-hidden="true" className="h-4 w-4" />
               {closeLabel}
             </button>
           )}
@@ -664,7 +672,7 @@ function GraphPanel({
             className="graph-touch-controls"
           >
             <button
-              onClick={() => centerFocus(200)}
+              onClick={() => centerFocus(200, true)}
               className="react-flow__controls-button"
               aria-label="Center on focus"
               title="Center on focus"
