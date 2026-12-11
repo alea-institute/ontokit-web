@@ -39,7 +39,6 @@ import {
   COMPARE_DEMO_HEAD,
   COMPARE_DEMO_LARGE_PROJECT_ID,
   COMPARE_DEMO_ORPHANS_PROJECT_ID,
-  COMPARE_DEMO_PROJECT_ID,
   buildDemoHierarchy,
   buildDemoItems,
   buildLargeItems,
