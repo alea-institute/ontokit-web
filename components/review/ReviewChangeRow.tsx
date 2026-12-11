@@ -83,6 +83,7 @@ export function ReviewChangeRow({ item, move, needsParent = false }: {
   const currentId = review?.current?.change_id ?? review?.state.change;
   const focusRequest = review?.focusRequest ?? 0;
   const active = currentId === item.change_id || (move?.some((parent) => parent.change_id === currentId) ?? false);
+  const [wasActive, setWasActive] = useState(active);
   // Only Previous and Next move focus here. A row the reviewer reaches by pointer or Tab already
   // has focus where they put it; pulling it to the row mid-click scrolls the control away.
   // The provider remembers which step was answered: a row that mounts again later (the reviewer
@@ -128,8 +129,12 @@ export function ReviewChangeRow({ item, move, needsParent = false }: {
   const superseded = earlierDecision === "accepted" ? "Earlier acceptance superseded"
     : earlierDecision === "rejected" ? "Earlier rejection superseded" : "Superseded";
   const editing = draft !== undefined && active;
-  // An untouched edit does not come back when the reviewer returns to this change.
-  if (draft !== undefined && !active && draft === initial) setDraft(undefined);
+  // An untouched edit does not come back when the reviewer returns to this change. Only a move
+  // away drops it: the review value can reach this row a render after the row's own Edit click.
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (!active && draft !== undefined && draft === initial) setDraft(undefined);
+  }
   const disabled = session.blocked;
   const proposed = edited ?? item.after;
   const beforeTerms = members.flatMap(({ before }) => before ? [before] : []);

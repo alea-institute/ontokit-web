@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
+import { preloadReviewMode } from "@/components/review/ReviewModeProvider";
 import { createFixtureBackend } from "@/lib/compare/fixtureBackend";
 import { COMPARE_DEMO_BASE, COMPARE_DEMO_HEAD, buildDemoHierarchy, buildDemoItems } from "@/lib/compare/fixtures";
 import { ToastProvider } from "@/lib/context/ToastContext";
@@ -113,6 +114,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
   expect(unexpected).toEqual([]);
 });
+
+// Review code loads on entry; load it up front so each test starts with it in place.
+beforeAll(() => preloadReviewMode());
 
 describe("Editor page in review mode", () => {
   it("keeps the review bar out of ordinary editing", async () => {

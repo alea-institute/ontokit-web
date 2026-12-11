@@ -402,6 +402,41 @@ async function seriousViolations(page: Page) {
     .map(({ id, targets }) => `${id}: ${targets.join(", ")}`);
 }
 
+test("loads the review code on entry: a stand-in holds the bar's place, and a failed load offers Retry", async ({ page, baseURL }) => {
+  await stubEditor(page, baseURL);
+  // The first request for the review engine's chunk fails; the second is held, then let through.
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let requests = 0;
+  await page.route(/ReviewModeEngine/, async (route) => {
+    requests += 1;
+    if (requests === 1) return route.abort("failed");
+    await held;
+    return route.continue();
+  });
+  await page.goto(reviewUrl());
+
+  const failed = page.getByTestId("review-bar-failed");
+  await expect(failed.getByRole("alert")).toHaveText("Review could not load. Check the connection, then retry.");
+  await failed.getByRole("button", { name: "Retry" }).click();
+
+  // While the code loads, the stand-in sits where the bar will, with the bar's first-row height.
+  const loading = page.getByTestId("review-bar-loading");
+  await expect(loading).toBeVisible();
+  const before = await loading.boundingBox();
+  release();
+
+  const bar = page.getByRole("region", { name: "Review" });
+  await expect(bar.getByTestId("review-progress")).toContainText("0 of 46 decided");
+  const after = await bar.boundingBox();
+  expect(Math.abs((after?.height ?? 0) - (before?.height ?? 0))).toBeLessThanOrEqual(2);
+  expect(after?.y).toBe(before?.y);
+  // The deep link still takes the editor to the draft, and the keys work.
+  await expect(page).toHaveURL((url) => url.searchParams.get("branch") === HEAD);
+  await page.keyboard.press("j");
+  await expect(page).toHaveURL((url) => url.searchParams.has("change"));
+});
+
 /** Loading states pass through disabled and skeleton styles, so the check holds once the view settles. */
 async function settled(page: Page, view: string) {
   await expect(async () => expect(await seriousViolations(page), view).toEqual([])).toPass({ timeout: 20_000 });

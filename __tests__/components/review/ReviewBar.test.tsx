@@ -1,7 +1,8 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
+import { preloadReviewMode } from "@/components/review/ReviewModeProvider";
 import { ReviewBar } from "@/components/review/ReviewBar";
 import { ReviewModeProvider, exitBranch, useReviewMode, type ReviewActions } from "@/components/review/ReviewModeProvider";
 import { createFixtureBackend, type FixtureBackend } from "@/lib/compare/fixtureBackend";
@@ -105,6 +106,9 @@ afterEach(() => {
   cleanup();
   client.clear();
 });
+
+// Review code loads on entry; load it up front so each test starts with it in place.
+beforeAll(() => preloadReviewMode());
 
 describe("review bar", () => {
   it("stays out of the editor until the URL turns review on", () => {

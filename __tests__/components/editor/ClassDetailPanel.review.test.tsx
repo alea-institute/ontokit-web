@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
+import { preloadReviewMode } from "@/components/review/ReviewModeProvider";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { PropertyDetailPanel } from "@/components/editor/PropertyDetailPanel";
 import { IndividualDetailPanel } from "@/components/editor/IndividualDetailPanel";
@@ -88,6 +89,9 @@ beforeEach(() => {
   vi.spyOn(projectOntologyApi, "getClassDetail");
   fixture = createFixtureBackend({ items, hierarchy: buildDemoHierarchy(), latencyMs: 0 });
 });
+
+// Review code loads on entry; load it up front so each test starts with it in place.
+beforeAll(() => preloadReviewMode());
 
 describe("inline class review", () => {
   it("edits a translation in place and records acceptance without saving source", async () => {
