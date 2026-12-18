@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   pullRequestsApi,
   type PRStatus,
@@ -30,9 +30,14 @@ export function PRList({
   const [statusFilter, setStatusFilter] = useState<PRStatus | "all">(defaultStatus);
   const [skip, setSkip] = useState(0);
   const limit = 20;
+  // Only the latest request may update the list: switching tabs or pages
+  // while an earlier request is in flight must not let it land last.
+  const latestRequest = useRef(0);
 
   const loadPRs = useCallback(async () => {
     if (!projectId) return;
+    const request = ++latestRequest.current;
+    const isLatest = () => request === latestRequest.current;
 
     setIsLoading(true);
     setError(null);
@@ -47,14 +52,16 @@ export function PRList({
         skip,
         limit
       );
+      if (!isLatest()) return;
       setPrs(response.items);
       setTotal(response.total);
     } catch (err) {
+      if (!isLatest()) return;
       const message =
         err instanceof Error ? err.message : "Failed to load pull requests";
       setError(message);
     } finally {
-      setIsLoading(false);
+      if (isLatest()) setIsLoading(false);
     }
   }, [projectId, accessToken, statusFilter, skip]);
 
