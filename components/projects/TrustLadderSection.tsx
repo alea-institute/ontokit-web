@@ -107,6 +107,12 @@ export function TrustLadderSection({ projectId, accessToken, canManage }: TrustL
       draft.auto_accept_enabled !== query.data.auto_accept_enabled ||
       draft.auto_accept_quiet_days !== query.data.auto_accept_quiet_days);
 
+  // The inputs sit outside a <form>, so their min and max are never enforced;
+  // check them here. A cleared field reads as 0 and fails the same way.
+  const inRange = (value: number, max: number) => Number.isInteger(value) && value >= 1 && value <= max;
+  const thresholdInvalid = !inRange(draft.trust_promotion_threshold, 100);
+  const quietDaysInvalid = !inRange(draft.auto_accept_quiet_days, 90);
+
   const update = (patch: Partial<ProjectTrustSettings>) => {
     setSaved(false);
     setEdits((prev) => ({ ...prev, ...patch }));
@@ -146,8 +152,15 @@ export function TrustLadderSection({ projectId, accessToken, canManage }: TrustL
             onChange={(e) =>
               update({ trust_promotion_threshold: Number(e.target.value) })
             }
+            aria-invalid={thresholdInvalid || undefined}
+            aria-describedby={thresholdInvalid ? "trust-threshold-error" : undefined}
             className="w-24 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
           />
+          {thresholdInvalid && (
+            <p id="trust-threshold-error" className="mt-1 text-sm text-red-600 dark:text-red-400">
+              Enter a whole number from 1 to 100.
+            </p>
+          )}
         </div>
 
         <div>
@@ -191,14 +204,21 @@ export function TrustLadderSection({ projectId, accessToken, canManage }: TrustL
             value={draft.auto_accept_quiet_days}
             disabled={!draft.auto_accept_enabled}
             onChange={(e) => update({ auto_accept_quiet_days: Number(e.target.value) })}
+            aria-invalid={quietDaysInvalid || undefined}
+            aria-describedby={quietDaysInvalid ? "quiet-days-error" : undefined}
             className="w-24 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:cursor-not-allowed dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
           />
+          {quietDaysInvalid && (
+            <p id="quiet-days-error" className="mt-1 text-sm text-red-600 dark:text-red-400">
+              Enter a whole number of days from 1 to 90.
+            </p>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
           <Button
             size="sm"
-            disabled={!dirty || mutation.isPending}
+            disabled={!dirty || thresholdInvalid || quietDaysInvalid || mutation.isPending}
             onClick={() => mutation.mutate({ ...edits })}
           >
             {mutation.isPending ? "Saving…" : "Save trust settings"}

@@ -86,7 +86,8 @@ export function TranslationSettingsSection({
   const languageError =
     form.language_tags.length === 0 ||
     form.language_tags.some((tag) => !BCP47_PATTERN.test(tag));
-  const thresholdError = threshold < 0 || threshold > 1;
+  // A cleared field holds NaN, so it blocks Save instead of saving 0.
+  const thresholdError = !Number.isFinite(threshold) || threshold < 0 || threshold > 1;
   const valid = !modelError && !languageError && !thresholdError;
 
   const patchForm = (patch: Partial<TranslationConfigUpdate>) => {
@@ -174,7 +175,7 @@ export function TranslationSettingsSection({
 
       <div>
         <label htmlFor="translation-threshold" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-300">{form.verification_mechanism === "consensus" ? "Consensus" : "Confidence"} threshold</label>
-        <input id="translation-threshold" type="number" min="0" max="1" step="0.01" value={threshold} onChange={(event) => patchForm(form.verification_mechanism === "consensus" ? { consensus_threshold: Number(event.target.value) } : { confidence_threshold: Number(event.target.value) })} aria-invalid={thresholdError} className={inputClass} />
+        <input id="translation-threshold" type="number" min="0" max="1" step="0.01" value={Number.isNaN(threshold) ? "" : threshold} onChange={(event) => { const value = event.target.value.trim() === "" ? Number.NaN : Number(event.target.value); patchForm(form.verification_mechanism === "consensus" ? { consensus_threshold: value } : { confidence_threshold: value }); }} aria-invalid={thresholdError} className={inputClass} />
         {thresholdError && <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">Threshold must be between 0 and 1.</p>}
       </div>
 

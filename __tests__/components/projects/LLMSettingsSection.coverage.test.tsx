@@ -292,4 +292,35 @@ describe("LLM settings through the real hook, API client, and BYO store", () => 
     expect(screen.queryByRole("textbox", { name: "Generation model" })).toBeNull();
   });
 
+
+  it("will not save a negative budget, and says why", async () => {
+    const { updates } = setup();
+    await ready();
+    change(/Monthly budget/, "-5");
+    const button = screen.getByRole("button", { name: "Save AI Settings" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByLabelText(/Monthly budget/).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Enter 0 or more, or leave blank for no cap.")).toBeDefined();
+    save();
+    change(/Daily sub-cap/, "-1");
+    save();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(updates).toEqual([]);
+
+    change(/Monthly budget/, "0");
+    change(/Daily sub-cap/, "");
+    expect(button.disabled).toBe(false);
+    save();
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ monthly_budget_usd: 0, daily_cap_usd: null });
+  });
+
+  it("saves the model ID without surrounding spaces", async () => {
+    const { updates } = setup({ config: { ...initialConfig, provider: "ollama", model: "llama3", base_url: "http://localhost:11434" } });
+    const model = await screen.findByDisplayValue("llama3");
+    fireEvent.change(model, { target: { value: "  llama3.1  " } });
+    save();
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0].model).toBe("llama3.1");
+  });
 });
