@@ -25,6 +25,8 @@ const EXTERNAL_VOCABULARY_AUTHORITIES_AND_PATHS: readonly string[] = [
   "www.w3.org/ns/prov#",
 ];
 
+const EMPTY_LABELS: Record<string, string> = {};
+
 function isExternalVocabularyIri(iri: string): boolean {
   let rest: string;
   if (iri.startsWith("http://")) rest = iri.slice("http://".length);
@@ -53,19 +55,14 @@ export function useIriLabels(
   },
 ): Record<string, string> {
   const { projectId, accessToken, branch, labelHints } = opts;
-  const [labels, setLabels] = useState<Record<string, string>>({});
-  const pendingRef = useRef(new Set<string>());
-  const contextRef = useRef("");
-
-  // Reset cache when project/branch changes
+  // Labels are tagged with the project and branch they were resolved for, so
+  // a switch reads as an empty cache in the same render that switches.
   const contextKey = `${projectId}|${branch ?? ""}`;
-  useEffect(() => {
-    if (contextRef.current !== contextKey) {
-      contextRef.current = contextKey;
-      setLabels({});
-      pendingRef.current = new Set<string>();
-    }
-  }, [contextKey]);
+  const [resolved, setResolved] = useState<{ key: string; map: Record<string, string> }>(
+    () => ({ key: contextKey, map: {} }),
+  );
+  const labels = resolved.key === contextKey ? resolved.map : EMPTY_LABELS;
+  const pendingRef = useRef(new Set<string>());
 
   useEffect(() => {
     // Deduplicate and filter already-resolved IRIs
@@ -76,9 +73,11 @@ export function useIriLabels(
     if (unresolved.length === 0) return;
 
     // Mark as pending so we don't double-resolve
-    for (const iri of unresolved) pendingRef.current.add(iri);
+    const pending = pendingRef.current;
+    for (const iri of unresolved) pending.add(iri);
 
     let cancelled = false;
+    let finished = false;
 
     const resolve = async () => {
       const newLabels: Record<string, string> = {};
@@ -128,16 +127,24 @@ export function useIriLabels(
         );
       }
 
-      if (!cancelled && Object.keys(newLabels).length > 0) {
-        setLabels((prev) => ({ ...prev, ...newLabels }));
+      finished = true;
+      if (cancelled) return;
+      if (Object.keys(newLabels).length > 0) {
+        setResolved((prev) => ({
+          key: contextKey,
+          map: prev.key === contextKey ? { ...prev.map, ...newLabels } : newLabels,
+        }));
       }
-
-      // Clean up pending set
-      for (const iri of unresolved) pendingRef.current.delete(iri);
+      for (const iri of unresolved) pending.delete(iri);
     };
 
     resolve();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      // Release the IRIs this run will now discard, so the run that replaces
+      // it requests them again instead of waiting on a result nobody keeps.
+      if (!finished) for (const iri of unresolved) pending.delete(iri);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [iris.join(","), projectId, accessToken, branch]);
 

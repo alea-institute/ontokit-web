@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { useIriLabels } from "@/lib/hooks/useIriLabels";
 
 vi.mock("@/lib/api/client", () => ({
@@ -263,5 +263,64 @@ describe("useIriLabels", () => {
       expect(result.current["https://ontology.example.org/Person"]).toBe("Person");
     });
     expect(mockedGetClassDetail).toHaveBeenCalled();
+  });
+  it("resolves the same IRIs again after a branch switch", async () => {
+    const iri = "http://example.org/E";
+    mockedSearchEntities.mockImplementation(async (_project: string, _query: string, _token: string, branch: string) => ({
+      results: [{ iri, label: `E@${branch}` }],
+    }));
+    const { result, rerender } = renderHook(
+      ({ branch }) => useIriLabels([iri], { projectId: "proj-1", branch }),
+      { initialProps: { branch: "main" } },
+    );
+    await waitFor(() => expect(result.current[iri]).toBe("E@main"));
+
+    rerender({ branch: "dev" });
+    // The main-branch label must not show for dev while dev's label loads.
+    expect(result.current[iri]).toBeUndefined();
+    await waitFor(() => expect(result.current[iri]).toBe("E@dev"));
+  });
+
+  it("drops a label that resolves for a branch the caller has left", async () => {
+    const iri = "http://example.org/E";
+    let releaseMain!: () => void;
+    const mainGate = new Promise<void>((resolve) => { releaseMain = resolve; });
+    mockedSearchEntities.mockImplementation(async (_project: string, _query: string, _token: string, branch: string) => {
+      if (branch === "main") await mainGate;
+      return { results: [{ iri, label: `E@${branch}` }] };
+    });
+    const { result, rerender } = renderHook(
+      ({ branch }) => useIriLabels([iri], { projectId: "proj-1", branch }),
+      { initialProps: { branch: "main" } },
+    );
+    rerender({ branch: "dev" });
+    await waitFor(() => expect(result.current[iri]).toBe("E@dev"));
+
+    await act(async () => { releaseMain(); await mainGate; });
+    expect(result.current[iri]).toBe("E@dev");
+  });
+
+  it("labels an IRI whose lookup was cancelled when the IRI list grew", async () => {
+    const e = "http://example.org/E";
+    const f = "http://example.org/F";
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let eCalls = 0;
+    mockedSearchEntities.mockImplementation(async (_project: string, query: string) => {
+      if (query === "E" && ++eCalls === 1) await firstGate;
+      return { results: [{ iri: query === "E" ? e : f, label: `L-${query}` }] };
+    });
+    mockedGetClassDetail.mockRejectedValue(new Error("not a class"));
+
+    const { result, rerender } = renderHook(
+      ({ iris }) => useIriLabels(iris, { projectId: "proj-1" }),
+      { initialProps: { iris: [e] } },
+    );
+    rerender({ iris: [e, f] });
+    await waitFor(() => expect(result.current[f]).toBe("L-F"));
+    await waitFor(() => expect(result.current[e]).toBe("L-E"));
+
+    await act(async () => { releaseFirst(); await firstGate; });
+    expect(result.current[e]).toBe("L-E");
   });
 });
