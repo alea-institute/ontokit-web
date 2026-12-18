@@ -67,11 +67,14 @@ export function formatDateTime(dateString: string): string {
 /** Format a timestamp as a compact relative age, falling back to a locale date. */
 export function formatTimeAgo(dateInput: Date | string, now = new Date()): string {
   const date = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(date.getTime())) return "";
   const diffMs = now.getTime() - date.getTime();
   const diffMin = Math.floor(diffMs / 60_000);
   const diffHrs = Math.floor(diffMs / 3_600_000);
   const diffDays = Math.floor(diffMs / 86_400_000);
 
+  // A minute of clock skew still reads as "just now"; a later time gets its date.
+  if (diffMs < -60_000) return date.toLocaleDateString();
   if (diffMin < 1) return "just now";
   if (diffMin < 60) return `${diffMin}m ago`;
   if (diffHrs < 24) return `${diffHrs}h ago`;
@@ -91,6 +94,12 @@ export function getPreferredLabel(
   // Try to find the preferred language
   const preferred = labels.find((l) => l.lang === preferredLang);
   if (preferred) return preferred.value;
+
+  // Then the same language under another region or case: "en-US" or "EN" for
+  // "en", and "en" for "en-GB".
+  const primary = preferredLang.toLowerCase().split("-")[0];
+  const sameLanguage = labels.find((l) => (l.lang ?? "").toLowerCase().split("-")[0] === primary);
+  if (sameLanguage) return sameLanguage.value;
 
   // Fall back to first label
   return labels[0].value;
