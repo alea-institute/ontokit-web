@@ -47,10 +47,26 @@ const PROVIDERS: ProviderOption[] = [
   { value: "custom", label: "Custom endpoint", requiresApiKey: false, isLocal: true },
 ];
 
-// Parse a budget input into a positive number, or null (blank / non-finite).
+// Parse a budget input into a non-negative number, or null (blank, non-finite or negative).
 function parseBudget(value: string): number | null {
   const n = parseFloat(value);
-  return value.trim() && Number.isFinite(n) ? n : null;
+  return value.trim() && Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+// A typed budget that is not a number of 0 or more. Blank means "no cap" and is valid.
+// The inputs sit outside a <form>, so their min="0" is never enforced.
+function isInvalidBudget(value: string): boolean {
+  return value.trim() !== "" && parseBudget(value) === null;
+}
+
+function BudgetHint({ id, invalid }: { id: string; invalid: boolean }) {
+  return invalid ? (
+    <p id={id} className="mt-1 text-xs text-red-600 dark:text-red-400">
+      Enter 0 or more, or leave blank for no cap.
+    </p>
+  ) : (
+    <p id={id} className="mt-1 text-xs text-slate-500">Leave blank for no cap.</p>
+  );
 }
 
 function getProviderIcon(provider: LLMProviderType) {
@@ -295,7 +311,7 @@ export function LLMSettingsSection({
 
       await updateConfig({
         provider,
-        model,
+        model: model.trim(),
         model_tier: modelTier,
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
         ...(isLocalProvider && baseUrl.trim()
@@ -582,10 +598,12 @@ export function LLMSettingsSection({
             step="1"
             value={monthlyBudget}
             onChange={(e) => setMonthlyBudget(e.target.value)}
+            aria-invalid={isInvalidBudget(monthlyBudget) || undefined}
+            aria-describedby="llm-monthly-budget-hint"
             placeholder="No cap"
             className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
           />
-          <p className="mt-1 text-xs text-slate-500">Leave blank for no cap.</p>
+          <BudgetHint id="llm-monthly-budget-hint" invalid={isInvalidBudget(monthlyBudget)} />
         </div>
         <div>
           <label
@@ -601,10 +619,12 @@ export function LLMSettingsSection({
             step="1"
             value={dailyCap}
             onChange={(e) => setDailyCap(e.target.value)}
+            aria-invalid={isInvalidBudget(dailyCap) || undefined}
+            aria-describedby="llm-daily-cap-hint"
             placeholder="No cap"
             className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
           />
-          <p className="mt-1 text-xs text-slate-500">Leave blank for no cap.</p>
+          <BudgetHint id="llm-daily-cap-hint" invalid={isInvalidBudget(dailyCap)} />
         </div>
       </div>
 
@@ -690,7 +710,13 @@ export function LLMSettingsSection({
       <div>
         <Button
           onClick={handleSave}
-          disabled={isUpdating || validationStatus === "validating" || !isModelValid}
+          disabled={
+            isUpdating ||
+            validationStatus === "validating" ||
+            !isModelValid ||
+            isInvalidBudget(monthlyBudget) ||
+            isInvalidBudget(dailyCap)
+          }
           className="flex items-center gap-2"
         >
           {isUpdating ? (

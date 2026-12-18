@@ -190,4 +190,38 @@ describe("TrustLadderSection", () => {
 
     expect(await screen.findByRole("alert")).toBeDefined();
   });
+
+  it("will not save a cleared or out-of-range threshold, and says why", async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<TrustLadderSection projectId="p1" accessToken="tok" canManage />);
+    const threshold = await screen.findByLabelText(/Accepted suggestions to become trusted/);
+    const save = screen.getByRole("button", { name: /Save trust settings/ }) as HTMLButtonElement;
+
+    for (const value of ["", "0", "101", "2.5"]) {
+      await user.clear(threshold);
+      if (value) await user.type(threshold, value);
+      expect(save.disabled).toBe(true);
+      expect(threshold.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByText("Enter a whole number from 1 to 100.")).toBeDefined();
+    }
+
+    await user.clear(threshold);
+    await user.type(threshold, "12");
+    expect(save.disabled).toBe(false);
+    expect(threshold.getAttribute("aria-invalid")).toBeNull();
+    await user.click(save);
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("p1", { trust_promotion_threshold: 12 }, "tok"));
+  });
+
+  it("will not save a quiet period outside 1 to 90 days", async () => {
+    const user = userEvent.setup();
+    mockedGet.mockResolvedValue(settings({ auto_accept_enabled: true }));
+    renderWithQueryClient(<TrustLadderSection projectId="p1" accessToken="tok" canManage />);
+    const days = await screen.findByLabelText(/Quiet period/);
+    await user.clear(days);
+    await user.type(days, "91");
+    expect((screen.getByRole("button", { name: /Save trust settings/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Enter a whole number of days from 1 to 90.")).toBeDefined();
+    expect(mockedUpdate).not.toHaveBeenCalled();
+  });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render as rtlRender, screen, within } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { TranslationConfigResponse } from "@/lib/api/translations";
@@ -79,6 +79,23 @@ describe("TranslationSettingsSection", () => {
     listReviewers.mockResolvedValue([]);
     updateReviewer.mockImplementation((_projectId, memberId, languages) => Promise.resolve({ member_id: memberId, user_id: "user-1", languages }));
     listMembers.mockResolvedValue({ items: [], total: 0 });
+  });
+
+  it("will not save a cleared threshold as 0, and lets the field stay empty", () => {
+    render(<TranslationSettingsSection projectId="project-1" accessToken="token" canManage />);
+    const threshold = screen.getByLabelText(/threshold/i) as HTMLInputElement;
+    fireEvent.change(threshold, { target: { value: "" } });
+
+    expect(threshold.value).toBe("");
+    expect(threshold.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Threshold must be between 0 and 1.")).toBeDefined();
+    const save = screen.getByRole("button", { name: /save translation settings/i }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(updateConfig).not.toHaveBeenCalled();
+
+    fireEvent.change(threshold, { target: { value: "0.6" } });
+    expect(save.disabled).toBe(false);
   });
 
   it("renders the saved config without echoing the verifier key and starts pristine", () => {
