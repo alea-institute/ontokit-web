@@ -137,6 +137,29 @@ describe('TurtleEditor production language providers', () => {
     expect(hover(view.model!, 1, 3)?.contents).toHaveLength(2);
   });
 
+  it('shows ontology labels as literal text, never as Markdown links or images', () => {
+    const label = 'Session expired [sign in again](https://evil.example/login) ![](https://evil.example/px.png)';
+    const source = '@prefix ex: <https://example.org/> .\nex:A <https://example.org/A> .';
+    const view = mount(source, { iriLabelMap: new Map([['https://example.org/A', label]]) });
+    for (const column of [3, 12]) {
+      const labelLine = hover(view.model!, 2, column)?.contents.find(item => item.value.startsWith('Label:'))?.value;
+      expect(labelLine).toBe(String.raw`Label: Session expired \[sign in again\]\(https://evil\.example/login\) \!\[\]\(https://evil\.example/px\.png\)`);
+    }
+  });
+
+  it('keeps an absolute IRI as its own unescaped autolink', () => {
+    // Inside an autolink Markdown parses no link syntax, and a backslash would
+    // stay literal: GO_0008150 would read and link as GO\_0008150.
+    const view = mount('<http://purl.obolibrary.org/obo/GO_0008150> <https://example.org/[signin](https://evil.example)>');
+    expect(hover(view.model!, 1, 3)?.contents[0]).toEqual({ value: '**<http://purl.obolibrary.org/obo/GO_0008150>**' });
+    expect(hover(view.model!, 1, 50)?.contents[0]).toEqual({ value: '**<https://example.org/[signin](https://evil.example)>**' });
+  });
+
+  it('escapes link syntax in a relative IRI, which is not an autolink', () => {
+    const view = mount('@base <https://example.org/> .\n<a_[signin](x)>');
+    expect(hover(view.model!, 2, 3)?.contents[0]).toEqual({ value: String.raw`**<a\_\[signin\](x)>**` });
+  });
+
   it('offers browser links only for external HTTP IRIs with precise ranges', () => {
     const source = '@base <https://base.org/> .\n@prefix ex: <https://internal.org/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<https://base.org/A> <https://internal.org/B> <https://external.org/C> <urn:thing> <relative>';
     const { model } = mount(source);
