@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, within, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 // ---- BranchContext mock ----
@@ -309,6 +309,38 @@ describe("BranchSelector", () => {
     await user.type(input, "feature/enter-branch{Enter}");
 
     expect(mockCreateBranch).toHaveBeenCalledWith("feature/enter-branch");
+  });
+
+  it("creates the branch once when Enter and Create both land before it answers", async () => {
+    let finish!: (branch: { name: string; is_default: boolean }) => void;
+    mockCreateBranch.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const user = userEvent.setup();
+    render(<BranchSelector canCreateBranch />);
+    await user.click(screen.getByRole("button"));
+    await user.click(screen.getByText("Create new branch"));
+
+    await user.type(screen.getByPlaceholderText("feature/my-changes"), "feature/x{Enter}{Enter}");
+    fireEvent.click(screen.getByText("Create"));
+    expect(mockCreateBranch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Create").closest("button")?.disabled).toBe(true);
+
+    await act(async () => { finish({ name: "feature/x", is_default: false }); });
+    expect(mockCreateBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the user try again after a failed create", async () => {
+    mockCreateBranch.mockRejectedValueOnce(new Error("Branch already exists"));
+    const user = userEvent.setup();
+    render(<BranchSelector canCreateBranch />);
+    await user.click(screen.getByRole("button"));
+    await user.click(screen.getByText("Create new branch"));
+
+    await user.type(screen.getByPlaceholderText("feature/my-changes"), "feature/x{Enter}");
+    expect(await screen.findByText("Branch already exists")).toBeDefined();
+    expect(screen.getByText("Create").closest("button")?.disabled).toBe(false);
+
+    await user.click(screen.getByText("Create"));
+    expect(mockCreateBranch).toHaveBeenCalledTimes(2);
   });
 
   it("cancels create on Escape key", async () => {
