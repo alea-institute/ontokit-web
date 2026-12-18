@@ -116,12 +116,15 @@ export function parseDeclarations(source: string): ParsedDeclarations {
   let base: string | undefined;
 
   for (const line of source.split("\n")) {
+    // A directive opens its line, so a commented-out declaration or one
+    // quoted in a literal never overrides the live one. Prefix names may
+    // hold `-` and `.` (Turtle PN_PREFIX), as in `my-ont:`.
     // @prefix ex: <ns> .  OR  PREFIX ex: <ns>
-    const pm = line.match(/@?prefix\s+(\w*):\s*<([^>]+)>/i);
+    const pm = line.match(/^\s*@?prefix\s+([^\s:<>]*):\s*<([^>]+)>/i);
     if (pm) prefixes[pm[1]] = pm[2];
 
     // @base <ns> .  OR  BASE <ns>
-    const bm = line.match(/@?base\s+<([^>]+)>/i);
+    const bm = line.match(/^\s*@?base\s+<([^>]+)>/i);
     if (bm) base = bm[1];
   }
 
