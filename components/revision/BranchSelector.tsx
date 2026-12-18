@@ -73,6 +73,8 @@ export function BranchSelector({
   // A locked selector never shows its menu, even one left open when the lock arrived.
   const isOpen = openRequested && !lockedReason;
   const [isCreating, setIsCreating] = useState(false);
+  const [isSubmittingCreate, setIsSubmittingCreate] = useState(false);
+  const creatingRef = useRef(false);
   const [newBranchName, setNewBranchName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -129,7 +131,11 @@ export function BranchSelector({
   };
 
   const handleCreateBranch = async () => {
-    if (!newBranchName.trim()) return;
+    // Enter and a click on Create can both land before the first request
+    // answers; only one may create the branch.
+    if (!newBranchName.trim() || creatingRef.current) return;
+    creatingRef.current = true;
+    setIsSubmittingCreate(true);
 
     setError(null);
     try {
@@ -141,6 +147,9 @@ export function BranchSelector({
       setIsOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create branch");
+    } finally {
+      creatingRef.current = false;
+      setIsSubmittingCreate(false);
     }
   };
 
@@ -261,7 +270,7 @@ export function BranchSelector({
                   autoFocus
                 />
                 <div className="mt-2 flex gap-2">
-                  <Button size="sm" onClick={handleCreateBranch}>
+                  <Button size="sm" onClick={handleCreateBranch} disabled={isSubmittingCreate}>
                     Create
                   </Button>
                   <Button
