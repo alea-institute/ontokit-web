@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useCallback } from "react";
+import { useCallback, useEffect, useId, useRef } from "react";
 import { DiffEditor, type Monaco } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { X } from "lucide-react";
@@ -71,21 +71,39 @@ export function NormalizationDiffViewer({
     onClose();
   }, [onClose]);
 
+  const id = useId();
+  const titleId = `${id}-title`;
+  const descriptionId = `${id}-description`;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) handleClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleClose]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="flex h-[90vh] w-[95vw] max-w-7xl flex-col rounded-lg bg-white shadow-xl dark:bg-slate-800">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        className="flex h-[90vh] w-[95vw] max-w-7xl flex-col rounded-lg bg-white shadow-xl dark:bg-slate-800"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+            <h2 id={titleId} className="text-lg font-semibold text-slate-900 dark:text-white">
               Normalization Preview
             </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
+            <p id={descriptionId} className="text-sm text-slate-500 dark:text-slate-400">
               Review the changes that will be made to your ontology file
             </p>
           </div>
-          <Button variant="ghost" size="sm" onClick={handleClose}>
-            <X className="h-5 w-5" />
+          <Button variant="ghost" size="sm" onClick={handleClose} aria-label="Close preview">
+            <X className="h-5 w-5" aria-hidden="true" />
           </Button>
         </div>
 

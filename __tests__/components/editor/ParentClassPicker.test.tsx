@@ -215,4 +215,12 @@ describe("ParentClassPicker", () => {
       expect(screen.getByText("95%")).toBeDefined();
     });
   });
+
+  it("names its icon-only close button", () => {
+    render(<ParentClassPicker {...defaultProps} />);
+    const close = screen.getByRole("button", { name: "Close class picker" });
+    expect(close.getAttribute("type")).toBe("button");
+    fireEvent.click(close);
+    expect(defaultProps.onClose).toHaveBeenCalled();
+  });
 });

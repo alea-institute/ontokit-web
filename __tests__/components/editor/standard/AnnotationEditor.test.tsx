@@ -402,4 +402,13 @@ describe("AnnotationPropertyPicker", () => {
     fireEvent.mouseDown(screen.getByTestId("outside"));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("names its icon-only close button", () => {
+    const onClose = vi.fn();
+    render(<AnnotationPropertyPicker onSelect={vi.fn()} onClose={onClose} />);
+    const close = screen.getByRole("button", { name: "Close property picker" });
+    expect(close.getAttribute("type")).toBe("button");
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalled();
+  });
 });

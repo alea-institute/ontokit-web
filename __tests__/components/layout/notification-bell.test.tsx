@@ -387,4 +387,18 @@ describe("NotificationBell — PR Party rows", () => {
     // No "undefined ·" leaking into the meta line of the project-less row.
     expect(screen.queryByText(/undefined/)).toBeNull();
   });
+
+  it("reports whether its panel is open and which element it controls", async () => {
+    setupHook({ notifications: [], unreadCount: 0 });
+    render(<NotificationBell />);
+    const bell = screen.getByRole("button", { name: "Notifications" });
+    expect(bell.getAttribute("aria-expanded")).toBe("false");
+    expect(bell.getAttribute("aria-controls")).toBeNull();
+
+    await userEvent.click(bell);
+    expect(bell.getAttribute("aria-expanded")).toBe("true");
+    const panelId = bell.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    expect(document.getElementById(panelId!)?.textContent).toContain("Notifications");
+  });
 });

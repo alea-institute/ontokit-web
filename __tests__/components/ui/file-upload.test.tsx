@@ -132,4 +132,10 @@ describe("FileUpload", () => {
     );
     expect(screen.getByText("Upload failed")).toBeDefined();
   });
+
+  it("names the remove button after the selected file", () => {
+    const file = new File(["content"], "ontology.ttl");
+    render(<FileUpload {...defaultProps} selectedFile={file} />);
+    expect(screen.getByRole("button", { name: "Remove ontology.ttl" })).toBeDefined();
+  });
 });
