@@ -346,4 +346,59 @@ describe("PRList", () => {
     expect(screen.queryByText("Previous")).toBeNull();
     expect(screen.queryByText("Next")).toBeNull();
   });
+
+  describe("responses that arrive out of order", () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (reason: unknown) => void;
+      const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    }
+
+    it("keeps the current tab's results when an earlier tab's request lands last", async () => {
+      const open = deferred<PRListResponse>();
+      const merged = deferred<PRListResponse>();
+      mockList.mockImplementation((_project: string, _token: string, status?: string) =>
+        status === "merged" ? merged.promise : open.promise);
+      render(<PRList projectId="proj-1" accessToken="token-123" />);
+
+      fireEvent.click(screen.getByText("Merged"));
+      await act(async () => { merged.resolve(makeListResponse([makePR({ id: "m", title: "Merged PR", status: "merged" })], 1)); });
+      await act(async () => { open.resolve(makeListResponse([makePR({ id: "o", title: "Open PR" })], 7)); });
+
+      expect(screen.getByTestId("pr-item-m")).toBeDefined();
+      expect(screen.queryByTestId("pr-item-o")).toBeNull();
+    });
+
+    it("ignores an earlier tab's failure once a later request has answered", async () => {
+      const open = deferred<PRListResponse>();
+      const merged = deferred<PRListResponse>();
+      mockList.mockImplementation((_project: string, _token: string, status?: string) =>
+        status === "merged" ? merged.promise : open.promise);
+      render(<PRList projectId="proj-1" accessToken="token-123" />);
+
+      fireEvent.click(screen.getByText("Merged"));
+      await act(async () => { merged.resolve(makeListResponse([makePR({ id: "m", title: "Merged PR", status: "merged" })], 1)); });
+      await act(async () => { open.reject(new Error("Open list failed")); });
+
+      expect(screen.queryByText("Open list failed")).toBeNull();
+      expect(screen.getByTestId("pr-item-m")).toBeDefined();
+    });
+
+    it("keeps loading until the latest request answers", async () => {
+      const open = deferred<PRListResponse>();
+      const merged = deferred<PRListResponse>();
+      mockList.mockImplementation((_project: string, _token: string, status?: string) =>
+        status === "merged" ? merged.promise : open.promise);
+      const { container } = render(<PRList projectId="proj-1" accessToken="token-123" />);
+
+      fireEvent.click(screen.getByText("Merged"));
+      await act(async () => { open.resolve(makeListResponse([makePR({ id: "o", title: "Open PR" })], 7)); });
+      expect(container.querySelector(".animate-spin")).not.toBeNull();
+      expect(screen.queryByTestId("pr-item-o")).toBeNull();
+
+      await act(async () => { merged.resolve(makeListResponse([], 0)); });
+      expect(container.querySelector(".animate-spin")).toBeNull();
+    });
+  });
 });
