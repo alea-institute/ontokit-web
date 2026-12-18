@@ -36,7 +36,28 @@ export interface BlockRange {
 
 export interface ExistingTurtleBlock {
   subject: string;
-  predicateObjects: Array<{ predicate: string; text: string }>;
+  predicateObjects: Array<{
+    predicate: string;
+    /** The entry from its predicate to its last object; comments before it are excluded. */
+    text: string;
+    /**
+     * The `#` comment lines written before the predicate, with the whitespace
+     * after them, so a carried entry keeps them. Absent when there are none.
+     */
+    leading?: string;
+  }>;
+}
+
+/** Offset of the first character after leading whitespace and `#` comment lines. */
+function leadingCommentsEnd(text: string): number {
+  let index = 0;
+  for (;;) {
+    while (index < text.length && /\s/u.test(text[index])) index++;
+    if (text[index] !== "#") return index;
+    const newline = text.indexOf("\n", index);
+    if (newline < 0) return text.length;
+    index = newline + 1;
+  }
 }
 
 export function parseExistingTurtleBlock(block: string): ExistingTurtleBlock {
@@ -46,66 +67,101 @@ export function parseExistingTurtleBlock(block: string): ExistingTurtleBlock {
   }
 
   const body = block.slice(subjectMatch[0].length);
+  // Each entry runs from `start` to the end of its last token (`codeEnd`). A
+  // comment after that token stays out of the entry: carried verbatim, it
+  // would swallow the `;` or `.` the regenerated block appends.
   const parts: string[] = [];
   let start = 0;
+  let codeEnd = 0;
   let depth = 0;
   let quote = "";
   let longString = false;
   let inIri = false;
+  const push = () => {
+    const part = body.slice(start, Math.max(start, codeEnd)).replace(/^\s+/u, "");
+    if (part.slice(leadingCommentsEnd(part)).trim()) parts.push(part);
+  };
 
   for (let index = 0; index < body.length; index++) {
     const char = body[index];
 
     if (quote) {
-      if (longString) {
-        if (body.slice(index, index + 3) === quote.repeat(3)) {
+      if (char === "\\") {
+        index++;
+      } else if (longString) {
+        if (body.startsWith(quote.repeat(3), index)) {
           quote = "";
           longString = false;
           index += 2;
         }
-      } else if (char === "\\") {
-        index++;
       } else if (char === quote) {
         quote = "";
       }
+      codeEnd = index + 1;
       continue;
     }
 
     if (inIri) {
       if (char === ">") inIri = false;
+      codeEnd = index + 1;
       continue;
     }
 
-    if (body.slice(index, index + 3) === '\"\"\"' || body.slice(index, index + 3) === "'''") {
+    if (char === "#") {
+      const newline = body.indexOf("\n", index);
+      index = newline < 0 ? body.length : newline;
+      continue;
+    }
+    if (/\s/u.test(char)) continue;
+
+    if (char === "\\") {
+      // A local-name escape such as `ex:a\;b`.
+      index++;
+      codeEnd = index + 1;
+      continue;
+    }
+    if (body.startsWith('"""', index) || body.startsWith("'''", index)) {
       quote = char;
       longString = true;
       index += 2;
+      codeEnd = index + 1;
       continue;
     }
     if (char === '"' || char === "'") {
       quote = char;
+      codeEnd = index + 1;
       continue;
     }
     if (char === "<") {
       inIri = true;
+      codeEnd = index + 1;
       continue;
     }
     if (char === "[" || char === "(") depth++;
     if (char === "]" || char === ")") depth--;
 
-    if (depth === 0 && (char === ";" || (char === "." && /\s|$/.test(body[index + 1] ?? "")))) {
-      const part = body.slice(start, index).trim();
-      if (part) parts.push(part);
-      start = index + 1;
+    const next = body[index + 1];
+    if (depth === 0 && (char === ";" || (char === "." && (next === undefined || /[\s#]/u.test(next))))) {
+      push();
+      start = codeEnd = index + 1;
+      continue;
     }
+    codeEnd = index + 1;
   }
+  // An unterminated block keeps its last entry.
+  push();
 
   return {
     subject: subjectMatch[1],
-    predicateObjects: parts.map((text) => ({
-      predicate: text.match(/^\S+/u)?.[0] ?? "",
-      text,
-    })),
+    predicateObjects: parts.map((part) => {
+      const split = leadingCommentsEnd(part);
+      const text = part.slice(split);
+      return {
+        predicate: text.match(/^\S+/u)?.[0] ?? "",
+        text,
+        ...(split > 0 ? { leading: part.slice(0, split) } : {}),
+      };
+    }),
   };
 }
 
@@ -520,16 +576,17 @@ export function isStructuralObjectText(term: string): boolean {
  * values. An entry made only of such items is carried verbatim.
  */
 export function carriedPredicateObjectText(
-  entry: { predicate: string; text: string },
+  entry: { predicate: string; text: string; leading?: string },
   described: Set<string>,
 ): string | null {
-  if (!described.has(entry.predicate)) return entry.text;
+  const leading = entry.leading ?? "";
+  if (!described.has(entry.predicate)) return leading + entry.text;
   if (entry.predicate === "a") return null;
   const items = splitObjectList(entry.text.slice(entry.predicate.length));
   const structural = items.filter(isStructuralObjectText);
   if (structural.length === 0) return null;
-  if (structural.length === items.length) return entry.text;
-  return `${entry.predicate} ${structural.join(", ")}`;
+  if (structural.length === items.length) return leading + entry.text;
+  return `${leading}${entry.predicate} ${structural.join(", ")}`;
 }
 
 /**
