@@ -71,6 +71,35 @@ describe("getPreferredLabel", () => {
     expect(getPreferredLabel([])).toBe("");
   });
 
+  it("prefers a regional variant of the language over another language", () => {
+    const labels = [
+      { value: "Personne", lang: "fr" },
+      { value: "Person", lang: "en-US" },
+    ];
+    expect(getPreferredLabel(labels, "en")).toBe("Person");
+  });
+
+  it("matches the language without regard to case", () => {
+    expect(getPreferredLabel([{ value: "Personne", lang: "fr" }, { value: "Person", lang: "EN" }], "en")).toBe("Person");
+  });
+
+  it("falls back from a regional preference to its base language", () => {
+    expect(getPreferredLabel([{ value: "Personne", lang: "fr" }, { value: "Person", lang: "en" }], "en-GB")).toBe("Person");
+  });
+
+  it("keeps an exact match ahead of a regional variant", () => {
+    expect(getPreferredLabel([{ value: "Color", lang: "en-US" }, { value: "Colour", lang: "en" }], "en")).toBe("Colour");
+  });
+
+  it("tolerates a label whose language the API sent as null", () => {
+    const labels = [{ value: "Persona", lang: null }, { value: "Person", lang: "en-US" }] as unknown as { value: string; lang: string }[];
+    expect(getPreferredLabel(labels, "en")).toBe("Person");
+  });
+
+  it("does not treat a label without a language as a match", () => {
+    expect(getPreferredLabel([{ value: "Persona", lang: "it" }, { value: "Person", lang: "" }], "en")).toBe("Persona");
+  });
+
   it("uses en as default language", () => {
     const labels = [
       { value: "Persona", lang: "it" },
@@ -105,6 +134,20 @@ describe("formatTimeAgo", () => {
     ["2026-08-18T12:00:00Z", "2d ago"],
   ])("formats %s as %s", (date, expected) => {
     expect(formatTimeAgo(date, now)).toBe(expected);
+  });
+
+  it("still reads a timestamp under a minute ahead as just now", () => {
+    expect(formatTimeAgo("2026-08-20T12:00:30Z", now)).toBe("just now");
+  });
+
+  it("shows the date for a timestamp further in the future", () => {
+    const future = new Date("2026-08-23T12:00:00Z");
+    expect(formatTimeAgo(future, now)).toBe(future.toLocaleDateString());
+  });
+
+  it("returns an empty string for an unparseable timestamp", () => {
+    expect(formatTimeAgo("not-a-date", now)).toBe("");
+    expect(formatTimeAgo(new Date(Number.NaN), now)).toBe("");
   });
 
   it("accepts Date inputs and falls back to a locale date after seven days", () => {
