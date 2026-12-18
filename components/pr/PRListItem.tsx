@@ -2,7 +2,7 @@
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { type PullRequest } from "@/lib/api/pullRequests";
-import { cn } from "@/lib/utils";
+import { calendarDaysAgo, cn } from "@/lib/utils";
 import {
   GitPullRequest,
   GitMerge,
@@ -25,10 +25,9 @@ export function PRListItem({ pr, projectId, className }: PRListItemProps) {
   const formatDate = (timestamp: string) => {
     const date = new Date(timestamp);
     const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    const diffDays = calendarDaysAgo(date, now);
 
-    if (diffDays === 0) {
+    if (diffDays <= 0) {
       return "today";
     } else if (diffDays === 1) {
       return "yesterday";

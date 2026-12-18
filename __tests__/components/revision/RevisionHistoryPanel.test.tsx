@@ -22,7 +22,8 @@ vi.mock("@/components/ui/button", () => ({
   ),
 }));
 
-vi.mock("@/lib/utils", () => ({
+vi.mock("@/lib/utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/utils")>()),
   cn: (...args: unknown[]) => args.filter(Boolean).join(" "),
 }));
 
@@ -354,6 +355,40 @@ describe("RevisionHistoryPanel", () => {
       expect(screen.getByText("Yesterday commit")).toBeDefined();
     });
     expect(screen.getByText("Yesterday")).toBeDefined();
+  });
+
+  it("calls a late commit from the previous calendar day 'Yesterday', not a time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 3, 8, 8, 0));
+    mockGetHistory.mockResolvedValue({
+      project_id: "proj-1",
+      commits: [makeCommit({ hash: "late1", short_hash: "late1d", message: "Late commit", timestamp: new Date(2026, 3, 7, 23, 0).toISOString() })],
+      total: 1,
+    });
+    await act(async () => {
+      render(<RevisionHistoryPanel {...defaultProps} />);
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Late commit")).toBeDefined();
+    });
+    expect(screen.getByText("Yesterday")).toBeDefined();
+  });
+
+  it("counts 'N days ago' in calendar days", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 3, 8, 8, 0));
+    mockGetHistory.mockResolvedValue({
+      project_id: "proj-1",
+      commits: [makeCommit({ hash: "late2", short_hash: "late2d", message: "Older late commit", timestamp: new Date(2026, 3, 5, 23, 0).toISOString() })],
+      total: 1,
+    });
+    await act(async () => {
+      render(<RevisionHistoryPanel {...defaultProps} />);
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Older late commit")).toBeDefined();
+    });
+    expect(screen.getByText("3 days ago")).toBeDefined();
   });
 
   it("formats recent timestamps as 'N days ago'", async () => {

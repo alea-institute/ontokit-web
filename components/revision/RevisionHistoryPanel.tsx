@@ -3,7 +3,7 @@
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useCallback, useEffect, useState } from "react";
 import { revisionsApi, type RevisionCommit } from "@/lib/api/revisions";
-import { cn } from "@/lib/utils";
+import { calendarDaysAgo, cn } from "@/lib/utils";
 import {
   History,
   GitMerge,
@@ -90,10 +90,9 @@ export function RevisionHistoryPanel({
   const formatDate = (timestamp: string) => {
     const date = new Date(timestamp);
     const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    const diffDays = calendarDaysAgo(date, now);
 
-    if (diffDays === 0) {
+    if (diffDays <= 0) {
       // Today - show time
       return date.toLocaleTimeString(undefined, {
         hour: "2-digit",

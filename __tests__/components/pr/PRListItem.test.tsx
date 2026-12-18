@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import type { PullRequest } from "@/lib/api/pullRequests";
 
@@ -186,5 +186,23 @@ describe("PRListItem", () => {
     expect(screen.getAllByText(/merged/i).length).toBeGreaterThan(0);
     // Verify the merged date is rendered alongside the status
     expect(screen.getByText(/merged.*15/)).toBeDefined();
+  });
+
+  describe("relative dates in calendar days", () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("calls a pull request opened late the previous evening 'yesterday'", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 3, 8, 8, 0));
+      render(<PRListItem pr={makePR({ created_at: new Date(2026, 3, 7, 23, 0).toISOString() })} projectId="proj-1" />);
+      expect(screen.getByText(/opened yesterday/)).toBeDefined();
+    });
+
+    it("calls a pull request opened a minute in the future 'today'", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 3, 8, 8, 0));
+      render(<PRListItem pr={makePR({ created_at: new Date(2026, 3, 8, 8, 1).toISOString() })} projectId="proj-1" />);
+      expect(screen.getByText(/opened today/)).toBeDefined();
+    });
   });
 });
