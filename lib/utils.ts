@@ -189,3 +189,14 @@ export function langToFlag(lang: string): string | null {
   );
   return flag;
 }
+
+/**
+ * Whole calendar days between `date` and `now` in local time: 0 for any time
+ * today, 1 for any time yesterday, however few hours ago that was. Negative
+ * for a later day.
+ */
+export function calendarDaysAgo(date: Date, now = new Date()): number {
+  const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  // Round, because a day that crosses a daylight-saving change is 23 or 25 hours long.
+  return Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  calendarDaysAgo,
   getLocalName,
   getNamespace,
   getPreferredLabel,
@@ -110,6 +111,20 @@ describe("formatTimeAgo", () => {
   it("accepts Date inputs and falls back to a locale date after seven days", () => {
     const oldDate = new Date("2026-08-01T12:00:00Z");
     expect(formatTimeAgo(oldDate, now)).toBe(oldDate.toLocaleDateString());
+  });
+});
+
+describe("calendarDaysAgo", () => {
+  const now = new Date(2026, 3, 8, 8, 0);
+
+  it.each([
+    [new Date(2026, 3, 8, 0, 5), 0],
+    [new Date(2026, 3, 7, 23, 0), 1],
+    [new Date(2026, 3, 7, 0, 1), 1],
+    [new Date(2026, 3, 6, 23, 59), 2],
+    [new Date(2026, 3, 9, 1, 0), -1],
+  ])("counts %s as %i calendar days before 8:00 on 8 April", (date, expected) => {
+    expect(calendarDaysAgo(date, now)).toBe(expected);
   });
 });
 
