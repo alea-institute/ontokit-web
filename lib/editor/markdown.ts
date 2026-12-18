@@ -20,6 +20,20 @@ export function escapeMarkdownLinks(text: string): string {
   return text.replace(/[\\`*_[\]!]/g, "\\$&");
 }
 
+// CommonMark's absolute-URI autolink: a 2–32 character scheme, a colon, and no
+// spaces, controls, `<` or `>`. Backslash escapes do not work inside one.
+const AUTOLINK_URI = /^[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s\x00-\x1f<>]*$/;
+
+/**
+ * Render an IRI in angle brackets. An absolute IRI becomes its own autolink,
+ * whose text Markdown never parses, so it stays unescaped: escaping it would
+ * put a literal backslash into `GO_0008150` and its link. Anything else, such
+ * as a relative IRI, is escaped so it cannot form a link, image or emphasis.
+ */
+export function markdownIri(iri: string): string {
+  return AUTOLINK_URI.test(iri) ? `<${iri}>` : `<${escapeMarkdownLinks(iri)}>`;
+}
+
 /** Wrap `text` in a code span whose fence no backtick run inside it can close. */
 export function markdownCode(text: string): string {
   const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));

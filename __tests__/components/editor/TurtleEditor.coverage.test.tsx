@@ -147,9 +147,17 @@ describe('TurtleEditor production language providers', () => {
     }
   });
 
-  it('keeps link syntax inside an IRI from rendering as a link', () => {
-    const view = mount('<https://example.org/[signin](https://evil.example)>');
-    expect(hover(view.model!, 1, 3)?.contents[0]).toEqual({ value: String.raw`**<https://example.org/\[signin\](https://evil.example)>**` });
+  it('keeps an absolute IRI as its own unescaped autolink', () => {
+    // Inside an autolink Markdown parses no link syntax, and a backslash would
+    // stay literal: GO_0008150 would read and link as GO\_0008150.
+    const view = mount('<http://purl.obolibrary.org/obo/GO_0008150> <https://example.org/[signin](https://evil.example)>');
+    expect(hover(view.model!, 1, 3)?.contents[0]).toEqual({ value: '**<http://purl.obolibrary.org/obo/GO_0008150>**' });
+    expect(hover(view.model!, 1, 50)?.contents[0]).toEqual({ value: '**<https://example.org/[signin](https://evil.example)>**' });
+  });
+
+  it('escapes link syntax in a relative IRI, which is not an autolink', () => {
+    const view = mount('@base <https://example.org/> .\n<a_[signin](x)>');
+    expect(hover(view.model!, 2, 3)?.contents[0]).toEqual({ value: String.raw`**<a\_\[signin\](x)>**` });
   });
 
   it('offers browser links only for external HTTP IRIs with precise ranges', () => {
