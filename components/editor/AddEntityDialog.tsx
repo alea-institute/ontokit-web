@@ -95,7 +95,9 @@ export function AddEntityDialog({
       switch (iriPattern) {
         case "named":
           if (currentLabel.trim()) {
-            return ontologyNamespace + labelToLocalName(currentLabel);
+            // A label with no Latin letters or digits falls back to this
+            // session's UUID local name rather than the bare namespace.
+            return ontologyNamespace + (labelToLocalName(currentLabel) || uuidLocalNameRef.current);
           }
           return ontologyNamespace + "...";
         case "numeric":

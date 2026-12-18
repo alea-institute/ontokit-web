@@ -59,6 +59,30 @@ describe("entity dialog through IRI generation and Turtle serialization", () => 
     expect(result.triples(first)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "First", lang: "en" } });
   });
 
+  it("gives distinct IRIs to named entities whose labels have no Latin letters", async () => {
+    const user = userEvent.setup();
+    const result = setup();
+    await user.type(screen.getByLabelText("Label"), "細胞");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    await user.click(screen.getByRole("button", { name: "Add another" }));
+    await user.type(screen.getByLabelText("Label"), "клетка");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    const [first, second] = result.entities.map(entity => entity.iri);
+    expect(first.slice(ns.length)).toMatch(/^R[0-9A-Za-z]+$/);
+    expect(second.slice(ns.length)).toMatch(/^R[0-9A-Za-z]+$/);
+    expect(second).not.toBe(first);
+    expect(result.triples(first)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "細胞", lang: "en" } });
+  });
+
+  it("keeps the base letters of an accented named label", async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.type(screen.getByLabelText("Label"), "Café Owner");
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    expect((screen.getByLabelText("IRI") as HTMLInputElement).value).toBe(ns + "CafeOwner");
+  });
+
   it("preserves a manually chosen IRI when a named property label changes", async () => {
     const user = userEvent.setup();
     const result = setup();

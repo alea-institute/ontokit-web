@@ -70,10 +70,15 @@ export function uuidToBase62(uuid?: string): string {
  *   "Red Blood Cell" → "RedBloodCell"
  *   "has-part"       → "HasPart"
  *   "  foo  bar  "   → "FooBar"
+ *   "Café Owner"     → "CafeOwner"
+ *   "細胞"            → "" (no Latin letters or digits; callers fall back to a UUID)
  */
 export function labelToLocalName(label: string): string {
   return label
     .trim()
+    // Keep the base letter of an accented one: "Café" → "Cafe", not "Caf".
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
     .split(/[^a-zA-Z0-9]+/)
     .filter(Boolean)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
@@ -176,7 +181,10 @@ export function generateEntityIri(options: GenerateIriOptions): string {
     case "numeric":
       return baseNamespace + String(nextNumeric ?? 1);
     case "named":
-      return baseNamespace + (label ? labelToLocalName(label) : uuidToBase62());
+      // A label with no Latin letters or digits (e.g. "細胞") yields no local
+      // name; minting the bare namespace would collide with it and with every
+      // other such label.
+      return baseNamespace + ((label && labelToLocalName(label)) || uuidToBase62());
     default:
       return baseNamespace + uuidToBase62();
   }
