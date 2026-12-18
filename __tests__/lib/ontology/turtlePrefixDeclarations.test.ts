@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDeclarations } from "@/lib/ontology/turtleUtils";
+import { matchBaseDeclaration, matchPrefixDeclaration, parseDeclarations } from "@/lib/ontology/turtleUtils";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 
@@ -38,6 +38,27 @@ describe("parseDeclarations reads only live directives", () => {
 
   it.each(["my-ont", "ont.v2", "ex_1"])("reads the prefix name %s", (name) => {
     expect(parseDeclarations(`@prefix ${name}: <http://example.org/> .\n`).prefixes[name]).toBe("http://example.org/");
+  });
+});
+
+describe("line directive matchers", () => {
+  it.each([
+    ["@prefix ex: <http://example.org/> .", { prefix: "ex", namespace: "http://example.org/" }],
+    ["PREFIX my-ont: <http://example.org/>", { prefix: "my-ont", namespace: "http://example.org/" }],
+    ["@prefix : <http://example.org/> .", { prefix: "", namespace: "http://example.org/" }],
+    ["# @prefix ex: <http://old.example.org/> .", null],
+    ['ex:Foo ex:note "@prefix ex: <http://other.example/>" .', null],
+  ])("matchPrefixDeclaration(%j)", (line, expected) => {
+    expect(matchPrefixDeclaration(line)).toEqual(expected);
+  });
+
+  it.each([
+    ["@base <http://example.org/> .", "http://example.org/"],
+    ["BASE <http://example.org/>", "http://example.org/"],
+    ["# @base <http://old.example.org/> .", null],
+    ['ex:Foo ex:note "the database <http://db.example/>" .', null],
+  ])("matchBaseDeclaration(%j)", (line, expected) => {
+    expect(matchBaseDeclaration(line)).toBe(expected);
   });
 });
 

@@ -111,21 +111,30 @@ export function parseExistingTurtleBlock(block: string): ExistingTurtleBlock {
 
 // ── Prefix / base helpers ─────────────────────────────────────────────
 
+/**
+ * The prefix name and namespace a `@prefix` or SPARQL `PREFIX` directive on
+ * this line declares, or null. A directive opens its line, so a
+ * commented-out declaration or one quoted in a literal never matches.
+ * Prefix names may hold `-` and `.` (Turtle PN_PREFIX), as in `my-ont:`.
+ */
+export function matchPrefixDeclaration(line: string): { prefix: string; namespace: string } | null {
+  const match = line.match(/^\s*@?prefix\s+([^\s:<>]*):\s*<([^>]+)>/i);
+  return match ? { prefix: match[1], namespace: match[2] } : null;
+}
+
+/** The IRI an `@base` or SPARQL `BASE` directive opening this line declares, or null. */
+export function matchBaseDeclaration(line: string): string | null {
+  return line.match(/^\s*@?base\s+<([^>]+)>/i)?.[1] ?? null;
+}
+
 export function parseDeclarations(source: string): ParsedDeclarations {
   const prefixes: PrefixMap = {};
   let base: string | undefined;
 
   for (const line of source.split("\n")) {
-    // A directive opens its line, so a commented-out declaration or one
-    // quoted in a literal never overrides the live one. Prefix names may
-    // hold `-` and `.` (Turtle PN_PREFIX), as in `my-ont:`.
-    // @prefix ex: <ns> .  OR  PREFIX ex: <ns>
-    const pm = line.match(/^\s*@?prefix\s+([^\s:<>]*):\s*<([^>]+)>/i);
-    if (pm) prefixes[pm[1]] = pm[2];
-
-    // @base <ns> .  OR  BASE <ns>
-    const bm = line.match(/^\s*@?base\s+<([^>]+)>/i);
-    if (bm) base = bm[1];
+    const declaration = matchPrefixDeclaration(line);
+    if (declaration) prefixes[declaration.prefix] = declaration.namespace;
+    base = matchBaseDeclaration(line) ?? base;
   }
 
   return { prefixes, base };
