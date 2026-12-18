@@ -308,4 +308,33 @@ describe("PRCreateModal", () => {
     expect((selects[0] as HTMLSelectElement).value).toBe("dev");
     expect((selects[1] as HTMLSelectElement).value).toBe("feature/test");
   });
+
+  it("exposes a labelled modal dialog with a named close button and labelled branch selects", () => {
+    const onClose = vi.fn();
+    render(<PRCreateModal {...defaultProps} onClose={onClose} />);
+    const dialog = screen.getByRole("dialog", { name: "Create Pull Request" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "From" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "Into" })).toBeDefined();
+    const close = screen.getByRole("button", { name: "Close" });
+    expect(close.getAttribute("type")).toBe("button");
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(<PRCreateModal {...defaultProps} onClose={onClose} />);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores an Escape another control already handled", () => {
+    const onClose = vi.fn();
+    render(<PRCreateModal {...defaultProps} onClose={onClose} />);
+    const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    event.preventDefault();
+    window.dispatchEvent(event);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

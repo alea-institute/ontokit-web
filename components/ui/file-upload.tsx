@@ -145,9 +145,10 @@ export function FileUpload({
             size="sm"
             onClick={handleRemoveFile}
             disabled={disabled}
+            aria-label={`Remove ${selectedFile.name}`}
             className="text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       ) : (

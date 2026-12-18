@@ -135,10 +135,12 @@ export function ParentClassPicker({
           className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-hidden dark:text-white dark:placeholder:text-slate-500"
         />
         <button
+          type="button"
           onClick={onClose}
+          aria-label="Close class picker"
           className="rounded-sm p-0.5 hover:bg-slate-100 dark:hover:bg-slate-600"
         >
-          <X className="h-3.5 w-3.5 text-slate-400" />
+          <X className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
         </button>
       </div>
 

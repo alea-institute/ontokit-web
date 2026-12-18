@@ -137,4 +137,21 @@ describe("NormalizationDiffViewer", () => {
       screen.getByText("Review the changes that will be made to your ontology file"),
     ).toBeDefined();
   });
+
+  it("exposes a labelled, described modal dialog with a named close button", () => {
+    render(<NormalizationDiffViewer {...defaultProps} />);
+    const dialog = screen.getByRole("dialog", { name: "Normalization Preview" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close preview" })).toBeDefined();
+    const unnamed = screen.getAllByRole("button").filter((button) => !button.textContent?.trim() && !button.getAttribute("aria-label"));
+    expect(unnamed).toHaveLength(0);
+  });
+
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(<NormalizationDiffViewer {...defaultProps} onClose={onClose} />);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

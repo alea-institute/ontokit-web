@@ -1,7 +1,7 @@
 "use client";
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { pullRequestsApi, type PullRequest } from "@/lib/api/pullRequests";
 import { useBranch } from "@/lib/context/BranchContext";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,19 @@ export function PRCreateModal({
   const targetBranch = selectedTargetBranch ?? defaultBranch;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const id = useId();
+  const titleId = `${id}-title`;
+  const sourceId = `${id}-source`;
+  const targetId = `${id}-target`;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,15 +99,22 @@ export function PRCreateModal({
       />
 
       {/* Modal */}
-      <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-700">
-          <h2 className="text-lg font-semibold">Create Pull Request</h2>
+          <h2 id={titleId} className="text-lg font-semibold">Create Pull Request</h2>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close"
             className="rounded-sm p-1 hover:bg-slate-100 dark:hover:bg-slate-700"
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
@@ -109,12 +129,13 @@ export function PRCreateModal({
           {/* Branch selection */}
           <div className="mb-4 flex items-center gap-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-700/50">
             <div className="flex-1">
-              <label className="mb-1 block text-xs font-medium text-slate-500">
+              <label htmlFor={sourceId} className="mb-1 block text-xs font-medium text-slate-500">
                 From
               </label>
               <div className="flex items-center gap-2">
                 <GitBranch className="h-4 w-4 text-slate-400" />
                 <select
+                  id={sourceId}
                   value={sourceBranch}
                   onChange={(e) => setSourceBranch(e.target.value)}
                   className="flex-1 rounded-sm border-0 bg-transparent py-1 text-sm focus:outline-hidden focus:ring-0"
@@ -131,12 +152,13 @@ export function PRCreateModal({
             <ArrowRight className="h-4 w-4 text-slate-400" />
 
             <div className="flex-1">
-              <label className="mb-1 block text-xs font-medium text-slate-500">
+              <label htmlFor={targetId} className="mb-1 block text-xs font-medium text-slate-500">
                 Into
               </label>
               <div className="flex items-center gap-2">
                 <GitBranch className="h-4 w-4 text-slate-400" />
                 <select
+                  id={targetId}
                   value={targetBranch}
                   onChange={(e) => setTargetBranch(e.target.value)}
                   className="flex-1 rounded-sm border-0 bg-transparent py-1 text-sm focus:outline-hidden focus:ring-0"
