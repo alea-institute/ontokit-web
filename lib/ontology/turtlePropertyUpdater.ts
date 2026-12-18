@@ -215,7 +215,7 @@ export function updatePropertyInTurtle(
   }
   const carriedPredicateObjects = existing.predicateObjects
     .filter(({ predicate }) => !described.has(predicate))
-    .map(({ text }) => text);
+    .map(({ leading, text }) => (leading ?? "") + text);
   const newBlock = genPropertyBlock(propertyIri, data, rev, carriedPredicateObjects);
   const before = lines.slice(0, block.startLine);
   const after = lines.slice(block.endLine + 1);
