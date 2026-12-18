@@ -12,6 +12,7 @@ import {
   SEE_ALSO_IRI,
   IS_DEFINED_BY_IRI,
 } from "@/lib/ontology/annotationProperties";
+import { isIriValue } from "@/lib/ontology/turtleUtils";
 
 // ── Well-known IRIs ───────────────────────────────────────────────────
 
@@ -146,25 +147,51 @@ function isDeprecated(triples: ParsedTriple[]): boolean {
   );
 }
 
-/** Group remaining annotation triples into AnnotationUpdate[] */
+/**
+ * Group remaining annotation triples into AnnotationUpdate[].
+ *
+ * The form models an annotation value as a string with a language tag, and
+ * writes an untagged value that looks like an IRI back as an IRI. An IRI
+ * object therefore becomes an untagged value, and a predicate with any value
+ * the form would write back differently (a typed literal, a boolean, or a
+ * plain literal that looks like an IRI) is left out, so a save carries its
+ * triples verbatim instead of rewriting them.
+ *
+ * `iriObjects: "assertions"` is for individuals, whose IRI objects are
+ * object property assertions and are written from those instead.
+ */
 function groupAnnotations(
   triples: ParsedTriple[],
   excludeIris: Set<string>,
+  iriObjects: "values" | "assertions" = "values",
 ): AnnotationUpdate[] {
   const groups = new Map<string, { value: string; lang: string }[]>();
+  const unrepresentable = new Set<string>();
 
   for (const t of triples) {
     if (excludeIris.has(t.predicate)) continue;
-    if (t.object.type !== "literal") continue;
-    const obj = t.object as { type: "literal"; value: string; lang?: string };
+    const obj = t.object;
+    let value: { value: string; lang: string } | null = null;
+    if (obj.type === "iri") {
+      if (iriObjects === "assertions") continue;
+      value = isIriValue(obj.value) ? { value: obj.value, lang: "" } : null;
+    } else if (obj.type === "literal" && !obj.datatype && (obj.lang || !isIriValue(obj.value))) {
+      value = { value: obj.value, lang: obj.lang || "" };
+    }
+    if (!value) {
+      unrepresentable.add(t.predicate);
+      continue;
+    }
     if (!groups.has(t.predicate)) groups.set(t.predicate, []);
-    groups.get(t.predicate)!.push({ value: obj.value, lang: obj.lang || "" });
+    groups.get(t.predicate)!.push(value);
   }
 
-  return Array.from(groups.entries()).map(([property_iri, values]) => ({
-    property_iri,
-    values,
-  }));
+  return Array.from(groups.entries())
+    .filter(([property_iri]) => !unrepresentable.has(property_iri))
+    .map(([property_iri, values]) => ({
+      property_iri,
+      values,
+    }));
 }
 
 // ── Public API ────────────────────────────────────────────────────────
@@ -265,7 +292,7 @@ export function extractIndividualDetail(
     labels: extractLiterals(triples, LABEL_IRI),
     comments: extractLiterals(triples, COMMENT_IRI),
     definitions: extractLiterals(triples, DEFINITION_IRI),
-    annotations: groupAnnotations(triples, new Set([...INDIVIDUAL_METADATA_IRIS, ...dataPropertyIris])),
+    annotations: groupAnnotations(triples, new Set([...INDIVIDUAL_METADATA_IRIS, ...dataPropertyIris]), "assertions"),
     typeIris,
     sameAsIris: extractIris(triples, OWL_SAME_AS),
     differentFromIris: extractIris(triples, OWL_DIFFERENT_FROM),
