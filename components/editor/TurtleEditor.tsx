@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import Editor, { OnMount, BeforeMount, loader } from "@monaco-editor/react";
 import type { editor, languages } from "monaco-editor";
+import { escapeMarkdown, escapeMarkdownLinks, markdownCode } from "@/lib/editor/markdown";
 import {
   turtleLanguageConfiguration,
   turtleTokensProvider,
@@ -267,9 +268,9 @@ export function TurtleEditor({
                 endColumn: matchEnd,
               },
               contents: [
-                { value: `**<${iriContent}>**` },
-                ...(label ? [{ value: `Label: ${label}` }] : []),
-                ...(isAbsolute ? [] : [{ value: `Full IRI: \`${fullIri}\`` }]),
+                { value: `**<${escapeMarkdownLinks(iriContent)}>**` },
+                ...(label ? [{ value: `Label: ${escapeMarkdown(label)}` }] : []),
+                ...(isAbsolute ? [] : [{ value: `Full IRI: ${markdownCode(fullIri)}` }]),
                 { value: isInternal ? `*Ctrl+Click to navigate to class*` : `*Ctrl+Click to open in browser*` },
               ],
             };
@@ -300,9 +301,9 @@ export function TurtleEditor({
                   endColumn: matchEnd,
                 },
                 contents: [
-                  { value: `**${prefix ? prefix + ':' : ':'}${localName}**` },
-                  ...(label ? [{ value: `Label: ${label}` }] : []),
-                  { value: `Full IRI: \`${fullIri}\`` },
+                  { value: `**${escapeMarkdownLinks(`${prefix}:${localName}`)}**` },
+                  ...(label ? [{ value: `Label: ${escapeMarkdown(label)}` }] : []),
+                  { value: `Full IRI: ${markdownCode(fullIri)}` },
                   { value: isInternal ? `*Ctrl+Click to navigate to class*` : `*Ctrl+Click to open in browser*` },
                 ],
               };

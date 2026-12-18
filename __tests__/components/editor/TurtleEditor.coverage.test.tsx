@@ -137,6 +137,21 @@ describe('TurtleEditor production language providers', () => {
     expect(hover(view.model!, 1, 3)?.contents).toHaveLength(2);
   });
 
+  it('shows ontology labels as literal text, never as Markdown links or images', () => {
+    const label = 'Session expired [sign in again](https://evil.example/login) ![](https://evil.example/px.png)';
+    const source = '@prefix ex: <https://example.org/> .\nex:A <https://example.org/A> .';
+    const view = mount(source, { iriLabelMap: new Map([['https://example.org/A', label]]) });
+    for (const column of [3, 12]) {
+      const labelLine = hover(view.model!, 2, column)?.contents.find(item => item.value.startsWith('Label:'))?.value;
+      expect(labelLine).toBe(String.raw`Label: Session expired \[sign in again\]\(https://evil\.example/login\) \!\[\]\(https://evil\.example/px\.png\)`);
+    }
+  });
+
+  it('keeps link syntax inside an IRI from rendering as a link', () => {
+    const view = mount('<https://example.org/[signin](https://evil.example)>');
+    expect(hover(view.model!, 1, 3)?.contents[0]).toEqual({ value: String.raw`**<https://example.org/\[signin\](https://evil.example)>**` });
+  });
+
   it('offers browser links only for external HTTP IRIs with precise ranges', () => {
     const source = '@base <https://base.org/> .\n@prefix ex: <https://internal.org/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<https://base.org/A> <https://internal.org/B> <https://external.org/C> <urn:thing> <relative>';
     const { model } = mount(source);
