@@ -153,7 +153,26 @@ function assignLanesAndColors(
 ): void {
   // Track which lanes are occupied at each row
   const activeLanes = new Map<number, { lane: number; color: number }>();
+  // A merge line runs down its second (or later) parent's lane from the merge
+  // commit to that parent. When the parent sits further down and is not yet
+  // placed, its lane is reserved at the merge row so that no commit in
+  // between is drawn on it, with the line passing through.
+  const reservedLanes = new Map<number, number>();
   let nextColor = 1;
+
+  const lanesTakenFor = (vertexIdx: number) => {
+    const taken = new Set<number>();
+    activeLanes.forEach(({ lane }) => taken.add(lane));
+    reservedLanes.forEach((lane, owner) => {
+      if (owner !== vertexIdx) taken.add(lane);
+    });
+    return taken;
+  };
+  const firstFreeLane = (taken: Set<number>) => {
+    let lane = 0;
+    while (taken.has(lane)) lane++;
+    return lane;
+  };
 
   // Process commits from newest to oldest (top to bottom)
   for (let i = 0; i < vertices.length; i++) {
@@ -168,12 +187,7 @@ function assignLanesAndColors(
     // Hints take priority — they ensure ref-bearing commits land on the
     // correct lane even when a child on a different branch continues here.
     if (hintedLane !== undefined) {
-      const usedLanes = new Set<number>();
-      activeLanes.forEach(({ lane }) => {
-        usedLanes.add(lane);
-      });
-
-      if (!usedLanes.has(hintedLane)) {
+      if (!lanesTakenFor(i).has(hintedLane)) {
         assignedLane = hintedLane;
         // Inherit color from a child on the same lane if possible
         for (const childIdx of vertex.childIndices) {
@@ -207,27 +221,50 @@ function assignLanesAndColors(
       }
     }
 
+    // A merged branch tip lands on the lane its merge line reserved.
+    if (assignedLane === null && reservedLanes.has(i)) {
+      assignedLane = reservedLanes.get(i)!;
+      assignedColor = assignedLane === 0 ? 0 : nextColor++;
+    }
+
+    // A commit whose first parent is a merged branch tip with a reserved lane
+    // sits on that branch, so it takes the lane too while no one holds it.
+    const firstParent = vertex.parentIndices[0];
+    if (assignedLane === null && firstParent !== undefined && reservedLanes.has(firstParent)) {
+      const lane = reservedLanes.get(firstParent)!;
+      const active = new Set<number>();
+      activeLanes.forEach((entry) => active.add(entry.lane));
+      if (!active.has(lane)) {
+        assignedLane = lane;
+        assignedColor = lane === 0 ? 0 : nextColor++;
+      }
+    }
+
     if (assignedLane === null) {
       // Find first available lane
-      const usedLanes = new Set<number>();
-      activeLanes.forEach(({ lane }) => {
-        usedLanes.add(lane);
-      });
-
-      assignedLane = 0;
-      while (usedLanes.has(assignedLane)) {
-        assignedLane++;
-      }
+      assignedLane = firstFreeLane(lanesTakenFor(i));
       assignedColor = assignedLane === 0 ? 0 : nextColor++;
     }
 
     vertex.lane = assignedLane;
     vertex.color = assignedColor!;
+    reservedLanes.delete(i);
 
     // Update active lanes
     // Remove lanes that end at this commit (commits with no parents in our list)
     // and add this commit's lane
     activeLanes.set(i, { lane: vertex.lane, color: vertex.color });
+
+    // Reserve a lane for each merged parent further down that has no lane yet.
+    for (const parentIdx of vertex.parentIndices.slice(1)) {
+      if (parentIdx <= i || reservedLanes.has(parentIdx)) continue;
+      const taken = lanesTakenFor(parentIdx);
+      const hinted = hints.get(parentIdx);
+      reservedLanes.set(
+        parentIdx,
+        hinted !== undefined && !taken.has(hinted) ? hinted : firstFreeLane(taken)
+      );
+    }
 
     // Clean up lanes from children that don't continue past this point
     for (const [idx] of activeLanes.entries()) {

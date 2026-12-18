@@ -125,4 +125,53 @@ describe("buildGraphLayout", () => {
     expect(feat2.lane).not.toBe(0);
     expect(feat1.lane).not.toBe(feat2.lane);
   });
+
+  describe("lines never pass through another commit", () => {
+    type Layout = ReturnType<typeof buildGraphLayout>;
+    /**
+     * GitGraph draws a line that moves right with its vertical run in the
+     * parent's lane, one that moves left with its run in the child's lane,
+     * and a straight line in their shared lane. Report every commit that sits
+     * on such a run strictly between the line's two ends.
+     */
+    function crossings(layout: Layout): string[] {
+      const found: string[] = [];
+      for (const { from, to } of layout.segments) {
+        const lane = to.x > from.x ? to.x : from.x;
+        for (const vertex of layout.vertices) {
+          if (vertex.id > from.y && vertex.id < to.y && vertex.lane === lane) {
+            found.push(`${layout.vertices[from.y].hash}->${layout.vertices[to.y].hash} crosses ${vertex.hash}`);
+          }
+        }
+      }
+      return found;
+    }
+
+    it.each([
+      ["a branch that starts below a merge", [
+        makeCommit("merge", ["main2", "feat"]), makeCommit("main2", ["main1"]), makeCommit("topic", ["main1"]),
+        makeCommit("main1", ["base"]), makeCommit("feat", ["base"]), makeCommit("base"),
+      ]],
+      ["a merged branch with several commits", [
+        makeCommit("merge", ["main3", "feat2"]), makeCommit("main3", ["main2"]), makeCommit("topic", ["main2"]),
+        makeCommit("feat2", ["feat1"]), makeCommit("main2", ["base"]), makeCommit("feat1", ["base"]), makeCommit("base"),
+      ]],
+      ["two merges whose branches interleave", [
+        makeCommit("m2", ["m1", "b"]), makeCommit("m1", ["main1", "a"]), makeCommit("main1", ["base"]),
+        makeCommit("x", ["base"]), makeCommit("a", ["base"]), makeCommit("b", ["base"]), makeCommit("base"),
+      ]],
+      ["a simple merge", [
+        makeCommit("merge", ["main1", "feat"]), makeCommit("main1", ["base"]), makeCommit("feat", ["base"]), makeCommit("base"),
+      ]],
+    ])("for %s", (_name, commits) => {
+      expect(crossings(buildGraphLayout(commits))).toEqual([]);
+    });
+
+    it("keeps a simple merge on two lanes", () => {
+      const layout = buildGraphLayout([
+        makeCommit("merge", ["main1", "feat"]), makeCommit("main1", ["base"]), makeCommit("feat", ["base"]), makeCommit("base"),
+      ]);
+      expect(layout.vertices.map((vertex) => vertex.lane)).toEqual([0, 0, 1, 0]);
+    });
+  });
 });
