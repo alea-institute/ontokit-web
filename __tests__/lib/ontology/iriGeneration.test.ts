@@ -65,6 +65,15 @@ describe("labelToLocalName", () => {
     expect(labelToLocalName("Person")).toBe("Person");
   });
 
+  it("keeps the base letter of an accented letter", () => {
+    expect(labelToLocalName("Café Owner")).toBe("CafeOwner");
+    expect(labelToLocalName("naïve Bayes")).toBe("NaiveBayes");
+  });
+
+  it("yields an empty local name for a label with no Latin letters or digits", () => {
+    expect(labelToLocalName("細胞")).toBe("");
+  });
+
   it("handles empty string", () => {
     expect(labelToLocalName("")).toBe("");
   });
@@ -164,6 +173,11 @@ describe("generateEntityIri", () => {
       label: "Red Blood Cell",
     });
     expect(iri).toBe("http://example.org/ont#RedBloodCell");
+  });
+
+  it.each(["細胞", "клетка", "!!!"])("falls back to a UUID when the label %s yields no local name", (label) => {
+    const iri = generateEntityIri({ baseNamespace: "http://example.org/ont#", pattern: "named", label });
+    expect(iri).toMatch(/^http:\/\/example\.org\/ont#R[0-9A-Za-z]+$/);
   });
 
   it("falls back to UUID when named pattern has no label", () => {
