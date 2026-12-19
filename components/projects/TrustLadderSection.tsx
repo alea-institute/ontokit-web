@@ -101,17 +101,39 @@ export function TrustLadderSection({ projectId, accessToken, canManage }: TrustL
     );
   }
 
-  const dirty =
-    !!query.data &&
-    (draft.trust_promotion_threshold !== query.data.trust_promotion_threshold ||
-      draft.auto_accept_enabled !== query.data.auto_accept_enabled ||
-      draft.auto_accept_quiet_days !== query.data.auto_accept_quiet_days);
-
   // The inputs sit outside a <form>, so their min and max are never enforced;
   // check them here. A cleared field reads as 0 and fails the same way.
   const inRange = (value: number, max: number) => Number.isInteger(value) && value >= 1 && value <= max;
   const thresholdInvalid = !inRange(draft.trust_promotion_threshold, 100);
-  const quietDaysInvalid = !inRange(draft.auto_accept_quiet_days, 90);
+  // With auto-accept off the quiet-period field is disabled and has no effect,
+  // so a bad value typed before turning it off neither blocks nor rides along
+  // with a save; saving drops it and the field shows the stored value again.
+  const ignoreQuietDays =
+    !draft.auto_accept_enabled && !inRange(draft.auto_accept_quiet_days, 90);
+  const quietDaysInvalid = !ignoreQuietDays && !inRange(draft.auto_accept_quiet_days, 90);
+  const submittable: Partial<ProjectTrustSettings> = { ...edits };
+  if (ignoreQuietDays) delete submittable.auto_accept_quiet_days;
+  const effective: ProjectTrustSettings | null = query.data
+    ? { ...query.data, ...submittable }
+    : null;
+
+  const dirty =
+    !!query.data &&
+    !!effective &&
+    (effective.trust_promotion_threshold !== query.data.trust_promotion_threshold ||
+      effective.auto_accept_enabled !== query.data.auto_accept_enabled ||
+      effective.auto_accept_quiet_days !== query.data.auto_accept_quiet_days);
+
+  const save = () => {
+    if (ignoreQuietDays) {
+      setEdits((prev) => {
+        const next = { ...prev };
+        delete next.auto_accept_quiet_days;
+        return next;
+      });
+    }
+    mutation.mutate({ ...submittable });
+  };
 
   const update = (patch: Partial<ProjectTrustSettings>) => {
     setSaved(false);
@@ -219,7 +241,7 @@ export function TrustLadderSection({ projectId, accessToken, canManage }: TrustL
           <Button
             size="sm"
             disabled={!dirty || thresholdInvalid || quietDaysInvalid || mutation.isPending}
-            onClick={() => mutation.mutate({ ...edits })}
+            onClick={save}
           >
             {mutation.isPending ? "Saving…" : "Save trust settings"}
           </Button>

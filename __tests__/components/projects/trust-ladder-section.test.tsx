@@ -224,4 +224,67 @@ describe("TrustLadderSection", () => {
     expect(screen.getByText("Enter a whole number of days from 1 to 90.")).toBeDefined();
     expect(mockedUpdate).not.toHaveBeenCalled();
   });
+
+  it("lets an admin save after turning auto-accept off over a bad quiet period", async () => {
+    const user = userEvent.setup();
+    mockedGet.mockResolvedValue(settings({ auto_accept_enabled: true }));
+    mockedUpdate.mockResolvedValue(settings({ auto_accept_enabled: false }));
+    renderWithQueryClient(<TrustLadderSection projectId="p1" accessToken="tok" canManage />);
+    const days = (await screen.findByLabelText(/Quiet period/)) as HTMLInputElement;
+    await user.clear(days);
+    await user.type(days, "0");
+    const save = screen.getByRole("button", { name: /Save trust settings/ }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: /Merge trusted contributors' suggestions automatically/,
+      }),
+    );
+
+    // The disabled field no longer blocks the save or shows an error.
+    expect(days.disabled).toBe(true);
+    expect(days.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText("Enter a whole number of days from 1 to 90.")).toBeNull();
+    expect(save.disabled).toBe(false);
+
+    await user.click(save);
+    // The bad value never reaches the server, and the field shows the stored one.
+    await waitFor(() =>
+      expect(mockedUpdate).toHaveBeenCalledWith("p1", { auto_accept_enabled: false }, "tok"),
+    );
+    await waitFor(() => expect(days.value).toBe("7"));
+  });
+
+  it("does not count a bad quiet period behind a disabled switch as a change", async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<TrustLadderSection projectId="p1" accessToken="tok" canManage />);
+    const autoAccept = await screen.findByRole("checkbox", {
+      name: /Merge trusted contributors' suggestions automatically/,
+    });
+    await user.click(autoAccept);
+    const days = screen.getByLabelText(/Quiet period/);
+    await user.clear(days);
+    await user.type(days, "0");
+    await user.click(autoAccept);
+    // Auto-accept is back to its stored value and the quiet period is ignored,
+    // so nothing is left to save.
+    expect((screen.getByRole("button", { name: /Save trust settings/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("still blocks a bad quiet period once auto-accept is back on", async () => {
+    const user = userEvent.setup();
+    mockedGet.mockResolvedValue(settings({ auto_accept_enabled: true }));
+    renderWithQueryClient(<TrustLadderSection projectId="p1" accessToken="tok" canManage />);
+    const days = await screen.findByLabelText(/Quiet period/);
+    await user.clear(days);
+    await user.type(days, "0");
+    const autoAccept = screen.getByRole("checkbox", {
+      name: /Merge trusted contributors' suggestions automatically/,
+    });
+    await user.click(autoAccept);
+    await user.click(autoAccept);
+    expect((screen.getByRole("button", { name: /Save trust settings/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Enter a whole number of days from 1 to 90.")).toBeDefined();
+  });
 });
