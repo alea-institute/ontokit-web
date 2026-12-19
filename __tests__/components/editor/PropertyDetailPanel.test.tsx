@@ -122,6 +122,7 @@ function makePropertyDetail(overrides: Record<string, unknown> = {}) {
     comments: [{ value: "Relates a person to their parent", lang: "en" }],
     definitions: [{ value: "A relationship linking child to parent", lang: "en" }],
     annotations: [],
+    lockedAnnotationIris: [],
     domainIris: ["http://example.org/ontology#Person"],
     rangeIris: ["http://example.org/ontology#Person"],
     parentIris: ["http://example.org/ontology#hasRelative"],
@@ -1814,6 +1815,26 @@ describe("PropertyDetailPanel", () => {
     expect(mockFlushToGit).toHaveBeenCalled();
     // Should still be in edit mode
     expect(screen.getByTestId("auto-save-bar")).not.toBeNull();
+  });
+
+  // ── InlineAnnotationAdder keeps predicates the form hides out of the picker ──
+
+  it("keeps annotation predicates the form hides out of the add picker", async () => {
+    const CREATED_IRI = "http://purl.org/dc/terms/created";
+    mockExtractPropertyDetail.mockReturnValue(
+      makePropertyDetail({ lockedAnnotationIris: [CREATED_IRI] })
+    );
+    render(
+      <PropertyDetailPanel
+        {...DEFAULT_PROPS}
+        canEdit={true}
+        onUpdateProperty={vi.fn()}
+      />
+    );
+    await waitFor(() => {
+      expect(capturedInlineAnnotationAdderProps).not.toBeNull();
+    });
+    expect(capturedInlineAnnotationAdderProps!.excludeIris).toContain(CREATED_IRI);
   });
 
   // ── InlineAnnotationAdder onAdd adds to existing annotation ──

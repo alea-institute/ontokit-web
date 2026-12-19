@@ -22,7 +22,10 @@ import {
   iriTurtleForms,
   parseExistingTurtleBlock,
 } from "@/lib/ontology/turtleUtils";
-import type { PropertyType } from "@/lib/ontology/entityDetailExtractors";
+import {
+  extractPropertyDetail,
+  type PropertyType,
+} from "@/lib/ontology/entityDetailExtractors";
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -193,6 +196,10 @@ export function updatePropertyInTurtle(
   const existing = parseExistingTurtleBlock(
     lines.slice(block.startLine, block.endLine + 1).join("\n"),
   );
+  // A predicate the form could not hold keeps its existing triples even if a
+  // value for it arrives anyway (the annotation picker, a suggestion): carry
+  // them and let the new value sit alongside, rather than replace them.
+  const locked = new Set(extractPropertyDetail(source, propertyIri)?.lockedAnnotationIris ?? []);
   const described = new Set<string>(["a"]);
   const describedIris = [
     "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
@@ -208,7 +215,9 @@ export function updatePropertyInTurtle(
     "http://www.w3.org/2002/07/owl#propertyDisjointWith",
     "http://www.w3.org/2000/01/rdf-schema#seeAlso",
     "http://www.w3.org/2000/01/rdf-schema#isDefinedBy",
-    ...(data.annotations ?? []).map((annotation) => annotation.property_iri),
+    ...(data.annotations ?? [])
+      .map((annotation) => annotation.property_iri)
+      .filter((iri) => !locked.has(iri)),
   ];
   for (const iri of describedIris) {
     for (const form of iriTurtleForms(iri, prefixes, base)) described.add(form);

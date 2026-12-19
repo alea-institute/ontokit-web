@@ -733,7 +733,7 @@ function IndividualDetailContent({
                   </div>
                 ))}
                 <InlineAnnotationAdder
-                  excludeIris={[LABEL_IRI, COMMENT_IRI, DEFINITION_IRI, ...editAnnotations.map((a) => a.property_iri)]}
+                  excludeIris={[LABEL_IRI, COMMENT_IRI, DEFINITION_IRI, ...editAnnotations.map((a) => a.property_iri), ...(detail?.lockedAnnotationIris ?? [])]}
                   onAdd={(propIri, value, lang) => {
                     setEditAnnotations((prev) => {
                       const existing = prev.find((a) => a.property_iri === propIri);

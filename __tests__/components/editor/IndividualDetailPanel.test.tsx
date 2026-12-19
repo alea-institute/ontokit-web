@@ -114,6 +114,7 @@ function makeIndividualDetail(overrides: Record<string, unknown> = {}) {
     comments: [{ value: "A sample person", lang: "en" }],
     definitions: [{ value: "An individual representing John Doe", lang: "en" }],
     annotations: [],
+    lockedAnnotationIris: [],
     typeIris: ["http://example.org/ontology#Person"],
     sameAsIris: [],
     differentFromIris: [],
@@ -1781,6 +1782,26 @@ describe("IndividualDetailPanel", () => {
     expect(mockFlushToGit).toHaveBeenCalled();
     // Should still be in edit mode
     expect(screen.getByTestId("auto-save-bar")).not.toBeNull();
+  });
+
+  // ── InlineAnnotationAdder keeps predicates the form hides out of the picker ──
+
+  it("keeps annotation predicates the form hides out of the add picker", async () => {
+    const CREATED_IRI = "http://purl.org/dc/terms/created";
+    mockExtractIndividualDetail.mockReturnValue(
+      makeIndividualDetail({ lockedAnnotationIris: [CREATED_IRI] })
+    );
+    render(
+      <IndividualDetailPanel
+        {...DEFAULT_PROPS}
+        canEdit={true}
+        onUpdateIndividual={vi.fn()}
+      />
+    );
+    await waitFor(() => {
+      expect(capturedInlineAnnotationAdderProps).not.toBeNull();
+    });
+    expect(capturedInlineAnnotationAdderProps!.excludeIris).toContain(CREATED_IRI);
   });
 
   // ── InlineAnnotationAdder onAdd adds to existing annotation ──

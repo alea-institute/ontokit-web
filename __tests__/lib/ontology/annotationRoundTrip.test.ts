@@ -93,3 +93,54 @@ ex:alice a owl:NamedIndividual ;
     expect(detail.annotations).toContainEqual({ property_iri: DC + "source", values: [{ value: "Registry", lang: "en" }] });
   });
 });
+
+describe("a value added to a predicate the form hides", () => {
+  const propertySource = `${HEADER}
+ex:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en ;
+    dcterms:created "2020-01-01"^^xsd:date ;
+    dcterms:identifier "http://legacy.example/id/7" .
+`;
+  const individualSource = `${HEADER}
+ex:alice a owl:NamedIndividual ;
+    rdfs:label "Alice"@en ;
+    dcterms:created "2021-05-04"^^xsd:date .
+`;
+
+  it("reports the hidden predicates so the form can keep them out of its picker", () => {
+    expect(extractPropertyDetail(propertySource, PROPERTY)!.lockedAnnotationIris.sort()).toEqual(
+      [DC + "created", DC + "identifier"],
+    );
+    expect(extractIndividualDetail(individualSource, INDIVIDUAL)!.lockedAnnotationIris).toEqual([DC + "created"]);
+    expect(extractPropertyDetail(propertySource, PROPERTY)!.annotations).toEqual([]);
+  });
+
+  it("keeps a property's typed value and writes the new one alongside it", () => {
+    const detail = extractPropertyDetail(propertySource, PROPERTY)!;
+    const saved = updatePropertyInTurtle(propertySource, PROPERTY, {
+      ...detail,
+      annotations: [{ property_iri: DC + "created", values: [{ value: "early 2020", lang: "en" }] }],
+    });
+    expect(objectsOf(saved, PROPERTY, DC + "created")).toEqual(
+      [
+        { type: "literal", value: "2020-01-01", datatype: "http://www.w3.org/2001/XMLSchema#date" },
+        { type: "literal", value: "early 2020", lang: "en" },
+      ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    );
+    expect(objectsOf(saved, PROPERTY, DC + "identifier")).toEqual(objectsOf(propertySource, PROPERTY, DC + "identifier"));
+  });
+
+  it("keeps an individual's typed value and writes the new one alongside it", () => {
+    const detail = extractIndividualDetail(individualSource, INDIVIDUAL)!;
+    const saved = updateIndividualInTurtle(individualSource, INDIVIDUAL, {
+      ...detail,
+      annotations: [{ property_iri: DC + "created", values: [{ value: "spring 2021", lang: "en" }] }],
+    });
+    expect(objectsOf(saved, INDIVIDUAL, DC + "created")).toEqual(
+      [
+        { type: "literal", value: "2021-05-04", datatype: "http://www.w3.org/2001/XMLSchema#date" },
+        { type: "literal", value: "spring 2021", lang: "en" },
+      ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    );
+  });
+});

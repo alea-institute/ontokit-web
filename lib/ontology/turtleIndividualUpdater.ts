@@ -215,9 +215,14 @@ function describedPredicateForms(
   ]) {
     add(iri);
   }
-  for (const annotation of data.annotations ?? []) add(annotation.property_iri);
-
   const existing = extractIndividualDetail(source, individualIri);
+  // A predicate the form could not hold keeps its existing triples even if a
+  // value for it arrives anyway; the new value is written alongside them.
+  const locked = new Set(existing?.lockedAnnotationIris ?? []);
+  for (const annotation of data.annotations ?? []) {
+    if (!locked.has(annotation.property_iri)) add(annotation.property_iri);
+  }
+
   const objectAssertions = [
     ...data.objectPropertyAssertions,
     ...(existing?.objectPropertyAssertions ?? []),
