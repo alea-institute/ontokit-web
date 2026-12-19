@@ -1,10 +1,12 @@
 "use client";
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
-import { useEffect, useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { pullRequestsApi, type PullRequest } from "@/lib/api/pullRequests";
 import { useBranch } from "@/lib/context/BranchContext";
 import { Button } from "@/components/ui/button";
+import { DialogOverlay, DialogPortal, useDialogReturnFocus } from "@/components/ui/dialog";
 import { X, GitBranch, ArrowRight } from "lucide-react";
 
 interface PRCreateModalProps {
@@ -32,18 +34,10 @@ export function PRCreateModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
-  const titleId = `${id}-title`;
   const sourceId = `${id}-source`;
   const targetId = `${id}-target`;
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const returnFocus = useDialogReturnFocus();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,26 +82,33 @@ export function PRCreateModal({
     }
   };
 
-  if (!isOpen) return null;
-
+  // Radix Dialog moves focus inside on open, traps Tab while open, closes on
+  // Escape or an outside click, and returns focus to the opener on close.
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 z-50 bg-black/50"
-        onClick={onClose}
-      />
-
-      {/* Modal */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800"
-      >
+    <DialogPrimitive.Root
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPortal>
+        {/* The overlay covers the page, so its click is the outside click. */}
+        <DialogOverlay onClick={onClose} />
+        <DialogPrimitive.Content
+          onPointerDownOutside={(event) => event.preventDefault()}
+          aria-modal="true"
+          aria-describedby={undefined}
+          onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+          onOpenAutoFocus={(event) => {
+            returnFocus.remember();
+            event.preventDefault();
+            titleInputRef.current?.focus();
+          }}
+          className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800"
+        >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-700">
-          <h2 id={titleId} className="text-lg font-semibold">Create Pull Request</h2>
+          <DialogPrimitive.Title className="text-lg font-semibold">Create Pull Request</DialogPrimitive.Title>
           <button
             type="button"
             onClick={onClose}
@@ -182,6 +183,7 @@ export function PRCreateModal({
               Title
             </label>
             <input
+              ref={titleInputRef}
               id="pr-title"
               type="text"
               value={title}
@@ -225,7 +227,8 @@ export function PRCreateModal({
             </Button>
           </div>
         </form>
-      </div>
-    </>
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    </DialogPrimitive.Root>
   );
 }

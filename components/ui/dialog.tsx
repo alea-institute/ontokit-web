@@ -107,7 +107,32 @@ const DialogDescription = React.forwardRef<
 ));
 DialogDescription.displayName = DialogPrimitive.Description.displayName;
 
+/**
+ * Radix returns focus to a `DialogTrigger` on close. Dialogs opened by an
+ * outside control have no trigger, so this hook remembers the element that
+ * held focus when the dialog opened and returns focus to it on close.
+ * Call `remember` from `onOpenAutoFocus`, and pass `onCloseAutoFocus` through.
+ */
+function useDialogReturnFocus() {
+  const openerRef = React.useRef<HTMLElement | null>(null);
+  const remember = React.useCallback(() => {
+    const active = document.activeElement;
+    openerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+  }, []);
+  const onCloseAutoFocus = React.useCallback((event: Event) => {
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener && opener.isConnected) {
+      event.preventDefault();
+      opener.focus();
+    }
+  }, []);
+  return { remember, onCloseAutoFocus };
+}
+
 export {
+  useDialogReturnFocus,
   Dialog,
   DialogPortal,
   DialogOverlay,

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 
 // Capture beforeMount/onMount callbacks from mock
@@ -148,10 +149,64 @@ describe("NormalizationDiffViewer", () => {
     expect(unnamed).toHaveLength(0);
   });
 
-  it("closes on Escape", () => {
+  it("closes on Escape from inside the dialog", () => {
     const onClose = vi.fn();
     render(<NormalizationDiffViewer {...defaultProps} onClose={onClose} />);
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Close preview" }), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Escape inside the diff editor to Monaco", () => {
+    const onClose = vi.fn();
+    render(<NormalizationDiffViewer {...defaultProps} onClose={onClose} />);
+    const editorHost = screen.getByTestId("diff-editor");
+    editorHost.classList.add("monaco-editor");
+    fireEvent.keyDown(editorHost, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("moves focus inside on open and keeps Tab there", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Outside</button>
+        <NormalizationDiffViewer {...defaultProps} />
+      </>
+    );
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    for (let i = 0; i < 6; i++) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    for (let i = 0; i < 6; i++) {
+      await user.tab({ shift: true });
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+  });
+
+  it("returns focus to the opener when it closes", async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Preview
+          </button>
+          {open && <NormalizationDiffViewer {...defaultProps} onClose={() => setOpen(false)} />}
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Harness />);
+    const opener = screen.getByRole("button", { name: "Preview" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await user.click(screen.getByRole("button", { name: "Close preview" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
   });
 });

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import type { PullRequest } from "@/lib/api/pullRequests";
 
 // Mock pullRequestsApi
@@ -322,19 +324,65 @@ describe("PRCreateModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("closes on Escape", () => {
+  it("closes on Escape from inside the dialog", () => {
     const onClose = vi.fn();
     render(<PRCreateModal {...defaultProps} onClose={onClose} />);
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText("Title"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores an Escape another control already handled", () => {
-    const onClose = vi.fn();
-    render(<PRCreateModal {...defaultProps} onClose={onClose} />);
-    const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-    event.preventDefault();
-    window.dispatchEvent(event);
-    expect(onClose).not.toHaveBeenCalled();
+  it("moves focus to the title field when it opens", async () => {
+    render(<PRCreateModal {...defaultProps} />);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText("Title"));
+    });
+  });
+
+  it("keeps Tab focus inside the dialog", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Outside</button>
+        <PRCreateModal {...defaultProps} />
+      </>
+    );
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText("Title"));
+    });
+    for (let i = 0; i < 12; i++) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    for (let i = 0; i < 12; i++) {
+      await user.tab({ shift: true });
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+  });
+
+  it("returns focus to the opener when it closes", async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <PRCreateModal {...defaultProps} isOpen={open} onClose={() => setOpen(false)} />
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Harness />);
+    const opener = screen.getByRole("button", { name: "Open" });
+    await user.click(opener);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText("Title"));
+    });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
   });
 });
