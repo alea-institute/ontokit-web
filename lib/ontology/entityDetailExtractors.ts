@@ -81,6 +81,12 @@ export interface ParsedPropertyDetail {
   comments: LocalizedString[];
   definitions: LocalizedString[];
   annotations: AnnotationUpdate[];
+  /**
+   * Annotation predicates left out of `annotations` because a value would not
+   * survive the form (see `groupAnnotations`). A form must not offer them, and
+   * a save carries their existing triples verbatim.
+   */
+  lockedAnnotationIris: string[];
   domainIris: string[];
   rangeIris: string[];
   parentIris: string[];
@@ -106,6 +112,12 @@ export interface ParsedIndividualDetail {
   comments: LocalizedString[];
   definitions: LocalizedString[];
   annotations: AnnotationUpdate[];
+  /**
+   * Annotation predicates left out of `annotations` because a value would not
+   * survive the form (see `groupAnnotations`). A form must not offer them, and
+   * a save carries their existing triples verbatim.
+   */
+  lockedAnnotationIris: string[];
   typeIris: string[]; // rdf:type excluding owl:NamedIndividual
   sameAsIris: string[];
   differentFromIris: string[];
@@ -164,7 +176,7 @@ function groupAnnotations(
   triples: ParsedTriple[],
   excludeIris: Set<string>,
   iriObjects: "values" | "assertions" = "values",
-): AnnotationUpdate[] {
+): { annotations: AnnotationUpdate[]; locked: string[] } {
   const groups = new Map<string, { value: string; lang: string }[]>();
   const unrepresentable = new Set<string>();
 
@@ -186,12 +198,13 @@ function groupAnnotations(
     groups.get(t.predicate)!.push(value);
   }
 
-  return Array.from(groups.entries())
+  const annotations = Array.from(groups.entries())
     .filter(([property_iri]) => !unrepresentable.has(property_iri))
     .map(([property_iri, values]) => ({
       property_iri,
       values,
     }));
+  return { annotations, locked: Array.from(unrepresentable) };
 }
 
 // ── Public API ────────────────────────────────────────────────────────
@@ -218,13 +231,15 @@ export function extractPropertyDetail(
 
   // Extract characteristics from rdf:type
   const characteristics = typeIris.filter((iri) => CHARACTERISTIC_IRIS.has(iri));
+  const grouped = groupAnnotations(triples, PROPERTY_METADATA_IRIS);
 
   return {
     propertyType,
     labels: extractLiterals(triples, LABEL_IRI),
     comments: extractLiterals(triples, COMMENT_IRI),
     definitions: extractLiterals(triples, DEFINITION_IRI),
-    annotations: groupAnnotations(triples, PROPERTY_METADATA_IRIS),
+    annotations: grouped.annotations,
+    lockedAnnotationIris: grouped.locked,
     domainIris: extractIris(triples, RDFS_DOMAIN),
     rangeIris: extractIris(triples, RDFS_RANGE),
     parentIris: extractIris(triples, RDFS_SUB_PROPERTY_OF),
@@ -288,11 +303,18 @@ export function extractIndividualDetail(
     });
   }
 
+  const grouped = groupAnnotations(
+    triples,
+    new Set([...INDIVIDUAL_METADATA_IRIS, ...dataPropertyIris]),
+    "assertions",
+  );
+
   return {
     labels: extractLiterals(triples, LABEL_IRI),
     comments: extractLiterals(triples, COMMENT_IRI),
     definitions: extractLiterals(triples, DEFINITION_IRI),
-    annotations: groupAnnotations(triples, new Set([...INDIVIDUAL_METADATA_IRIS, ...dataPropertyIris]), "assertions"),
+    annotations: grouped.annotations,
+    lockedAnnotationIris: grouped.locked,
     typeIris,
     sameAsIris: extractIris(triples, OWL_SAME_AS),
     differentFromIris: extractIris(triples, OWL_DIFFERENT_FROM),
