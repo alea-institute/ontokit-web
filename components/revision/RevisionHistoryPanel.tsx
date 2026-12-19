@@ -92,7 +92,15 @@ export function RevisionHistoryPanel({
     const now = new Date();
     const diffDays = calendarDaysAgo(date, now);
 
-    if (diffDays <= 0) {
+    if (diffDays < 0) {
+      // A later calendar day (clock skew between server and browser): a time
+      // alone would read as today, so name the date.
+      return date.toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: date.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
+      });
+    } else if (diffDays === 0) {
       // Today - show time
       return date.toLocaleTimeString(undefined, {
         hour: "2-digit",

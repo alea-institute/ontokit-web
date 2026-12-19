@@ -374,6 +374,27 @@ describe("RevisionHistoryPanel", () => {
     expect(screen.getByText("Yesterday")).toBeDefined();
   });
 
+  it("names the date of a commit stamped on a later day instead of a bare time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 3, 8, 23, 30));
+    const later = new Date(2026, 3, 9, 0, 15);
+    mockGetHistory.mockResolvedValue({
+      project_id: "proj-1",
+      commits: [makeCommit({ hash: "skew1", short_hash: "skew1d", message: "Skewed commit", timestamp: later.toISOString() })],
+      total: 1,
+    });
+    await act(async () => {
+      render(<RevisionHistoryPanel {...defaultProps} />);
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Skewed commit")).toBeDefined();
+    });
+    expect(screen.getByText(later.toLocaleDateString(undefined, { month: "short", day: "numeric" }))).toBeDefined();
+    expect(
+      screen.queryByText(later.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })),
+    ).toBeNull();
+  });
+
   it("counts 'N days ago' in calendar days", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(2026, 3, 8, 8, 0));

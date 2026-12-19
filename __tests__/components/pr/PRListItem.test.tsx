@@ -204,5 +204,24 @@ describe("PRListItem", () => {
       render(<PRListItem pr={makePR({ created_at: new Date(2026, 3, 8, 8, 1).toISOString() })} projectId="proj-1" />);
       expect(screen.getByText(/opened today/)).toBeDefined();
     });
+
+    it("names the date of a pull request stamped on a later day, not 'today'", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 3, 8, 23, 30));
+      const later = new Date(2026, 3, 9, 0, 15);
+      render(<PRListItem pr={makePR({ created_at: later.toISOString() })} projectId="proj-1" />);
+      const expected = later.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      expect(screen.getByText(`opened ${expected}`, { exact: false })).toBeDefined();
+      expect(screen.queryByText(/opened today/)).toBeNull();
+    });
+
+    it("adds the year when a later-day stamp falls in the next year", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 11, 31, 23, 30));
+      const later = new Date(2027, 0, 1, 0, 15);
+      render(<PRListItem pr={makePR({ created_at: later.toISOString() })} projectId="proj-1" />);
+      const expected = later.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      expect(screen.getByText(`opened ${expected}`, { exact: false })).toBeDefined();
+    });
   });
 });

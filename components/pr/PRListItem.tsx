@@ -27,7 +27,15 @@ export function PRListItem({ pr, projectId, className }: PRListItemProps) {
     const now = new Date();
     const diffDays = calendarDaysAgo(date, now);
 
-    if (diffDays <= 0) {
+    if (diffDays < 0) {
+      // A later calendar day (clock skew between server and browser) is not
+      // "today"; name the date instead.
+      return date.toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: date.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
+      });
+    } else if (diffDays === 0) {
       return "today";
     } else if (diffDays === 1) {
       return "yesterday";
