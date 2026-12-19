@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef } from "react";
+import { useCallback, useRef } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { DiffEditor, type Monaco } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DialogOverlay, DialogPortal, useDialogReturnFocus } from "@/components/ui/dialog";
 import { registerTurtleLanguage } from "@/lib/editor/languages/turtle";
 
 interface NormalizationDiffViewerProps {
@@ -71,36 +73,43 @@ export function NormalizationDiffViewer({
     onClose();
   }, [onClose]);
 
-  const id = useId();
-  const titleId = `${id}-title`;
-  const descriptionId = `${id}-description`;
+  const returnFocus = useDialogReturnFocus();
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) handleClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleClose]);
-
+  // Radix Dialog moves focus inside on open, traps Tab while open, and returns
+  // focus to the opener on close. The parent mounts this only while open.
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div
-        role="dialog"
+    <DialogPrimitive.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) handleClose();
+      }}
+    >
+      <DialogPortal>
+      <DialogOverlay />
+      <DialogPrimitive.Content
         aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        className="flex h-[90vh] w-[95vw] max-w-7xl flex-col rounded-lg bg-white shadow-xl dark:bg-slate-800"
+        onOpenAutoFocus={returnFocus.remember}
+        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+        // The preview never closed on an outside click; keep it that way.
+        onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          // Escape inside the diff editor belongs to Monaco (find widget,
+          // selections); only Escape elsewhere in the dialog closes it.
+          if (event.target instanceof Element && event.target.closest(".monaco-editor")) {
+            event.preventDefault();
+          }
+        }}
+        className="fixed left-1/2 top-1/2 z-50 flex h-[90vh] w-[95vw] max-w-7xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-white shadow-xl dark:bg-slate-800"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
           <div>
-            <h2 id={titleId} className="text-lg font-semibold text-slate-900 dark:text-white">
+            <DialogPrimitive.Title className="text-lg font-semibold text-slate-900 dark:text-white">
               Normalization Preview
-            </h2>
-            <p id={descriptionId} className="text-sm text-slate-500 dark:text-slate-400">
+            </DialogPrimitive.Title>
+            <DialogPrimitive.Description className="text-sm text-slate-500 dark:text-slate-400">
               Review the changes that will be made to your ontology file
-            </p>
+            </DialogPrimitive.Description>
           </div>
           <Button variant="ghost" size="sm" onClick={handleClose} aria-label="Close preview">
             <X className="h-5 w-5" aria-hidden="true" />
@@ -154,7 +163,8 @@ export function NormalizationDiffViewer({
             Close
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogPrimitive.Content>
+      </DialogPortal>
+    </DialogPrimitive.Root>
   );
 }
