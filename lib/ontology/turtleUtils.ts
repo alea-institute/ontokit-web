@@ -569,36 +569,12 @@ export function splitObjectList(objects: string): string[] {
 }
 
 /**
- * Whether an object term is a blank node (`[ ... ]`) or collection
+ * Whether an object term is a blank node (`[ ... ]`, `_:label`) or collection
  * (`( ... )`), which a form payload cannot express.
  */
 export function isStructuralObjectText(term: string): boolean {
   const trimmed = term.trim();
-  return trimmed.startsWith("[") || trimmed.startsWith("(");
-}
-
-/**
- * The text an existing predicate-object entry contributes to the
- * regenerated block, or null when the payload fully replaces it.
- *
- * An undescribed predicate is carried verbatim. For a described predicate
- * the payload supplies the IRI and literal objects, but blank-node and
- * collection objects cannot be expressed in it, so those items of the
- * object list are carried as `<predicate> <items>` beside the payload's
- * values. An entry made only of such items is carried verbatim.
- */
-export function carriedPredicateObjectText(
-  entry: { predicate: string; text: string; leading?: string },
-  described: Set<string>,
-): string | null {
-  const leading = entry.leading ?? "";
-  if (!described.has(entry.predicate)) return leading + entry.text;
-  if (entry.predicate === "a") return null;
-  const items = splitObjectList(entry.text.slice(entry.predicate.length));
-  const structural = items.filter(isStructuralObjectText);
-  if (structural.length === 0) return null;
-  if (structural.length === items.length) return leading + entry.text;
-  return `${leading}${entry.predicate} ${structural.join(", ")}`;
+  return trimmed.startsWith("[") || trimmed.startsWith("(") || trimmed.startsWith("_:");
 }
 
 /**
@@ -678,85 +654,4 @@ export function annotationObject(
   if (!lang && datatype) return `"${esc(value)}"^^${toTurtle(datatype, rev)}`;
   if (!lang && isIriValue(value)) return toTurtle(value, rev);
   return literal(value, lang);
-}
-
-// ── Axiom provenance pruning ──────────────────────────────────────────
-
-export interface RetainedLiteralTarget {
-  /** Turtle spellings of the property that still holds the literal. */
-  propertyForms: string[];
-  /** The literal as the regenerated block writes it. */
-  target: string;
-}
-
-function alternationOf(forms: string[]): string {
-  return forms.map(escapeRegex).join("|");
-}
-
-/**
- * Drop `owl:Axiom` provenance blocks for literals a form save deleted.
- *
- * An axiom is removed only when all of these hold: its `owl:annotatedSource`
- * is `subjectIri`; its `owl:annotatedProperty` is a predicate the payload
- * describes (`described`, Turtle spellings); its `owl:annotatedTarget` is a
- * literal; and that literal is not among `retained`. An axiom about a
- * carried predicate, or with an IRI-valued target, describes a triple the
- * save did not touch and is kept. Every term matches in any spelling (full
- * IRI, prefixed name, `@base`-relative IRI). Axioms that share a line with
- * other content are kept rather than risk erasing that content.
- */
-export function pruneDeletedLiteralAxioms(
-  lines: string[],
-  subjectIri: string,
-  described: Set<string>,
-  retained: RetainedLiteralTarget[],
-  declarations: ParsedDeclarations,
-): string {
-  const { prefixes, base } = declarations;
-  const forms = (iri: string) => iriTurtleForms(iri, prefixes, base);
-  const sourceForms = forms(subjectIri);
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- forms are quoted by escapeRegex before interpolation
-  const isAxiom = new RegExp(
-    `(?:^|[\\s;\\[])(?:${alternationOf(["a", ...forms(RDF_TYPE_IRI)])})\\s+(?:${alternationOf(forms(OWL_AXIOM_IRI))})(?=[\\s;,.\\]]|$)`,
-    "u",
-  );
-  const keyPattern = (iri: string) => `(?:^|[\\s;\\[])(?:${alternationOf(forms(iri))})\\s+`;
-  const sourceKey = keyPattern(OWL_ANNOTATED_SOURCE_IRI);
-  const propertyKey = keyPattern(OWL_ANNOTATED_PROPERTY_IRI);
-  const targetKey = keyPattern(OWL_ANNOTATED_TARGET_IRI);
-  const has = (block: string, key: string, value: string) =>
-    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- key is built from escaped forms and value is quoted by escapeRegex
-    new RegExp(`${key}${escapeRegex(value)}(?=\\s*[;,.\\]])`, "u").test(block);
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- key is built from escaped forms
-  const literalTarget = new RegExp(`${targetKey}["']`, "u");
-
-  // Elements of `lines` may themselves hold several lines (a regenerated
-  // block), so work on the real lines of the joined source.
-  const source = lines.join("\n");
-  const sourceLines = source.split("\n");
-  const remove = new Set<number>();
-  for (const statement of iterateStatements(source)) {
-    if (!statement.startsLine || !statement.endsLine) continue;
-    const block = statement.text;
-    if (!isAxiom.test(block)) continue;
-    if (!sourceForms.some((form) => has(block, sourceKey, form))) continue;
-
-    const propertyForm = [...described].find(
-      (form) => form !== "a" && has(block, propertyKey, form),
-    );
-    if (!propertyForm) continue;
-    if (!literalTarget.test(block)) continue;
-
-    const stillExists = retained.some(
-      ({ propertyForms, target }) =>
-        propertyForms.includes(propertyForm) && has(block, targetKey, target),
-    );
-    if (stillExists) continue;
-
-    for (let line = statement.startLine; line <= statement.endLine; line++) remove.add(line);
-    const next = statement.endLine + 1;
-    if (next < sourceLines.length && sourceLines[next].trim() === "") remove.add(next);
-  }
-
-  return sourceLines.filter((_, index) => !remove.has(index)).join("\n");
 }

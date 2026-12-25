@@ -12,6 +12,7 @@ import {
   SEE_ALSO_IRI,
   IS_DEFINED_BY_IRI,
 } from "@/lib/ontology/annotationProperties";
+import { isNamedIri, isPlainText, isTrue } from "@/lib/ontology/carriedTriples";
 import { isIriValue } from "@/lib/ontology/turtleUtils";
 
 // ── Well-known IRIs ───────────────────────────────────────────────────
@@ -133,7 +134,8 @@ export interface ParsedIndividualDetail {
 
 function extractLiterals(triples: ParsedTriple[], predicateIri: string): LocalizedString[] {
   return triples
-    .filter((t) => t.predicate === predicateIri && t.object.type === "literal")
+    // A typed literal such as rdf:HTML has no place in a text field; saves carry it.
+    .filter((t) => t.predicate === predicateIri && isPlainText(t.object))
     .map((t) => {
       const obj = t.object as { type: "literal"; value: string; lang?: string };
       return { value: obj.value, lang: obj.lang || "" };
@@ -147,17 +149,13 @@ function extractIris(triples: ParsedTriple[], predicateIri: string): string[] {
 }
 
 function extractFirstIri(triples: ParsedTriple[], predicateIri: string): string | null {
-  const iris = extractIris(triples, predicateIri);
-  return iris.length > 0 ? iris[0] : null;
+  const objects = triples.filter((t) => t.predicate === predicateIri && t.object.type === "iri").map((t) => t.object);
+  const first = objects.find(isNamedIri) ?? objects[0];
+  return first ? String(first.value) : null;
 }
 
 function isDeprecated(triples: ParsedTriple[]): boolean {
-  return triples.some(
-    (t) =>
-      t.predicate === OWL_DEPRECATED &&
-      t.object.type === "boolean" &&
-      t.object.value === true,
-  );
+  return triples.some((t) => t.predicate === OWL_DEPRECATED && isTrue(t.object));
 }
 
 /**
