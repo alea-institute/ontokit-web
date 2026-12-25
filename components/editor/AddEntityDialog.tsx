@@ -88,7 +88,7 @@ export function AddEntityDialog({
   const [refusal, setRefusal] = useState<{ iri: string; reason: string } | null>(null);
   const iriError = refusal?.iri === iri.trim() ? refusal.reason : null;
   const inputRef = useRef<HTMLInputElement>(null);
-  const iriManuallyEdited = useRef(false);
+  const [iriManuallyEdited, setIriManuallyEdited] = useState(false);
   // Subclass creation locks the type to Class, including when the parent
   // arrives after the dialog opened; derive it rather than syncing state.
   const effectiveEntityType: EntityType = parentIri ? "class" : entityType;
@@ -132,7 +132,7 @@ export function AddEntityDialog({
       setEntityType("class");
       setShowAdvanced(false);
       setRefusal(null);
-      iriManuallyEdited.current = false;
+      setIriManuallyEdited(false);
       // Fresh UUID local name for this dialog session
       uuidLocalNameRef.current = uuidToBase62();
       setTimeout(() => inputRef.current?.focus(), 50);
@@ -143,9 +143,9 @@ export function AddEntityDialog({
   // Keep an untouched IRI derived from the label, namespace, pattern and
   // next numeric id. An IRI the user edited by hand is never overwritten.
   useEffect(() => {
-    if (!open || iriManuallyEdited.current) return;
+    if (!open || iriManuallyEdited) return;
     setIri(generateIri(label));
-  }, [label, open, generateIri]);
+  }, [label, open, generateIri, iriManuallyEdited]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,7 +293,7 @@ export function AddEntityDialog({
                     type="text"
                     value={iri}
                     onChange={(e) => {
-                      iriManuallyEdited.current = true;
+                      setIriManuallyEdited(true);
                       setIri(e.target.value);
                     }}
                     disabled={mintingLocked}
@@ -306,11 +306,14 @@ export function AddEntityDialog({
                       {iriError}
                     </p>
                   )}
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {iriPattern === "uuid" && "Auto-generated UUID-based IRI"}
-                    {iriPattern === "numeric" && `Sequential numeric IRI (next: ${nextNumericName})`}
-                    {iriPattern === "named" && "Derived from label"}
-                  </p>
+                  {/* Each hint says where a generated IRI comes from, so none fits one typed by hand. */}
+                  {!iriManuallyEdited && (
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {iriPattern === "uuid" && "Auto-generated UUID-based IRI"}
+                      {iriPattern === "numeric" && `Sequential numeric IRI (next: ${nextNumericName})`}
+                      {iriPattern === "named" && "Derived from label"}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
