@@ -582,6 +582,7 @@ describe("a decision that the server answers after the reviewer has left", () =>
     leave(view);
     await answer();
     expect((await screen.findByRole("alert")).textContent).toContain("Your message was not sent: Cite the statute");
+    expect(screen.getByText(/Your message was not sent/).className).toContain("break-words");
   });
 
   it.each([

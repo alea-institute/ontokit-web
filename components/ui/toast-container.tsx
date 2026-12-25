@@ -25,7 +25,7 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-100 flex flex-col gap-2">
+    <div className="fixed bottom-4 right-4 z-100 flex max-w-[calc(100vw-2rem)] flex-col gap-2 sm:max-w-md">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} />
       ))}
@@ -62,7 +62,7 @@ function ToastItem({ toast }: { toast: Toast }) {
           {toast.title}
         </p>
         {toast.description && (
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 break-words text-xs text-slate-500 dark:text-slate-400">
             {toast.description}
           </p>
         )}
