@@ -337,6 +337,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
         endLineNumber: d.endLineNumber,
         endColumn: d.endColumn,
         message: d.message,
+        issueId: d.issueId,
         severity: d.severity as "error" | "warning" | "info",
       }));
 
@@ -362,6 +363,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
           endLineNumber: 1,
           endColumn: 1,
           message: `[${issue.rule_id}] ${issue.message}`,
+          issueId: issue.id,
           severity: issue.issue_type as "error" | "warning" | "info",
         }));
       setDiagnostics(diags);
@@ -426,10 +428,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
   // Handle diagnostic click
   const handleDiagnosticClick = useCallback(
     (diagnostic: TurtleDiagnostic) => {
-      // Try to extract IRI from the message or find the related lint issue
-      const issue = lintIssues.find((i) =>
-        diagnostic.message.includes(i.rule_id)
-      );
+      const issue = lintIssues.find(({ id }) => id === diagnostic.issueId);
       if (issue?.subject_iri && onNavigateToClass) {
         onNavigateToClass(issue.subject_iri);
       }
