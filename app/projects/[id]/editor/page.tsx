@@ -49,7 +49,7 @@ import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
-import { iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
+import { describesEntity, isUsableIri, iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
   type IriSuffixPattern,
@@ -84,6 +84,9 @@ import {
  * gate the bare-key suggestion shortcuts so they only fire — and only consume
  * the event — when the user is actually reviewing a suggestion (H-1).
  */
+const ENTITY_IRI_IN_USE = "An entity with this IRI already exists. Change the label or the IRI.";
+const INVALID_ENTITY_IRI = "This IRI is not valid. Enter a full address with no spaces, such as https://example.org/Name.";
+
 function suggestionCardHasFocus(): boolean {
   return !!document.activeElement?.closest('[role="listitem"]');
 }
@@ -573,6 +576,13 @@ export default function EditorPage() {
     setAddEntityDialogOpen(true);
   }, [nodes]);
 
+  // The text the new entity joins: the open editor, else its kept draft, else the saved source.
+  const checkNewEntityIri = useCallback((iri: string) => {
+    if (!isUsableIri(iri)) return INVALID_ENTITY_IRI;
+    const current = (canEdit && (sourceEditorRef.current?.getValue() ?? sourceDraft?.content)) || sourceContent;
+    return describesEntity(current, iri) ? ENTITY_IRI_IN_USE : null;
+  }, [canEdit, sourceDraft, sourceContent]);
+
   const handleEntityConfirm = useCallback(
     async (entity: NewEntityInfo) => {
       if (!canSuggest) return;
@@ -614,6 +624,10 @@ export default function EditorPage() {
             session?.accessToken,
             project?.git_ontology_path
           );
+          if (describesEntity(response.content, entity.iri)) {
+            toast.error(ENTITY_IRI_IN_USE);
+            return;
+          }
           addToSource(response.content, response.revision);
         } catch {
           toast.error("Failed to load source before adding entity");
@@ -1979,6 +1993,7 @@ export default function EditorPage() {
           open={addEntityDialogOpen}
           onOpenChange={setAddEntityDialogOpen}
           onConfirm={handleEntityConfirm}
+          checkIri={checkNewEntityIri}
           iriPattern={iriPattern}
           nextNumeric={nextNumeric}
           ontologyNamespace={ontologyNamespace}
