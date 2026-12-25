@@ -157,6 +157,18 @@ describe('embedding settings through the settings route and real HTTP client', (
     expect(statusReads(harness.fetcher)).toBe(count);
   });
 
+  it('withdraws the lost-contact notice when a later load finds the job again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const harness = mount({ status: { ...status, job_in_progress: true }, refetchOnFocus: true }); const ui = await section();
+    harness.failStatus(true);
+    for (let i = 0; i < 15; i++) await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(ui.getByRole('alert').textContent).toContain('Lost contact with the embedding job.');
+    harness.failStatus(false);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await ui.findByRole('button', { name: 'Generating...' })).toBeDefined();
+    expect(ui.queryByRole('alert')).toBeNull();
+  });
+
   it.each([{ provider: 'OpenAI', value: 'openai', model: 'text-embedding-3-small' }, { provider: 'Voyage AI', value: 'voyage', model: 'voyage-3-lite' }])('validates and trims a new $provider key before saving the provider model', async ({ provider, value, model }) => {
     const { fetcher } = mount(); const ui = await section();
     fireEvent.click(ui.getByRole('button', { name: new RegExp(provider) }));

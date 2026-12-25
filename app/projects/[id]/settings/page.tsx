@@ -3208,6 +3208,7 @@ const MODEL_DEFAULTS: Record<EmbeddingProvider, string> = {
 
 // About 30 seconds of unanswered status checks.
 const MAX_MISSED_EMBEDDING_POLLS = 15;
+const EMBEDDING_LOST_CONTACT = "Lost contact with the embedding job. It may still finish. Reload this page to see.";
 
 function EmbeddingSettingsSection({
   projectId,
@@ -3254,7 +3255,7 @@ function EmbeddingSettingsSection({
         missedPolls += 1;
         if (missedPolls < MAX_MISSED_EMBEDDING_POLLS) return;
         stop();
-        setError("Lost contact with the embedding job. It may still finish. Reload this page to see.");
+        setError(EMBEDDING_LOST_CONTACT);
       }
     }, 2000);
     pollTimerRef.current = poll;
@@ -3299,6 +3300,7 @@ function EmbeddingSettingsSection({
         setLoadError(null);
         if (st) {
           setStatus(st);
+          setError((current) => current === EMBEDDING_LOST_CONTACT ? null : current);
           // Resume polling if a job is already in progress
           if (st.job_in_progress) {
             setIsGenerating(true);
