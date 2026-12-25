@@ -2112,6 +2112,29 @@ describe('editor route real tree actions and keyboard orchestration', () => {
 
 });
 
+it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {
+  await saveAnonymousProposal();
+  const sourceBeforeSubmit = suggestionBodies[0].content;
+  anonymousFailure = "submit";
+  fireEvent.click(screen.getByRole("button", { name: /Submit Proposal/ }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Want credit for your suggestions?" })).getByRole("button", { name: "Skip" }));
+  await screen.findByText("Proposal error");
+  expect(screen.getByRole("button", { name: /Submit Proposal/ })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Discard" })).toBeDefined();
+  expect(useAnonymousTokenStore.getState().getToken("route-project")?.sessionId).toBe("anonymous-session");
+  expect(screen.queryByRole("dialog", { name: "Thank you — your proposal is in" })).toBeNull();
+  anonymousFailure = null;
+  fireEvent.click(screen.getByRole("button", { name: /Submit Proposal/ }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Want credit for your suggestions?" })).getByRole("button", { name: "Skip" }));
+  await screen.findByRole("dialog", { name: "Thank you — your proposal is in" });
+  expect(anonymousSubmissions).toHaveLength(2);
+  expect(requests.filter(r => r.path.endsWith("/anonymous/sessions"))).toHaveLength(1);
+  expect(requests.filter(r => r.path.endsWith("/anonymous-session/submit"))).toHaveLength(2);
+  expect(suggestionBodies).toHaveLength(1);
+  expect(suggestionBodies[0].content).toBe(sourceBeforeSubmit);
+  expect(savedBodies).toEqual([]);
+});
+
 it.each([
   ["repeats an entity's IRI", "https://vocabulary.test/custom#Altar", "An entity with this IRI already exists. Change the label or the IRI."],
   ["repeats an IRI declared later on a line", "https://vocabulary.test/custom#Font", "An entity with this IRI already exists. Change the label or the IRI."],
@@ -2138,27 +2161,4 @@ custom:Altar a owl:Class . custom:Font a owl:Class .
   fireEvent.click(screen.getByRole("button", { name: "Source" }));
   const source = await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
   await waitFor(() => expect(source.value).toBe(original));
-});
-
-it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {
-  await saveAnonymousProposal();
-  const sourceBeforeSubmit = suggestionBodies[0].content;
-  anonymousFailure = "submit";
-  fireEvent.click(screen.getByRole("button", { name: /Submit Proposal/ }));
-  fireEvent.click(within(await screen.findByRole("dialog", { name: "Want credit for your suggestions?" })).getByRole("button", { name: "Skip" }));
-  await screen.findByText("Proposal error");
-  expect(screen.getByRole("button", { name: /Submit Proposal/ })).toBeDefined();
-  expect(screen.getByRole("button", { name: "Discard" })).toBeDefined();
-  expect(useAnonymousTokenStore.getState().getToken("route-project")?.sessionId).toBe("anonymous-session");
-  expect(screen.queryByRole("dialog", { name: "Thank you — your proposal is in" })).toBeNull();
-  anonymousFailure = null;
-  fireEvent.click(screen.getByRole("button", { name: /Submit Proposal/ }));
-  fireEvent.click(within(await screen.findByRole("dialog", { name: "Want credit for your suggestions?" })).getByRole("button", { name: "Skip" }));
-  await screen.findByRole("dialog", { name: "Thank you — your proposal is in" });
-  expect(anonymousSubmissions).toHaveLength(2);
-  expect(requests.filter(r => r.path.endsWith("/anonymous/sessions"))).toHaveLength(1);
-  expect(requests.filter(r => r.path.endsWith("/anonymous-session/submit"))).toHaveLength(2);
-  expect(suggestionBodies).toHaveLength(1);
-  expect(suggestionBodies[0].content).toBe(sourceBeforeSubmit);
-  expect(savedBodies).toEqual([]);
 });
