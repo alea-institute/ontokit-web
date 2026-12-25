@@ -44,6 +44,8 @@ export interface UseSuggestionSessionReturn {
   discardSession: () => Promise<void>;
   resumeSession: (session: SuggestionSessionSnapshot) => void;
   resubmitSession: (summary?: string) => Promise<SuggestionSubmitResult>;
+  /** Checks the requested session again after a failed resume. */
+  retryResume: () => void;
 }
 
 interface UseSuggestionSessionOptions {
@@ -365,6 +367,12 @@ export function useSuggestionSession({
     }
   }, [sessionId, accessToken, projectId, onSubmitted, onError, isCurrent, beginTerminal, ownsTerminal]);
 
+  const retryResume = useCallback(() => {
+    if (!resumeAttemptedRef.current?.failed) return;
+    resumeAttemptedRef.current = null;
+    setResumeRetry((retry) => retry + 1);
+  }, []);
+
   // Auto-resume on mount if resumeSessionId/resumeBranch are provided
   useEffect(() => {
     if (!resumeSessionId || !resumeBranch || !accessToken) {
@@ -458,5 +466,6 @@ export function useSuggestionSession({
     discardSession,
     resumeSession,
     resubmitSession,
+    retryResume,
   };
 }
