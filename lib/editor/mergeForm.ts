@@ -10,6 +10,7 @@ interface Entry {
   values?: unknown;
   targets?: unknown;
   property_iri?: unknown;
+  propertyIri?: unknown;
 }
 
 const isObject = (value: unknown): value is Entry => typeof value === "object" && value !== null;
@@ -53,9 +54,9 @@ function take(items: unknown[], matches: (item: unknown) => boolean): unknown {
   return at < 0 ? undefined : items.splice(at, 1)[0];
 }
 
-/** Whether one text could be an edit of the other: both carry the same language. */
+/** Whether one text could be an edit of the other: both carry the same language, under the same property. */
 const rewrites = (a: unknown) => (b: unknown) => isObject(a) && isObject(b)
-  && "lang" in a && "lang" in b && !("property_iri" in a) && a.lang === b.lang;
+  && "lang" in a && "lang" in b && !("property_iri" in a) && a.lang === b.lang && a.propertyIri === b.propertyIri;
 
 /** Annotations and relationships: one group for each property. */
 const isGroup = (item: unknown) => isObject(item) && ("values" in item || "targets" in item);
@@ -82,15 +83,31 @@ function mergeList(base: unknown[], mine: unknown[], theirs: unknown[]): unknown
 
   const added = without(theirs, base);
   const removed = without(base, theirs);
-  // Both sides rewrote or dropped these; the author's version is already in `mine`.
-  for (const item of without(removed, mine)) take(added, rewrites(item));
-  // Both sides made the same addition.
-  for (const item of without(mine, base)) take(added, (other) => same(item, other));
+  // The author rewrote or dropped these too. The author's version is already in `mine`.
+  const alsoChanged = without(removed, mine);
+  const conflicts = [...alsoChanged];
+  // Both sides made the same addition, or the same rewrite.
+  for (const item of without(mine, base)) {
+    if (take(added, (other) => same(item, other)) !== undefined) take(conflicts, rewrites(item));
+  }
+  // Pair each text they removed with the one they put in its place, first to first.
+  const rewritten = new Map<unknown, unknown>();
+  removed.forEach((item, index) => {
+    if (alsoChanged.includes(item)) {
+      if (!conflicts.includes(item)) return;
+      // With too few new texts to go around, they belong to the texts the author still
+      // shows. Counting one as a conflict here would drop it without a word.
+      const waiting = removed.slice(index + 1).filter((other) => !alsoChanged.includes(other) && rewrites(item)(other));
+      if (added.filter(rewrites(item)).length <= waiting.length) return;
+    }
+    rewritten.set(item, take(added, rewrites(item)));
+  });
 
   const merged = mine.flatMap((item) => {
-    if (take(removed, (other) => same(item, other)) === undefined) return [item];
-    const rewritten = take(added, rewrites(item));
-    return rewritten === undefined ? [] : [rewritten];
+    const gone = take(removed, (other) => same(item, other));
+    if (gone === undefined) return [item];
+    const next = rewritten.get(gone);
+    return next === undefined ? [] : [next];
   });
   // New entries go above the blank row that ends an editable list.
   const end = merged.length > 0 && isBlank(merged[merged.length - 1]) ? merged.length - 1 : merged.length;

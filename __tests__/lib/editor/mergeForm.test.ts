@@ -5,6 +5,7 @@ const t = (value: string, lang = "en") => ({ value, lang });
 const blank = t("");
 const note = (property_iri: string, ...values: object[]) => ({ property_iri, values: [...values, blank] });
 const link = (property_iri: string, ...iris: string[]) => ({ property_iri, property_label: "x", targets: iris.map((iri) => ({ iri, label: iri })) });
+const data = (propertyIri: string, value: string) => ({ propertyIri, value, lang: "en" });
 const merge = (base: unknown, mine: unknown, theirs: unknown) => mergeForm({ field: base }, { field: mine }, { field: theirs });
 
 describe("mergeForm", () => {
@@ -20,6 +21,10 @@ describe("mergeForm", () => {
       [note("p", t("A")), note("q", t("Q2")), note("r", t("R"))],
       [note("p", t("Mine")), note("q", t("Q2")), { property_iri: "r", values: [t("R")] }]],
     ["a relationship target", [link("p", "a")], [link("p", "a", "mine")], [link("p", "a", "theirs")], [link("p", "a", "mine", "theirs")]],
+    ["a rewritten comment when the one the author edited is gone", [t("A"), t("B")], [t("Mine"), t("B")], [t("B2")], [t("Mine"), t("B2")]],
+    ["the edit of one comment and not the author's other one", [t("A"), t("B")], [t("A"), t("Mine")], [t("A2"), t("B2")], [t("A2"), t("Mine")]],
+    ["an edit beside a change both made", [t("A"), t("B")], [t("A"), t("Both")], [t("A2"), t("Both")], [t("A2"), t("Both")]],
+    ["a value of another property", [data("p", "A")], [data("p", "Mine")], [data("q", "New")], [data("p", "Mine"), data("q", "New")]],
     ["labels looked up for parents", { a: "A" }, { a: "A", m: "M" }, { a: "A", o: "O" }, { a: "A", o: "O", m: "M" }],
   ])("takes in %s", (_, base, mine, theirs, expected) => {
     expect(merge(base, mine, theirs)).toEqual({ field: expected });
