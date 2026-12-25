@@ -11,6 +11,7 @@ import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { NoOntologyFileEmptyState } from "@/components/projects/NoOntologyFileEmptyState";
 import { ModeSwitcher } from "@/components/editor/ModeSwitcher";
+import { ClassCount } from "@/components/editor/ClassCount";
 import { ViewerEditorSwitcher } from "@/components/editor/ViewerEditorSwitcher";
 import { SuggestEditButton } from "@/components/editor/SuggestEditButton";
 import { readSelectionFromSearchParams } from "@/lib/utils/selectionUrl";
@@ -308,7 +309,7 @@ function ViewerContent({
               >
                 {project?.name}
               </h1>
-              <span className="text-sm text-slate-500 max-md:shrink-0 max-md:text-xs dark:text-slate-400">{totalClasses} classes</span>
+              <ClassCount total={totalClasses} className="text-sm text-slate-500 max-md:shrink-0 max-md:text-xs dark:text-slate-400" />
               {canSuggest && <ViewerEditorSwitcher projectId={projectId} className="max-md:shrink-0" />}
               {/* Stays visible on phones so a stored Developer preference is never a dead end. */}
               <ModeSwitcher />
