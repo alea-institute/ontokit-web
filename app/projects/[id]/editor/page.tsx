@@ -157,6 +157,7 @@ export default function EditorPage() {
   const viewer = useProjectViewer({
     projectId,
     accessToken: session?.accessToken,
+    userId: session?.user?.id,
     sessionStatus: status,
     activeBranch,
     proposalBranch: authMode !== "required" && anonymousSuggestion.isActive ? anonymousSuggestion.branch ?? undefined : undefined,
