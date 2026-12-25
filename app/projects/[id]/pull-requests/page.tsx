@@ -84,9 +84,9 @@ export default function PullRequestsPage() {
           </div>
 
           {/* Header */}
-          <div className="mb-8 flex items-center justify-between">
+          <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <GitPullRequest className="h-8 w-8 text-slate-600 dark:text-slate-400" />
+              <GitPullRequest className="h-8 w-8 shrink-0 text-slate-600 dark:text-slate-400" />
               <div>
                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">
                   Pull Requests
@@ -98,7 +98,7 @@ export default function PullRequestsPage() {
             </div>
 
             {canCreatePR && (
-              <Button onClick={() => setShowCreateModal(true)} className="gap-2">
+              <Button onClick={() => setShowCreateModal(true)} className="shrink-0 gap-2 whitespace-nowrap">
                 <Plus className="h-4 w-4" />
                 New Pull Request
               </Button>
