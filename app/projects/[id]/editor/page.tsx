@@ -141,7 +141,10 @@ export default function EditorPage() {
   // Branch state
   const queryClient = useQueryClient();
   const [activeBranch, setActiveBranch] = useState<string | undefined>(undefined);
-  const generatedEntityPersistenceQueue = useRef(createGeneratedEntityPersistenceQueue());
+  // One save at a time for forms, deletes, moves, and accepted suggestions: each
+  // builds on the text and revision that the one before it left.
+  const entitySaves = useRef(createGeneratedEntityPersistenceQueue());
+  const queueEntitySave = useCallback(<T,>(save: () => Promise<T>) => entitySaves.current.run("entity", save), []);
 
   const toast = useToast();
 
@@ -311,6 +314,16 @@ export default function EditorPage() {
       else next.delete(sourceDraftScope);
       return next;
     });
+  }, [sourceDraftScope]);
+
+  // A queued save must see the save before it, which may not have rendered yet.
+  const latestSource = useRef({ scope: sourceDraftScope, content: sourceContent, revision: sourceRevision });
+  useLayoutEffect(() => {
+    latestSource.current = { scope: sourceDraftScope, content: sourceContent, revision: sourceRevision };
+  }, [sourceDraftScope, sourceContent, sourceRevision]);
+  const noteSavedSource = useCallback((content: string, revision?: string | null) => {
+    if (latestSource.current.scope !== sourceDraftScope) return;
+    latestSource.current = { ...latestSource.current, content, revision: revision ?? latestSource.current.revision };
   }, [sourceDraftScope]);
 
   // Add entity dialog
@@ -583,6 +596,30 @@ export default function EditorPage() {
     return describesEntity(current, iri) ? ENTITY_IRI_IN_USE : null;
   }, [canEdit, sourceDraft, sourceContent]);
 
+  /** Change the source as it stands once earlier saves finish, then add it to the suggestion. */
+  const saveSuggestedEdit = useCallback((edit: (source: string) => string, entityIri: string, entityLabel: string) => queueEntitySave(async () => {
+    if (!session?.accessToken) throw new Error("Not authenticated");
+    if (!activeBranch) throw new Error("No branch selected");
+    const latest = latestSource.current;
+    const source = (latest.scope === sourceDraftScope && latest.content) || (await revisionsApi.getFileAtVersion(
+      projectId, activeBranch, session.accessToken, project?.git_ontology_path,
+    )).content;
+    const content = edit(source);
+    await saveSuggestionUpdate({
+      isSessionActive: Boolean(suggestionSession.sessionId),
+      session: suggestionSession,
+      content,
+      entityIri,
+      entityLabel,
+      onSaved: () => {
+        noteSavedSource(content);
+        setSourceContent(content);
+        setSourceIriIndex(new Map());
+        iriPatternDetectedRef.current = false;
+      },
+    });
+  }), [activeBranch, noteSavedSource, project?.git_ontology_path, projectId, queueEntitySave, session?.accessToken, setSourceContent, setSourceIriIndex, sourceDraftScope, suggestionSession]);
+
   const handleEntityConfirm = useCallback(
     async (entity: NewEntityInfo) => {
       if (!canSuggest) return;
@@ -611,25 +648,11 @@ export default function EditorPage() {
         // entity goes to the suggestion at once, or it would be lost on leaving.
         try {
           if (resumeAcceptanceLockedReason) throw new Error(resumeAcceptanceLockedReason);
-          if (!activeBranch) throw new Error("No branch selected");
-          const content = sourceContent || (await revisionsApi.getFileAtVersion(
-            projectId, activeBranch, session?.accessToken, project?.git_ontology_path,
-          )).content;
-          if (describesEntity(content, entity.iri)) throw new Error(ENTITY_IRI_IN_USE);
-          const next = content + snippetFor(content);
-          await saveSuggestionUpdate({
-            isSessionActive: Boolean(suggestionSession.sessionId),
-            session: suggestionSession,
-            content: next,
-            entityIri: entity.iri,
-            entityLabel: entity.label,
-            onSaved: () => {
-              setSourceContent(next);
-              toast.success(`Suggested new entity "${entity.label}"`);
-              setSourceIriIndex(new Map());
-              iriPatternDetectedRef.current = false;
-            },
-          });
+          await saveSuggestedEdit((source) => {
+            if (describesEntity(source, entity.iri)) throw new Error(ENTITY_IRI_IN_USE);
+            return source + snippetFor(source);
+          }, entity.iri, entity.label);
+          toast.success(`Suggested new entity "${entity.label}"`);
         } catch (err) {
           toast.error("Entity not added", err instanceof Error ? err.message : undefined);
           return;
@@ -668,7 +691,7 @@ export default function EditorPage() {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
       }
     },
-    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, isSuggestionMode, resumeAcceptanceLockedReason, suggestionSession, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft, setSourceIriIndex],
+    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, isSuggestionMode, resumeAcceptanceLockedReason, saveSuggestedEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
   );
 
   const generatedEntityAccessToken = session?.accessToken;
@@ -691,16 +714,14 @@ export default function EditorPage() {
     if (mode === "direct" && sourceRevisionConflictRef.current) {
       throw new SourceRevisionConflictError(sourceRevisionConflictRef.current);
     }
-    const persistenceScope = `${projectId}:${mode}:${activeBranch ?? "pending"}`;
     let result;
     try {
-      result = await generatedEntityPersistenceQueue.current.run(
-        persistenceScope,
-        () => {
+      result = await queueEntitySave(
+        async () => {
           if (mode === "direct" && sourceRevisionConflictRef.current) {
             throw new SourceRevisionConflictError(sourceRevisionConflictRef.current);
           }
-          return persistGeneratedEntity({
+          const saved = await persistGeneratedEntity({
             mode,
             projectId,
             branch: activeBranch,
@@ -718,6 +739,8 @@ export default function EditorPage() {
               saveToSession: anonymousSuggestion.saveToSession,
             },
           });
+          noteSavedSource(saved.content, saved.revision);
+          return saved;
         },
       );
     } catch (error) {
@@ -762,6 +785,8 @@ export default function EditorPage() {
     project?.git_ontology_path,
     ontologyPrefix,
     ontologyNamespace,
+    noteSavedSource,
+    queueEntitySave,
     suggestionSession.startSession,
     suggestionSession.saveToSession,
     anonymousSuggestion.startSession,
@@ -776,8 +801,9 @@ export default function EditorPage() {
   ]);
 
   const getDirectSourceSnapshot = useCallback(async () => {
-    if (sourceRevision) {
-      return { content: sourceContent, revision: sourceRevision };
+    const latest = latestSource.current;
+    if (latest.scope === sourceDraftScope && latest.revision) {
+      return { content: latest.content, revision: latest.revision };
     }
     if (!activeBranch) throw new Error("No branch selected");
 
@@ -789,14 +815,14 @@ export default function EditorPage() {
     );
     setSourceSnapshot(response.content, response.revision);
     return { content: response.content, revision: response.revision };
-  }, [activeBranch, project?.git_ontology_path, projectId, session?.accessToken, setSourceSnapshot, sourceContent, sourceRevision]);
+  }, [activeBranch, project?.git_ontology_path, projectId, session?.accessToken, setSourceSnapshot, sourceDraftScope]);
 
-  const saveEntitySource = useCallback(async (
-    content: string,
-    commitMessage: string,
-    snapshot: { content: string; revision: string },
-  ) => {
-    await saveDirectSource(content, commitMessage, snapshot.revision);
+  /** Change the source as it stands once earlier saves finish, then commit it. */
+  const saveEntityEdit = useCallback((edit: (source: string) => string, commitMessage: string) => queueEntitySave(async () => {
+    const snapshot = await getDirectSourceSnapshot();
+    const content = edit(snapshot.content);
+    const { commit_hash } = await saveDirectSource(content, commitMessage, snapshot.revision);
+    noteSavedSource(content, commit_hash);
     // This save also committed any entities added since the last one. A draft
     // that holds nothing else is no longer unsaved.
     setSourceDrafts((current) => {
@@ -805,7 +831,7 @@ export default function EditorPage() {
       next.delete(sourceDraftScope);
       return next;
     });
-  }, [saveDirectSource, sourceDraftScope]);
+  }), [getDirectSourceSnapshot, noteSavedSource, queueEntitySave, saveDirectSource, sourceDraftScope]);
 
   // Undoing a draft in Source also takes back the entities it added.
   const handleSourceDraftChange = useCallback((draft: SourceDraft | undefined) => {
@@ -889,15 +915,15 @@ export default function EditorPage() {
       if (!session?.accessToken) throw new Error("Not authenticated");
       if (!activeBranch) throw new Error("No branch selected");
 
-      const snapshot = await getDirectSourceSnapshot();
-      const modifiedSource = removeClassFromTurtle(snapshot.content, deleteTargetIri);
-      if (modifiedSource === snapshot.content) {
-        throw new Error(
-          `Could not find class "${deleteTargetIri}" in ontology source.`,
-        );
-      }
-
-      await saveEntitySource(modifiedSource, `Delete class ${deleteTargetLabel}`, snapshot);
+      await saveEntityEdit((source) => {
+        const modifiedSource = removeClassFromTurtle(source, deleteTargetIri);
+        if (modifiedSource === source) {
+          throw new Error(
+            `Could not find class "${deleteTargetIri}" in ontology source.`,
+          );
+        }
+        return modifiedSource;
+      }, `Delete class ${deleteTargetLabel}`);
       toast.success(`Deleted "${deleteTargetLabel}"`);
       // Reload tree to ensure consistency
       loadRootClasses();
@@ -912,7 +938,7 @@ export default function EditorPage() {
       // Reload tree to restore state
       loadRootClasses();
     }
-  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
+  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, saveEntityEdit, refreshAfterDirectEntitySave]);
 
   // Handle update class (form-based editing)
   // Routes through source save: modifies the Turtle text and commits via PUT /source
@@ -924,22 +950,15 @@ export default function EditorPage() {
       throw new Error("No branch selected");
     }
 
-    const snapshot = await getDirectSourceSnapshot();
-
-    // Apply the update to the Turtle source text
-    const modifiedSource = updateClassInTurtle(snapshot.content, classIri, data);
-
     // Save via the source endpoint (the only project-level write path)
     const label = data.labels[0]?.value || getLocalName(classIri);
-    const commitMessage = `Update class ${label}`;
-
-    await saveEntitySource(modifiedSource, commitMessage, snapshot);
+    await saveEntityEdit((source) => updateClassInTurtle(source, classIri, data), `Update class ${label}`);
     toast.success(`Updated "${label}"`);
 
     // Update the tree node label in-place (preserves expansion state)
     updateNodeLabel(classIri, label);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, updateNodeLabel, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, updateNodeLabel, saveEntityEdit, refreshAfterDirectEntitySave]);
 
   // Handle update property (form-based editing)
   const handleUpdateProperty = useCallback(async (propertyIri: string, data: TurtlePropertyUpdateData) => {
@@ -950,16 +969,11 @@ export default function EditorPage() {
       throw new Error("No branch selected");
     }
 
-    const snapshot = await getDirectSourceSnapshot();
-
-    const modifiedSource = updatePropertyInTurtle(snapshot.content, propertyIri, data);
     const label = data.labels[0]?.value || getLocalName(propertyIri);
-    const commitMessage = `Update property ${label}`;
-
-    await saveEntitySource(modifiedSource, commitMessage, snapshot);
+    await saveEntityEdit((source) => updatePropertyInTurtle(source, propertyIri, data), `Update property ${label}`);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, saveEntityEdit, refreshAfterDirectEntitySave]);
 
   // Handle update individual (form-based editing)
   const handleUpdateIndividual = useCallback(async (individualIri: string, data: TurtleIndividualUpdateData) => {
@@ -970,117 +984,35 @@ export default function EditorPage() {
       throw new Error("No branch selected");
     }
 
-    const snapshot = await getDirectSourceSnapshot();
-
-    const modifiedSource = updateIndividualInTurtle(snapshot.content, individualIri, data);
     const label = data.labels[0]?.value || getLocalName(individualIri);
-    const commitMessage = `Update individual ${label}`;
-
-    await saveEntitySource(modifiedSource, commitMessage, snapshot);
+    await saveEntityEdit((source) => updateIndividualInTurtle(source, individualIri, data), `Update individual ${label}`);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, saveEntityEdit, refreshAfterDirectEntitySave]);
 
-  // Handle suggestion-mode class update
+  // Handle suggestion-mode updates
   // Instead of directly committing, sends modified source to the suggestion branch
   const handleSuggestClassUpdate = useCallback(async (classIri: string, data: ClassUpdatePayload) => {
-    if (!session?.accessToken) throw new Error("Not authenticated");
-    if (!activeBranch) throw new Error("No branch selected");
-
-    let source = sourceContent;
-    if (!source) {
-      const response = await revisionsApi.getFileAtVersion(
-        projectId,
-        activeBranch,
-        session.accessToken,
-        project?.git_ontology_path,
-      );
-      source = response.content;
-    }
-
-    const modifiedSource = updateClassInTurtle(source, classIri, data);
     const label = data.labels[0]?.value || getLocalName(classIri);
+    await saveSuggestedEdit((source) => updateClassInTurtle(source, classIri, data), classIri, label);
+    toast.success(`Suggested update to "${label}"`);
+    updateNodeLabel(classIri, label);
+    setDetailRefreshKey((k) => k + 1);
+  }, [saveSuggestedEdit, toast, updateNodeLabel]);
 
-    await saveSuggestionUpdate({
-      isSessionActive: Boolean(suggestionSession.sessionId),
-      session: suggestionSession,
-      content: modifiedSource,
-      entityIri: classIri,
-      entityLabel: label,
-      onSaved: () => {
-        setSourceContent(modifiedSource);
-        toast.success(`Suggested update to "${label}"`);
-        updateNodeLabel(classIri, label);
-        setDetailRefreshKey((k) => k + 1);
-        setSourceIriIndex(new Map());
-        iriPatternDetectedRef.current = false;
-      },
-    });
-  }, [session, projectId, activeBranch, project, sourceContent, toast, updateNodeLabel, suggestionSession, setSourceContent, setSourceIriIndex]);
-
-  // Handle suggestion-mode property update
   const handleSuggestPropertyUpdate = useCallback(async (propertyIri: string, data: TurtlePropertyUpdateData) => {
-    if (!session?.accessToken) throw new Error("Not authenticated");
-    if (!activeBranch) throw new Error("No branch selected");
-
-    let source = sourceContent;
-    if (!source) {
-      const response = await revisionsApi.getFileAtVersion(
-        projectId, activeBranch, session.accessToken, project?.git_ontology_path,
-      );
-      source = response.content;
-    }
-
-    const modifiedSource = updatePropertyInTurtle(source, propertyIri, data);
     const label = data.labels[0]?.value || getLocalName(propertyIri);
+    await saveSuggestedEdit((source) => updatePropertyInTurtle(source, propertyIri, data), propertyIri, label);
+    toast.success(`Suggested update to "${label}"`);
+    setDetailRefreshKey((k) => k + 1);
+  }, [saveSuggestedEdit, toast]);
 
-    await saveSuggestionUpdate({
-      isSessionActive: Boolean(suggestionSession.sessionId),
-      session: suggestionSession,
-      content: modifiedSource,
-      entityIri: propertyIri,
-      entityLabel: label,
-      onSaved: () => {
-        setSourceContent(modifiedSource);
-        toast.success(`Suggested update to "${label}"`);
-        setDetailRefreshKey((k) => k + 1);
-        setSourceIriIndex(new Map());
-        iriPatternDetectedRef.current = false;
-      },
-    });
-  }, [session, projectId, activeBranch, project, sourceContent, toast, suggestionSession, setSourceContent, setSourceIriIndex]);
-
-  // Handle suggestion-mode individual update
   const handleSuggestIndividualUpdate = useCallback(async (individualIri: string, data: TurtleIndividualUpdateData) => {
-    if (!session?.accessToken) throw new Error("Not authenticated");
-    if (!activeBranch) throw new Error("No branch selected");
-
-    let source = sourceContent;
-    if (!source) {
-      const response = await revisionsApi.getFileAtVersion(
-        projectId, activeBranch, session.accessToken, project?.git_ontology_path,
-      );
-      source = response.content;
-    }
-
-    const modifiedSource = updateIndividualInTurtle(source, individualIri, data);
     const label = data.labels[0]?.value || getLocalName(individualIri);
-
-    await saveSuggestionUpdate({
-      isSessionActive: Boolean(suggestionSession.sessionId),
-      session: suggestionSession,
-      content: modifiedSource,
-      entityIri: individualIri,
-      entityLabel: label,
-      onSaved: () => {
-        setSourceContent(modifiedSource);
-        toast.success(`Suggested update to "${label}"`);
-        setDetailRefreshKey((k) => k + 1);
-        setSourceIriIndex(new Map());
-        iriPatternDetectedRef.current = false;
-      },
-    });
-  }, [session, projectId, activeBranch, project, sourceContent, toast, suggestionSession, setSourceContent, setSourceIriIndex]);
+    await saveSuggestedEdit((source) => updateIndividualInTurtle(source, individualIri, data), individualIri, label);
+    toast.success(`Suggested update to "${label}"`);
+    setDetailRefreshKey((k) => k + 1);
+  }, [saveSuggestedEdit, toast]);
 
   // Anonymous proposal saves route through anonymousSuggestion.saveToSession()
   // instead of any commit path. Every entity kind shares this helper so no
@@ -1095,44 +1027,47 @@ export default function EditorPage() {
       throw new Error("No branch selected");
     }
 
-    // Ensure session exists before saving
-    if (!anonymousSuggestion.sessionId) {
-      await anonymousSuggestion.startSession();
-    }
+    await queueEntitySave(async () => {
+      // Ensure session exists before saving
+      if (!anonymousSuggestion.sessionId) {
+        await anonymousSuggestion.startSession();
+      }
 
-    // Load source from the anonymous suggestion branch (or current active branch as fallback)
-    const branchToLoad = anonymousSuggestion.branch || activeBranch;
-    let source = sourceContent;
-    if (!source) {
-      const response = await revisionsApi.getFileAtVersion(
-        projectId,
-        branchToLoad!,
-        undefined, // no Bearer token needed for anonymous
-        project?.git_ontology_path,
-      );
-      source = response.content;
-    }
+      // Load source from the anonymous suggestion branch (or current active branch as fallback)
+      const branchToLoad = anonymousSuggestion.branch || activeBranch;
+      const latest = latestSource.current;
+      let source = latest.scope === sourceDraftScope ? latest.content : "";
+      if (!source) {
+        const response = await revisionsApi.getFileAtVersion(
+          projectId,
+          branchToLoad!,
+          undefined, // no Bearer token needed for anonymous
+          project?.git_ontology_path,
+        );
+        source = response.content;
+      }
 
-    const modifiedSource = modify(source);
+      const modifiedSource = modify(source);
 
-    const saved = await anonymousSuggestion.saveToSession(modifiedSource, entityIri, label);
-    if (!saved) {
-      // A concurrent save was in flight (or the save failed — errors already
-      // toast via onError). Do NOT report success or update local state for a
-      // change that never reached the session branch. Throwing keeps the
-      // author's draft: returning would tell the form it was saved.
-      const reason = "A previous save was still in progress or the save failed — please retry.";
-      toast.error("Change not saved", reason);
-      throw new Error(reason);
-    }
+      const saved = await anonymousSuggestion.saveToSession(modifiedSource, entityIri, label);
+      if (!saved) {
+        // The save failed (errors already toast via onError). Do NOT report success or update local state for a
+        // change that never reached the session branch. Throwing keeps the
+        // author's draft: returning would tell the form it was saved.
+        const reason = "A previous save was still in progress or the save failed — please retry.";
+        toast.error("Change not saved", reason);
+        throw new Error(reason);
+      }
 
-    setSourceContent(modifiedSource);
+      noteSavedSource(modifiedSource);
+      setSourceContent(modifiedSource);
+    });
     toast.success(`Proposed update to "${label}"`);
     if (options.updateTreeLabel) updateNodeLabel(entityIri, label);
     setDetailRefreshKey((k) => k + 1);
     setSourceIriIndex(new Map());
     iriPatternDetectedRef.current = false;
-  }, [activeBranch, anonymousSuggestion, projectId, project?.git_ontology_path, sourceContent, toast, updateNodeLabel, setSourceContent, setSourceIriIndex]);
+  }, [activeBranch, anonymousSuggestion, projectId, project?.git_ontology_path, sourceDraftScope, noteSavedSource, queueEntitySave, toast, updateNodeLabel, setSourceContent, setSourceIriIndex]);
 
   const handleAnonymousClassUpdate = useCallback(
     (classIri: string, data: ClassUpdatePayload) =>
@@ -1225,6 +1160,9 @@ export default function EditorPage() {
     if (!isAnonymousProposalMode && !isSuggestionMode && !canWrite) throw new Error("Not authenticated");
     if (isSuggestionMode && !session?.accessToken) throw new Error("Not authenticated");
 
+    // An edit to this class may still be saving, and the detail must include it.
+    await queueEntitySave(async () => {});
+
     // Fetch the full class detail to get authoritative parent_iris
     const detail = await projectOntologyApi.getClassDetail(projectId, classIri, session?.accessToken, classSourceBranch);
 
@@ -1277,7 +1215,7 @@ export default function EditorPage() {
       : handleUpdateClass;
     await saveHandler(classIri, payload);
     return detail.parent_iris;
-  }, [session, canWrite, projectId, classSourceBranch, isAnonymousProposalMode, isSuggestionMode, handleUpdateClass, handleSuggestClassUpdate, handleAnonymousClassUpdate]);
+  }, [session, canWrite, projectId, classSourceBranch, isAnonymousProposalMode, isSuggestionMode, queueEntitySave, handleUpdateClass, handleSuggestClassUpdate, handleAnonymousClassUpdate]);
 
   // Handle branch change
   const handleBranchChange = useCallback((branchName: string) => {
