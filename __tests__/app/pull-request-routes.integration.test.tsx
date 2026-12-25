@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SessionProvider } from 'next-auth/react';
 import type { Session } from 'next-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,10 +10,13 @@ const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => navigation, useParams: () => ({ id: 'project', prNumber: '7' }), usePathname: () => '/projects/project/pull-requests', useSearchParams: () => new URLSearchParams() }));
 const session: Session = { user: { id: 'author', name: 'Fixture User' }, accessToken: 'token', expires: '2099-01-01T00:00:00Z' };
 const initialPR = { id: 'pr', project_id: 'project', pr_number: 7, title: 'Review ontology', source_branch: 'feature', target_branch: 'main', status: 'open', author_id: 'author', github_sync_status: 'not_configured', created_at: '2026-09-01T12:00:00Z', review_count: 0, approval_count: 0, comment_count: 0, commits_ahead: 0, can_merge: true };
-function mount(options: { detail?: boolean; auth?: Session | null; role?: string; projectStatus?: number; handler?: (url: URL, init: RequestInit) => Response | undefined } = {}) {
+function mount(options: { detail?: boolean; auth?: Session | null; role?: string; projectStatus?: number; refreshed?: Session | null; handler?: (url: URL, init: RequestInit) => Response | undefined } = {}) {
   let current = { ...initialPR };
   const fetcher = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
-    const url = new URL(String(input)); const path = url.pathname;
+    const url = new URL(String(input), 'http://web.test'); const path = url.pathname;
+    // A network answer takes longer than a render; an instant one would hide a page that blanks while it waits.
+    if (options.refreshed !== undefined) await new Promise(resolve => setTimeout(resolve, 10));
+    if (path === '/api/auth/session') return jsonResponse(options.refreshed === undefined ? session : options.refreshed);
     const override = options.handler?.(url, init); if (override) return override;
     if (path.endsWith('/pr-party/me')) return jsonResponse({ is_reviewer: false });
     if (path.endsWith('/notifications')) return jsonResponse({ items: [], unread_count: 0 });
@@ -29,7 +32,7 @@ function mount(options: { detail?: boolean; auth?: Session | null; role?: string
   });
   vi.stubGlobal('fetch', fetcher);
   const { wrapper: QueryWrapper } = llmHookHarness();
-  render(<SessionProvider session={options.auth === undefined ? session : options.auth} refetchOnWindowFocus={false}><QueryWrapper>{options.detail ? <DetailPage /> : <ListPage />}</QueryWrapper></SessionProvider>);
+  render(<SessionProvider session={options.auth === undefined ? session : options.auth} refetchOnWindowFocus={options.refreshed !== undefined}><QueryWrapper>{options.detail ? <DetailPage /> : <ListPage />}</QueryWrapper></SessionProvider>);
   return fetcher;
 }
 beforeEach(() => sessionStorage.clear());
@@ -98,6 +101,29 @@ describe('pull request list route through real providers, controls and HTTP', ()
     expect((await screen.findByRole('link', { name: /Review ontology/ })).getAttribute('href')).toBe('/projects/project/pull-requests/7');
     expect(screen.queryByText('List unavailable')).toBeNull();
   });
+  it('retries a failed list on the same tab', async () => {
+    let attempts = 0;
+    mount({ handler: url => url.pathname.endsWith('/pull-requests') ? ++attempts === 1 ? new Response('List unavailable', { status: 403 }) : jsonResponse({ items: [initialPR], total: 1 }) : undefined });
+    expect((await screen.findByRole('alert')).textContent).toBe('List unavailable');
+    expect(screen.queryByText('0 pull requests')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('link', { name: /Review ontology/ });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('false');
+  });
+  it('steps back when the page it asked for emptied in the meantime', async () => {
+    let total = 21;
+    mount({ handler: url => {
+      if (!url.pathname.endsWith('/pull-requests')) return undefined;
+      const second = url.searchParams.get('skip') === '20'; if (second) total = 20;
+      return jsonResponse({ items: second ? [] : [initialPR], total });
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(screen.getByText('20 pull requests')).toBeDefined());
+    expect(await screen.findByRole('link', { name: /Review ontology/ })).toBeDefined();
+    expect(screen.queryByText('No pull requests')).toBeNull();
+  });
   it('paginates server results and resets the offset when the status changes', async () => {
     const fetcher = mount({ handler: url => url.pathname.endsWith('/pull-requests') ? jsonResponse({ items: [{ ...initialPR, title: url.searchParams.get('skip') === '20' ? 'Last result' : 'First result' }], total: 21 }) : undefined });
     await screen.findByText('First result'); expect(screen.getByRole('button', { name: 'Previous' }).hasAttribute('disabled')).toBe(true);
@@ -139,6 +165,48 @@ describe('pull request detail route passes project permissions and route identit
     expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.getByPlaceholderText('Leave a comment (optional)')).toBeDefined();
+  });
+  it('keeps a half-written review when returning to the tab refreshes the session', async () => {
+    const fetcher = mount({ detail: true, refreshed: { ...session, accessToken: 'refreshed' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    const body = screen.getByPlaceholderText('Leave a comment (optional)') as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: 'Half a thought' } });
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith('/pull-requests/7')
+      && new Headers(init?.headers).get('Authorization') === 'Bearer refreshed')).toBe(true));
+    // Let every load the new token started settle before looking.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+    expect(body.isConnected).toBe(true); expect(body.value).toBe('Half a thought');
+  });
+  it.each([
+    ['signing out elsewhere', null],
+    ['signing in elsewhere as someone else', { ...session, user: { id: 'other', name: 'Other User' }, accessToken: 'other' }],
+  ])('clears the page after %s, before the project answers again', async (_name, refreshed) => {
+    let changed = false; let answered = false;
+    mount({ detail: true, refreshed, handler: (url, init) => {
+      if (!changed) return undefined;
+      if (new Headers(init?.headers).get('Authorization') === 'Bearer token') return undefined;
+      if (url.pathname.endsWith('/projects/project')) { answered = true; return new Response('Project not found', { status: 404 }); }
+      return undefined;
+    } });
+    await screen.findByText('Review ontology');
+    let clearedFirst = false;
+    const watcher = new MutationObserver(() => { if (!screen.queryByText('Review ontology') && !answered) clearedFirst = true; });
+    watcher.observe(document.body, { childList: true, subtree: true });
+    changed = true; fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByRole('heading', { name: 'Project not found' })).toBeDefined();
+    watcher.disconnect();
+    expect(clearedFirst).toBe(true);
+    expect(screen.queryByText('Review ontology')).toBeNull();
+  });
+  it.each([[401, 'Refused'], [403, "You don't have access to this project"], [404, 'Project not found']])('clears the page when the project answers %s to a refreshed session', async (status, heading) => {
+    mount({ detail: true, refreshed: { ...session, accessToken: 'refreshed' }, handler: (url, init) =>
+      url.pathname.endsWith('/projects/project') && new Headers(init?.headers).get('Authorization') === 'Bearer refreshed'
+        ? new Response('Refused', { status }) : undefined });
+    await screen.findByText('Review ontology');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByRole('heading', { name: heading })).toBeDefined();
+    expect(screen.queryByText('Review ontology')).toBeNull();
   });
   it('renders anonymous detail without authenticated mutation controls', async () => {
     const fetcher = mount({ detail: true, auth: null, role: 'viewer' });

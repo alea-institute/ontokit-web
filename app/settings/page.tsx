@@ -19,7 +19,10 @@ export default function UserSettingsPage() {
 
   const [identity, setIdentity] = useState<CommitIdentity | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Kept apart from save errors: a later load clears its own banner and leaves theirs.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const error = saveError ?? loadError;
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isSavingIdentity, setIsSavingIdentity] = useState(false);
 
@@ -29,6 +32,8 @@ export default function UserSettingsPage() {
   const isAuthenticated = status === "authenticated";
 
   useEffect(() => {
+    // A refreshed token starts a new load; an answer to the old one must not overwrite it.
+    let current = true;
     const fetchIdentity = async () => {
       if (!session?.accessToken) {
         setIsLoading(false);
@@ -36,12 +41,16 @@ export default function UserSettingsPage() {
       }
       setIsLoading(true);
       try {
-        setIdentity(await userSettingsApi.getCommitIdentity(session.accessToken));
+        const loaded = await userSettingsApi.getCommitIdentity(session.accessToken);
+        if (!current) return;
+        setIdentity(loaded);
+        setLoadError(null);
       } catch {
-        setError("Couldn't load your credit settings. Try again in a moment.");
+        if (!current) return;
+        setLoadError("Couldn't load your credit settings. Try again in a moment.");
         setIdentity(null);
       } finally {
-        setIsLoading(false);
+        if (current) setIsLoading(false);
       }
     };
 
@@ -50,13 +59,14 @@ export default function UserSettingsPage() {
     } else if (status !== "loading" && !isAuthenticated) {
       setIsLoading(false);
     }
+    return () => { current = false; };
   }, [session?.accessToken, status, isAuthenticated]);
 
   const handleToggleVerifiedEmail = async (useVerified: boolean) => {
     if (!session?.accessToken) return;
     if (successTimer.current) clearTimeout(successTimer.current);
     setIsSavingIdentity(true);
-    setError(null);
+    setSaveError(null);
     setSuccessMessage(null);
     try {
       setIdentity(
@@ -68,7 +78,7 @@ export default function UserSettingsPage() {
       setSuccessMessage("Credit settings updated");
       successTimer.current = setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't update credit settings");
+      setSaveError(err instanceof Error ? err.message : "Couldn't update credit settings");
     } finally {
       setIsSavingIdentity(false);
     }

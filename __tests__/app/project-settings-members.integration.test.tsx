@@ -71,7 +71,7 @@ function mount(options: { member?: boolean; conflict?: boolean; public?: boolean
   return { fetcher, confirm, client, fail: (value: typeof failure) => { failure = value; } };
 }
 async function section(name = 'Team Members') { return within((await screen.findByRole('heading', { name })).closest('section')!); }
-async function memberMenu() { const ui = await section(); await ui.findByText('Target Admin'); fireEvent.click(ui.getByRole('button', { name: '' })); return ui; }
+async function memberMenu() { const ui = await section(); await ui.findByText('Target Admin'); fireEvent.click(ui.getByRole('button', { name: 'Actions for Target Admin' })); return ui; }
 async function selectMember() {
   const ui = await section(); fireEvent.click(ui.getByRole('button', { name: 'Add Member' }));
   fireEvent.change(ui.getByPlaceholderText('Search by name, username, or email...'), { target: { value: 'Target' } });
@@ -155,6 +155,28 @@ describe('settings membership and join decisions through real UI and HTTP', () =
     ui = await memberMenu(); fireEvent.click(ui.getByRole('button', { name: 'Remove member' })); await waitFor(() => expect(ui.queryByText('Target Admin')).toBeNull());
     expect(screen.queryByText('Remove refused')).toBeNull();
     expect(h.client.getQueryData(projectQueryKeys.detail('project', true))).toMatchObject({ member_count: 0 });
+  });
+
+  it.each([
+    [{ member: true }, 'Remove member', 'Remove Target Admin from "Ontology"?'],
+    [{ self: true }, 'Leave project', 'Leave "Ontology"? Only an owner or admin can add you back.'],
+  ])('asks before a membership ends and sends nothing when declined (%j)', async (options, action, question) => {
+    const h = mount(options); h.confirm.mockReturnValue(false); const ui = await memberMenu();
+    fireEvent.click(ui.getByRole('button', { name: action }));
+    expect(h.confirm).toHaveBeenCalledExactlyOnceWith(question);
+    expect(h.fetcher.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    expect(ui.getByText('Target Admin')).toBeDefined();
+  });
+
+  it('closes the member menu with Escape and returns focus to its button', async () => {
+    mount({ member: true }); const ui = await memberMenu();
+    const trigger = ui.getByRole('button', { name: 'Actions for Target Admin' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const remove = ui.getByRole('button', { name: 'Remove member' }); remove.focus();
+    fireEvent.keyDown(remove, { key: 'Escape' });
+    expect(ui.queryByRole('button', { name: 'Remove member' })).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('redirects after an administrator removes their own membership', async () => {

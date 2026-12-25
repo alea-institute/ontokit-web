@@ -368,7 +368,11 @@ export default function ProjectSettingsPage() {
     setSuccessMessage(null);
 
     try {
-      const updated = await projectApi.update(project.id, data as ProjectUpdate, session.accessToken);
+      const update: ProjectUpdate = { ...data };
+      // The API leaves an absent or null description alone, so clearing takes an empty string.
+      // Without one to clear, stay silent: the API commits every description it is sent.
+      if (!data.description && project.description) update.description = "";
+      const updated = await projectApi.update(project.id, update, session.accessToken);
       queryClient.setQueryData<Project>(projectKey, updated);
       setSuccessMessage("Project settings saved successfully");
       setTimeout(() => setSuccessMessage(null), 3000);
@@ -437,6 +441,16 @@ export default function ProjectSettingsPage() {
 
   const handleRemoveMember = async (userId: string) => {
     if (!session?.accessToken || !project) return;
+
+    const targetName = members.find((m) => m.user_id === userId)?.user?.name || userId;
+    if (
+      !confirm(
+        userId === session.user?.id
+          ? `Leave "${project.name}"? Only an owner or admin can add you back.`
+          : `Remove ${targetName} from "${project.name}"?`
+      )
+    )
+      return;
 
     setLocalError(null);
     try {
@@ -2229,9 +2243,9 @@ type WebhookStatus = "unknown" | "checking" | "configured" | "created" | "manual
 function extractErrorDetail(err: unknown): string {
   if (err instanceof ApiError) {
     try {
-      const parsed = JSON.parse(err.message);
+      const parsed = JSON.parse(err.rawBody);
       if (parsed?.detail) return String(parsed.detail);
-      return err.message;
+      return err.rawBody;
     } catch {
       return err.message || "An unexpected error occurred.";
     }

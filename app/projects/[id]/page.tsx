@@ -159,6 +159,7 @@ export default function ProjectViewerPage() {
       <ViewerContent
         projectId={projectId}
         accessToken={session?.accessToken}
+        userId={session?.user?.id}
         sessionStatus={status}
       />
     </BranchProvider>
@@ -172,10 +173,12 @@ export default function ProjectViewerPage() {
 function ViewerContent({
   projectId,
   accessToken,
+  userId,
   sessionStatus,
 }: {
   projectId: string;
   accessToken?: string;
+  userId?: string;
   sessionStatus: "loading" | "authenticated" | "unauthenticated";
 }) {
   const searchParams = useSearchParams();
@@ -204,6 +207,7 @@ function ViewerContent({
   const viewer = useProjectViewer({
     projectId,
     accessToken,
+    userId,
     sessionStatus,
     activeBranch: resolvedBranch,
   });
