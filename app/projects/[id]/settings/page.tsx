@@ -2208,9 +2208,9 @@ type WebhookStatus = "unknown" | "checking" | "configured" | "created" | "manual
 function extractErrorDetail(err: unknown): string {
   if (err instanceof ApiError) {
     try {
-      const parsed = JSON.parse(err.message);
+      const parsed = JSON.parse(err.rawBody);
       if (parsed?.detail) return String(parsed.detail);
-      return err.message;
+      return err.rawBody;
     } catch {
       return err.message || "An unexpected error occurred.";
     }
