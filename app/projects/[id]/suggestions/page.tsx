@@ -71,6 +71,13 @@ const statusConfig: Record<
 };
 
 export default function SuggestionsPage() {
+  const { data: session } = useSession();
+  // A renewed token keeps the list on screen; a new session starts over.
+  const reader = session?.accessToken ? session.user?.id ?? "signed-in" : "anonymous";
+  return <SuggestionHistory key={reader} />;
+}
+
+function SuggestionHistory() {
   const { data: session, status } = useSession();
   const params = useParams();
   const projectId = params.id as string;

@@ -5,8 +5,8 @@ import SuggestionsPage from '@/app/projects/[id]/suggestions/page';
 import type { SuggestionSessionSummary } from '@/lib/api/suggestions';
 import { useSelectionStore } from '@/lib/stores/selectionStore';
 
-const auth = vi.hoisted(() => ({ token: 'history-token' as string | undefined }));
-vi.mock('next-auth/react', () => ({ useSession: () => ({ data: auth.token ? { accessToken: auth.token, user: { name: 'Fixture' } } : null, status: auth.token ? 'authenticated' : 'unauthenticated' }) }));
+const auth = vi.hoisted(() => ({ token: 'history-token' as string | undefined, userId: 'suggester' }));
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: auth.token ? { accessToken: auth.token, user: { id: auth.userId, name: 'Fixture' } } : null, status: auth.token ? 'authenticated' : 'unauthenticated' }) }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: 'history-project' }), usePathname: () => '/projects/history-project/suggestions', useSearchParams: () => new URLSearchParams() }));
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 let client: QueryClient;
@@ -16,7 +16,7 @@ let sessionsStatus: number;
 let requests: { path: string; init: RequestInit }[];
 const suggestion = (status: SuggestionSessionSummary['status']): SuggestionSessionSummary => ({ session_id: `session-${status}`, branch: 'suggestions/topic with spaces', changes_count: 1, last_activity: '2026-09-18T12:00:00Z', entities_modified: ['Person'], status });
 beforeEach(() => {
-  auth.token = 'history-token'; items = []; projectStatus = 200; sessionsStatus = 200; requests = [];
+  auth.token = 'history-token'; auth.userId = 'suggester'; items = []; projectStatus = 200; sessionsStatus = 200; requests = [];
   useSelectionStore.getState().clear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -99,6 +99,16 @@ describe('suggestion history route through project permissions and session API',
     await waitFor(() => expect(requests.filter(({ path }) => path.endsWith('/sessions'))).toHaveLength(2));
     expect((await screen.findByRole('alert')).textContent).toContain('This list may be out of date.');
     expect(screen.getByText('Pending Review')).toBeDefined();
+  });
+
+  it.each([200, 403])("starts the list over when the session changes (the next list answers %i)", async (status) => {
+    items = [{ ...suggestion('rejected'), reviewer_feedback: 'For the first account only.' }]; const view = mount();
+    await screen.findByText('For the first account only.');
+    const page = <QueryClientProvider client={client}><SuggestionsPage /></QueryClientProvider>;
+    auth.token = 'other-token'; auth.userId = 'other'; items = []; sessionsStatus = status; view.rerender(page);
+    expect(screen.queryByText('For the first account only.')).toBeNull();
+    expect(await screen.findByRole('heading', { name: status === 200 ? 'No suggestions yet' : 'Suggestion history unavailable' })).toBeDefined();
+    expect(screen.queryByText('For the first account only.')).toBeNull();
   });
 
   it('reports a missing project even when history succeeds', async () => {
