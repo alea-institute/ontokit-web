@@ -3,7 +3,7 @@
 import { signIn, signOut, useSession } from "next-auth/react";
 import Image from "next/image";
 import Link from "next/link";
-import { useState, useRef, useEffect } from "react";
+import { useDismissableMenu } from "@/lib/hooks/useDismissableMenu";
 import { shouldShowAuthUI } from "@/lib/auth-mode";
 import { useByoKeyStore } from "@/lib/stores/byoKeyStore";
 
@@ -61,8 +61,7 @@ export function UserMenu() {
   const { data: session, status } = useSession();
   // Whether sign-in affordances are shown — shared predicate with header.tsx.
   const showAuthUI = shouldShowAuthUI();
-  const [isOpen, setIsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { isOpen, setIsOpen, containerRef, triggerRef } = useDismissableMenu();
   // Handle federated logout (sign out from both NextAuth and Zitadel)
   const handleSignOut = async () => {
     setIsOpen(false);
@@ -85,17 +84,6 @@ export function UserMenu() {
     window.location.href = endSessionUrl;
   };
 
-  // Close menu when clicking outside
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
   if (status === "loading") {
     return (
       <div className="h-8 w-8 rounded-full bg-slate-200 dark:bg-slate-700 animate-pulse" />
@@ -107,7 +95,7 @@ export function UserMenu() {
     return (
       <button
         onClick={() => signIn("zitadel")}
-        className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors"
+        className="whitespace-nowrap rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors"
       >
         Sign in
       </button>
@@ -115,8 +103,12 @@ export function UserMenu() {
   }
 
   return (
-    <div className="relative" ref={menuRef}>
+    <div className="relative" ref={containerRef}>
       <button
+        ref={triggerRef}
+        type="button"
+        aria-label="Account menu"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center gap-2 rounded-full focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
       >

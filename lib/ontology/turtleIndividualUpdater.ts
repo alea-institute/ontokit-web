@@ -23,21 +23,19 @@ import {
   literal,
   isIriValue,
   esc,
-  iriTurtleForms,
   parseExistingTurtleBlock,
-  pruneDeletedLiteralAxioms,
-  carriedPredicateObjectText,
   isStructuralObjectText,
   RDF_TYPE_IRI,
   OWL_NAMED_INDIVIDUAL_IRI,
   OWL_DEPRECATED_IRI,
   OWL_SAME_AS_IRI,
   OWL_DIFFERENT_FROM_IRI,
-  type ParsedDeclarations,
-  type RetainedLiteralTarget,
 } from "@/lib/ontology/turtleUtils";
+import { carriedEntries, holdsIri, isNamedIri, isPlainText, isTrue, pruneOrphanedAxioms } from "@/lib/ontology/carriedTriples";
+import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractIndividualDetail,
+  type ParsedIndividualDetail,
   type PropertyAssertion,
 } from "@/lib/ontology/entityDetailExtractors";
 
@@ -87,6 +85,7 @@ function genIndividualBlock(
   // rdf:type — owl:NamedIndividual + user types on same line
   const typeTokens = [toTurtle(OWL_NAMED_INDIVIDUAL_IRI, rev)];
   for (const t of data.typeIris) {
+    if (isStructuralObject(t)) continue;
     typeTokens.push(toTurtle(t, rev));
   }
   po.push(`a ${typeTokens.join(", ")}`);
@@ -110,11 +109,11 @@ function genIndividualBlock(
     po.push(`${toTurtle(DEFINITION_IRI, rev)} ${literal(d.value, d.lang)}`);
   }
 
-  for (const s of data.sameAsIris) {
+  for (const s of data.sameAsIris.filter((iri) => !isStructuralObject(iri))) {
     po.push(`${toTurtle(OWL_SAME_AS_IRI, rev)} ${toTurtle(s, rev)}`);
   }
 
-  for (const d of data.differentFromIris) {
+  for (const d of data.differentFromIris.filter((iri) => !isStructuralObject(iri))) {
     po.push(`${toTurtle(OWL_DIFFERENT_FROM_IRI, rev)} ${toTurtle(d, rev)}`);
   }
 
@@ -131,13 +130,13 @@ function genIndividualBlock(
   }
 
   if (data.seeAlsoIris) {
-    for (const s of data.seeAlsoIris) {
+    for (const s of data.seeAlsoIris.filter((iri) => !isStructuralObject(iri))) {
       po.push(`${toTurtle(SEE_ALSO_IRI, rev)} ${toTurtle(s, rev)}`);
     }
   }
 
   if (data.isDefinedByIris) {
-    for (const d of data.isDefinedByIris) {
+    for (const d of data.isDefinedByIris.filter((iri) => !isStructuralObject(iri))) {
       po.push(`${toTurtle(IS_DEFINED_BY_IRI, rev)} ${toTurtle(d, rev)}`);
     }
   }
@@ -169,106 +168,47 @@ function genIndividualBlock(
   return lines.join("\n");
 }
 
-// ── Preservation helpers ──────────────────────────────────────────────
+// ── Preservation ──────────────────────────────────────────────────────
 
-function addForms(
-  forms: Set<string>,
-  iri: string,
-  declarations: ParsedDeclarations,
-): void {
-  for (const form of iriTurtleForms(iri, declarations.prefixes, declarations.base)) {
-    forms.add(form);
-  }
-}
+/** Object lists the form holds as named IRIs, by predicate. */
+const IRI_FIELDS: Record<string, keyof TurtleIndividualUpdateData> = {
+  [RDF_TYPE_IRI]: "typeIris",
+  [OWL_SAME_AS_IRI]: "sameAsIris",
+  [OWL_DIFFERENT_FROM_IRI]: "differentFromIris",
+  [SEE_ALSO_IRI]: "seeAlsoIris",
+  [IS_DEFINED_BY_IRI]: "isDefinedByIris",
+};
 
 /**
- * Turtle spellings of every predicate the form payload describes.
+ * Which existing triples the form speaks for, and so may change or remove.
  *
- * Object and data property assertions are complete lists by construction:
- * the detail extractor surfaces every IRI-valued triple and every declared
- * data-property literal, and the form sends back what it shows. A predicate
- * whose assertions the editor removed entirely is therefore absent from the
- * payload yet still described, so the existing block's assertion predicates
- * count too; otherwise a deleted assertion would be resurrected on save.
- * Blank-node and collection objects are excluded because the form cannot
- * represent them.
+ * Property assertions are complete lists by construction: the extractor
+ * surfaces every IRI-valued triple and every declared data-property literal,
+ * and the form sends back what it shows. One missing from the payload was
+ * therefore deleted by the author, not hidden from them.
  */
-function describedPredicateForms(
-  source: string,
-  individualIri: string,
-  data: TurtleIndividualUpdateData,
-  declarations: ParsedDeclarations,
-): Set<string> {
-  const forms = new Set<string>(["a"]);
-  const add = (iri: string) => addForms(forms, iri, declarations);
-
-  for (const iri of [
-    RDF_TYPE_IRI,
-    LABEL_IRI,
-    COMMENT_IRI,
-    DEFINITION_IRI,
-    OWL_DEPRECATED_IRI,
-    OWL_SAME_AS_IRI,
-    OWL_DIFFERENT_FROM_IRI,
-    SEE_ALSO_IRI,
-    IS_DEFINED_BY_IRI,
-  ]) {
-    add(iri);
-  }
-  const existing = extractIndividualDetail(source, individualIri);
+function heldByForm(data: TurtleIndividualUpdateData, detail: ParsedIndividualDetail | null) {
   // A predicate the form could not hold keeps its existing triples even if a
   // value for it arrives anyway; the new value is written alongside them.
-  const locked = new Set(existing?.lockedAnnotationIris ?? []);
-  for (const annotation of data.annotations ?? []) {
-    if (!locked.has(annotation.property_iri)) add(annotation.property_iri);
-  }
+  const locked = new Set(detail?.lockedAnnotationIris);
+  const annotated = new Set(data.annotations?.map(({ property_iri }) => property_iri).filter((iri) => !locked.has(iri)));
+  const dataProperties = new Set(detail?.dataPropertyAssertions.map(({ propertyIri }) => propertyIri));
 
-  const objectAssertions = [
-    ...data.objectPropertyAssertions,
-    ...(existing?.objectPropertyAssertions ?? []),
-  ];
-  for (const a of objectAssertions) {
-    if (a.targetIri && !isStructuralObject(a.targetIri)) add(a.propertyIri);
-  }
-  for (const a of [
-    ...data.dataPropertyAssertions,
-    ...(existing?.dataPropertyAssertions ?? []),
-  ]) {
-    add(a.propertyIri);
-  }
-  return forms;
-}
-
-/**
- * Literal objects the regenerated block still holds, keyed by the Turtle
- * spellings of their property, for axiom-provenance retention.
- */
-function retainedLiteralTargets(
-  data: TurtleIndividualUpdateData,
-  declarations: ParsedDeclarations,
-  rev: Map<string, string>,
-): RetainedLiteralTarget[] {
-  const retained: RetainedLiteralTarget[] = [];
-  const forms = (iri: string) =>
-    iriTurtleForms(iri, declarations.prefixes, declarations.base);
-  const addLocalized = (propertyIri: string, values: LocalizedString[]) => {
-    for (const v of values) {
-      if (!v.value.trim() || (!v.lang && isIriValue(v.value))) continue;
-      retained.push({ propertyForms: forms(propertyIri), target: literal(v.value, v.lang) });
+  return (predicate: string, object: ParsedObject): boolean => {
+    switch (predicate) {
+      case LABEL_IRI:
+      case COMMENT_IRI:
+      case DEFINITION_IRI:
+        return isPlainText(object);
+      case OWL_DEPRECATED_IRI:
+        return isTrue(object) || !!data.deprecated;
     }
+    if (predicate in IRI_FIELDS) return holdsIri(data[IRI_FIELDS[predicate]] as string[] | undefined, object);
+    if (object.type === "iri") return isNamedIri(object);
+    // The writer skips an empty value, so it has to be carried.
+    if (dataProperties.has(predicate)) return object.value !== "";
+    return annotated.has(predicate);
   };
-
-  addLocalized(LABEL_IRI, data.labels);
-  addLocalized(COMMENT_IRI, data.comments);
-  addLocalized(DEFINITION_IRI, data.definitions);
-  for (const annotation of data.annotations ?? []) {
-    addLocalized(annotation.property_iri, annotation.values);
-  }
-  for (const a of data.dataPropertyAssertions) {
-    if (!a.value) continue;
-    retained.push({ propertyForms: forms(a.propertyIri), target: dataAssertionObject(a.value, a, rev) });
-  }
-  return retained;
 }
 
 // ── Public API ────────────────────────────────────────────────────────
@@ -295,28 +235,23 @@ export function updateIndividualInTurtle(
     );
   }
 
-  const existing = parseExistingTurtleBlock(
-    lines.slice(block.startLine, block.endLine + 1).join("\n"),
-  );
-  const described = describedPredicateForms(source, individualIri, data, declarations);
-  const carriedPredicateObjects = existing.predicateObjects
-    .map((entry) => carriedPredicateObjectText(entry, described))
-    .filter((text): text is string => text !== null);
+  const oldBlock = lines.slice(block.startLine, block.endLine + 1).join("\n");
+  const existing = parseExistingTurtleBlock(oldBlock);
+  const detail = extractIndividualDetail(source, individualIri);
   const newBlock = genIndividualBlock(
     individualIri,
     data,
     rev,
     existing.subject,
-    carriedPredicateObjects,
+    carriedEntries(existing, declarations, heldByForm(data, detail)),
   );
   const before = lines.slice(0, block.startLine);
   const after = lines.slice(block.endLine + 1);
 
-  return pruneDeletedLiteralAxioms(
-    [...before, newBlock, ...after],
+  return pruneOrphanedAxioms(
+    [...before, newBlock, ...after].join("\n"),
     individualIri,
-    described,
-    retainedLiteralTargets(data, declarations, rev),
+    { oldBlock, newBlock },
     declarations,
   );
 }

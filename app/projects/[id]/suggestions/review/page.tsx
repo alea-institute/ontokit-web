@@ -139,6 +139,9 @@ export default function SuggestionReviewPage() {
   const [sessions, setSessions] = useState<SuggestionSessionSummary[]>([]);
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
+  // A failed review action leaves the queue as it was, so it is reported beside
+  // the queue and never in place of it. `sessionId` puts it in that row's panel.
+  const [actionError, setActionError] = useState<{ sessionId?: string; message: string } | null>(null);
 
   // Triage queue (R9, KTD13): a tier filter on the same list, plus selection
   // state for the bulk actions. Selection is local — nothing about it belongs
@@ -150,8 +153,6 @@ export default function SuggestionReviewPage() {
   const [isBulkBusy, setIsBulkBusy] = useState(false);
   const sessionsRequestIdRef = useRef(0);
 
-  const isLoading = isProjectLoading || isLoadingSessions;
-  const error = projectError || sessionsError;
 
   // Detail view
   const [selectedSession, setSelectedSession] = useState<SuggestionSessionSummary | null>(null);
@@ -234,12 +235,17 @@ export default function SuggestionReviewPage() {
   // Switching queues starts a fresh selection: ids that are no longer on
   // screen must not ride along into the next bulk call.
   const handleQueueChange = useCallback((next: QueueFilter) => {
+    if (next === queueFilter) return;
     setQueueFilter(next);
+    // The old queue's rows must not sit under the new queue's tab.
+    setSessions([]);
+    setIsLoadingSessions(true);
     setSelectedIds(new Set());
     setBulkFailures({});
+    setActionError(null);
     setSelectedSession(null);
     setDiff(null);
-  }, []);
+  }, [queueFilter]);
 
   const toggleSelected = useCallback((sessionId: string) => {
     setSelectedIds((prev) => {
@@ -269,25 +275,21 @@ export default function SuggestionReviewPage() {
     });
   }, [bulkSelectableSessions]);
 
-  const removeFromSelection = useCallback((sessionId: string) => {
-    setSelectedIds((previous) => {
-      if (!previous.has(sessionId)) return previous;
-      const next = new Set(previous);
-      next.delete(sessionId);
-      return next;
-    });
-    setBulkFailures((previous) => {
-      if (!(sessionId in previous)) return previous;
-      const next = { ...previous };
-      delete next[sessionId];
-      return next;
-    });
+  // Take reviewed items off the page at once: the refetch behind them is slower
+  // than a second click, and a second approval of the same item would fail.
+  const markReviewed = useCallback((sessionIds: string[]) => {
+    const reviewed = new Set(sessionIds);
+    setSessions((previous) => previous.filter((item) => !reviewed.has(item.session_id)));
+    setSelectedIds((previous) => new Set([...previous].filter((id) => !reviewed.has(id))));
+    setBulkFailures((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => !reviewed.has(id))),
+    );
   }, []);
 
   const handleBulkReview = useCallback(
     async (action: BulkReviewAction) => {
       if (!session?.accessToken || selectedIds.size === 0) return;
-      setSessionsError(null);
+      setActionError(null);
       setBulkFailures({});
       setIsBulkBusy(true);
       try {
@@ -303,12 +305,16 @@ export default function SuggestionReviewPage() {
         for (const failure of result.failed) failures[failure.session_id] = failure.reason;
         setBulkFailures(failures);
         setSelectedIds(new Set(result.failed.map((f) => f.session_id)));
+        const succeeded = new Set(result.succeeded);
+        setSessions((previous) => previous.filter((item) => !succeeded.has(item.session_id)));
         window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
         setSelectedSession(null);
         setDiff(null);
         await fetchSessions();
       } catch (err) {
-        setSessionsError(err instanceof Error ? err.message : "Failed to review suggestions");
+        setActionError({
+          message: err instanceof Error ? err.message : "Failed to review suggestions",
+        });
       } finally {
         setIsBulkBusy(false);
       }
@@ -321,6 +327,7 @@ export default function SuggestionReviewPage() {
       setSelectedSession(null);
       setDiff(null);
     } else {
+      setActionError(null);
       setSelectedSession(s);
       setDiff(null);
       setActiveTab("summary");
@@ -330,36 +337,39 @@ export default function SuggestionReviewPage() {
   const handleApprove = async () => {
     if (!selectedSession || !session?.accessToken) return;
     const sessionId = selectedSession.session_id;
-    setSessionsError(null);
+    setActionError(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.approve(projectId, sessionId, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
-      removeFromSelection(sessionId);
+      markReviewed([sessionId]);
       setSelectedSession(null);
       setDiff(null);
       void fetchSessions();
     } catch (err) {
-      setSessionsError(err instanceof Error ? err.message : "Failed to approve suggestion");
+      setActionError({
+        sessionId,
+        message: err instanceof Error ? err.message : "Failed to approve suggestion",
+      });
     } finally {
       setActionInProgress(false);
     }
   };
 
+  // Reject and Request Changes let a failure reach their dialog, which stays
+  // open with the reviewer's words and shows what went wrong.
   const handleReject = async (reason: string) => {
     if (!selectedSession || !session?.accessToken) return;
     const sessionId = selectedSession.session_id;
-    setSessionsError(null);
+    setActionError(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.reject(projectId, sessionId, { reason }, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
-      removeFromSelection(sessionId);
+      markReviewed([sessionId]);
       setSelectedSession(null);
       setDiff(null);
       void fetchSessions();
-    } catch (err) {
-      setSessionsError(err instanceof Error ? err.message : "Failed to reject suggestion");
     } finally {
       setActionInProgress(false);
     }
@@ -368,17 +378,20 @@ export default function SuggestionReviewPage() {
   const handleDismiss = async () => {
     if (!selectedSession || !session?.accessToken) return;
     const sessionId = selectedSession.session_id;
-    setSessionsError(null);
+    setActionError(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.dismiss(projectId, sessionId, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
-      removeFromSelection(sessionId);
+      markReviewed([sessionId]);
       setSelectedSession(null);
       setDiff(null);
       void fetchSessions();
     } catch (err) {
-      setSessionsError(err instanceof Error ? err.message : "Failed to dismiss suggestion");
+      setActionError({
+        sessionId,
+        message: err instanceof Error ? err.message : "Failed to dismiss suggestion",
+      });
     } finally {
       setActionInProgress(false);
     }
@@ -387,23 +400,23 @@ export default function SuggestionReviewPage() {
   const handleRequestChanges = async (feedback: string) => {
     if (!selectedSession || !session?.accessToken) return;
     const sessionId = selectedSession.session_id;
-    setSessionsError(null);
+    setActionError(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.requestChanges(projectId, sessionId, { feedback }, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
-      removeFromSelection(sessionId);
+      markReviewed([sessionId]);
       setSelectedSession(null);
       setDiff(null);
       void fetchSessions();
-    } catch (err) {
-      setSessionsError(err instanceof Error ? err.message : "Failed to request changes");
     } finally {
       setActionInProgress(false);
     }
   };
 
-  if (isLoading || isRetiredRedirecting || status === "loading") {
+  // Only the first visit waits on a blank page. Later loads (after an action, a
+  // queue change or a session refresh) keep the queue and the reader's place.
+  if (isProjectLoading || isRetiredRedirecting || status === "loading") {
     return (
       <>
         <Header />
@@ -416,7 +429,7 @@ export default function SuggestionReviewPage() {
     );
   }
 
-  if (error || !project) {
+  if (projectError || !project) {
     return (
       <>
         <Header />
@@ -431,7 +444,7 @@ export default function SuggestionReviewPage() {
             </Link>
             <div className="rounded-lg border border-red-200 bg-red-50 p-8 text-center dark:border-red-900/50 dark:bg-red-900/20">
               <h2 className="text-xl font-semibold text-red-700 dark:text-red-400">
-                {error || "Project not found"}
+                {projectError || "Project not found"}
               </h2>
             </div>
           </div>
@@ -526,8 +539,35 @@ export default function SuggestionReviewPage() {
             />
           )}
 
+          {actionError && !actionError.sessionId && (
+            <p
+              role="alert"
+              className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400"
+            >
+              {actionError.message}
+            </p>
+          )}
+
+          {sessionsError && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400"
+            >
+              <p>{sessionsError}</p>
+              <Button variant="outline" size="sm" onClick={() => void fetchSessions()}>
+                Try again
+              </Button>
+            </div>
+          )}
+
           {/* Pending list */}
-          {sessions.length === 0 ? (
+          {sessions.length === 0 && isLoadingSessions ? (
+            <div role="status" className="flex justify-center py-12">
+              <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-200 border-t-primary-600" />
+              <span className="sr-only">Loading suggestions</span>
+            </div>
+          ) : sessions.length === 0 ? (
+            !sessionsError && (
             <div className="rounded-lg border border-slate-200 bg-white p-12 text-center dark:border-slate-700 dark:bg-slate-800">
               <Lightbulb className="mx-auto h-12 w-12 text-slate-400" />
               <h3 className="mt-4 text-lg font-medium text-slate-900 dark:text-white">
@@ -541,6 +581,7 @@ export default function SuggestionReviewPage() {
                 All suggestion submissions have been reviewed.
               </p>
             </div>
+            )
           ) : (
             <div className="space-y-3">
               {sessions.map((s) => {
@@ -818,6 +859,15 @@ export default function SuggestionReviewPage() {
                             )}
                           </div>
                         </Tabs.Content>
+
+                        {actionError?.sessionId === s.session_id && (
+                          <p
+                            role="alert"
+                            className="mx-4 mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400"
+                          >
+                            {actionError.message}
+                          </p>
+                        )}
 
                         {/* Action bar */}
                         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-700">

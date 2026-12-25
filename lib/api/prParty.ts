@@ -285,7 +285,7 @@ export function parsePRPartyError(error: unknown): PRPartyErrorDetail | null {
   if (!(error instanceof ApiError)) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(error.message);
+    parsed = JSON.parse(error.rawBody);
   } catch {
     return null;
   }

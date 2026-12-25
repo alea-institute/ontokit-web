@@ -14,7 +14,7 @@ import { useSession } from "next-auth/react";
 import { useRouter, useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, UserPlus, Trash2, Tag, Check, GitPullRequest, AlertCircle, FileText, RefreshCw, History, Play, Inbox, CheckCircle, XCircle, Download, Copy, Eye, EyeOff, Database, ExternalLink } from "lucide-react";
+import { ArrowLeft, UserPlus, Trash2, Tag, Check, GitPullRequest, AlertCircle, FileText, RefreshCw, History, Play, Inbox, CheckCircle, X, XCircle, Download, Copy, Eye, EyeOff, Database, ExternalLink } from "lucide-react";
 import { GithubIcon as Github } from "@/components/icons/github";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
@@ -368,7 +368,11 @@ export default function ProjectSettingsPage() {
     setSuccessMessage(null);
 
     try {
-      const updated = await projectApi.update(project.id, data as ProjectUpdate, session.accessToken);
+      const update: ProjectUpdate = { ...data };
+      // The API leaves an absent or null description alone, so clearing takes an empty string.
+      // Without one to clear, stay silent: the API commits every description it is sent.
+      if (!data.description && project.description) update.description = "";
+      const updated = await projectApi.update(project.id, update, session.accessToken);
       queryClient.setQueryData<Project>(projectKey, updated);
       setSuccessMessage("Project settings saved successfully");
       setTimeout(() => setSuccessMessage(null), 3000);
@@ -437,6 +441,16 @@ export default function ProjectSettingsPage() {
 
   const handleRemoveMember = async (userId: string) => {
     if (!session?.accessToken || !project) return;
+
+    const targetName = members.find((m) => m.user_id === userId)?.user?.name || userId;
+    if (
+      !confirm(
+        userId === session.user?.id
+          ? `Leave "${project.name}"? Only an owner or admin can add you back.`
+          : `Remove ${targetName} from "${project.name}"?`
+      )
+    )
+      return;
 
     setLocalError(null);
     try {
@@ -994,17 +1008,36 @@ export default function ProjectSettingsPage() {
             </p>
           </div>
 
-          {/* Success/Error Messages */}
-          {successMessage && (
-            <div className="mb-6 rounded-lg bg-green-50 p-4 text-sm text-green-700 dark:bg-green-900/20 dark:text-green-400">
-              {successMessage}
+          {/* Success/Error Messages. Every section below reports here, so the
+              messages stick under the header: at the top of a page this long, a
+              refused action further down would look like nothing happened. */}
+          <div className="sticky top-20 z-30">
+            <div role="status">
+              {successMessage && (
+                <div className="mb-6 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-700 shadow-md dark:border-green-800 dark:bg-green-950 dark:text-green-300">
+                  {successMessage}
+                </div>
+              )}
             </div>
-          )}
-          {error && (
-            <div className="mb-6 rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">
-              {error}
-            </div>
-          )}
+            {error && (
+              <div
+                role="alert"
+                className="mb-6 flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 shadow-md dark:border-red-800 dark:bg-red-950 dark:text-red-300"
+              >
+                <p className="min-w-0 break-words">{error}</p>
+                {localError && (
+                  <button
+                    type="button"
+                    aria-label="Dismiss message"
+                    onClick={() => setLocalError(null)}
+                    className="rounded-sm focus:outline-hidden focus:ring-2 focus:ring-red-500"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* General Settings */}
           <section className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800">
@@ -1172,7 +1205,7 @@ export default function ProjectSettingsPage() {
               id="normalization"
               className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800"
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <RefreshCw className="h-5 w-5 text-slate-500" />
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
@@ -2208,9 +2241,9 @@ type WebhookStatus = "unknown" | "checking" | "configured" | "created" | "manual
 function extractErrorDetail(err: unknown): string {
   if (err instanceof ApiError) {
     try {
-      const parsed = JSON.parse(err.message);
+      const parsed = JSON.parse(err.rawBody);
       if (parsed?.detail) return String(parsed.detail);
-      return err.message;
+      return err.rawBody;
     } catch {
       return err.message || "An unexpected error occurred.";
     }
