@@ -41,7 +41,7 @@ describe("a property save keeps what the form does not hold", () => {
     ["an extra type", "a owl:ObjectProperty, ex:Curated", "ex:Curated"],
     ["rdf:Property", "a rdf:Property, owl:ObjectProperty", "rdf:Property"],
     ["a second property type", "a owl:DatatypeProperty, owl:AnnotationProperty", "owl:AnnotationProperty"],
-    ["a second inverse", "a owl:ObjectProperty ; owl:inverseOf ex:q, ex:r", "owl:inverseOf ex:r"],
+    ["a second inverse", "a owl:ObjectProperty ; owl:inverseOf ex:q, ex:r", "owl:inverseOf ex:q, ex:r"],
     ["a literal seeAlso", 'a owl:ObjectProperty ; rdfs:seeAlso "https://example.org/manual"^^xsd:anyURI', '"https://example.org/manual"^^xsd:anyURI'],
     ["a typed comment", 'a owl:ObjectProperty ; rdfs:comment "<b>x</b>"^^rdf:HTML', '"<b>x</b>"^^rdf:HTML'],
     ["an IRI definition", "a owl:ObjectProperty ; skos:definition ex:Definition", "ex:Definition"],

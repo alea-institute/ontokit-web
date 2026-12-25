@@ -853,6 +853,7 @@ export default function EditorPage() {
 
     // Apply the update to the Turtle source text
     const modifiedSource = updateClassInTurtle(snapshot.content, classIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
 
     // Save via the source endpoint (the only project-level write path)
     const label = data.labels[0]?.value || getLocalName(classIri);
@@ -878,6 +879,7 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updatePropertyInTurtle(snapshot.content, propertyIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(propertyIri);
     const commitMessage = `Update property ${label}`;
 
@@ -898,6 +900,7 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updateIndividualInTurtle(snapshot.content, individualIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(individualIri);
     const commitMessage = `Update individual ${label}`;
 
@@ -924,6 +927,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateClassInTurtle(source, classIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(classIri);
 
     await saveSuggestionUpdate({
@@ -957,6 +961,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updatePropertyInTurtle(source, propertyIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(propertyIri);
 
     await saveSuggestionUpdate({
@@ -989,6 +994,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateIndividualInTurtle(source, individualIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(individualIri);
 
     await saveSuggestionUpdate({
@@ -1039,6 +1045,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = modify(source);
+    if (modifiedSource === source) return;
 
     const saved = await anonymousSuggestion.saveToSession(modifiedSource, entityIri, label);
     if (!saved) {

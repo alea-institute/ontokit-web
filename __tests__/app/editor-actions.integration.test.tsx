@@ -978,6 +978,16 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
   });
 
+  it.each(["property", "individual"] as const)("commits nothing for a %s field that was visited and left alone", async entityType => {
+    const label = await openEntityForm(entityType);
+    fireEvent.focus(label); fireEvent.blur(label);
+    await waitFor(() => expect(Object.values(useDraftStore.getState().drafts)).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(Object.values(useDraftStore.getState().drafts)).toHaveLength(0));
+    expect(savedBodies).toEqual([]);
+    expect(screen.queryByText('Updated "Original entity"')).toBeNull();
+  });
+
   it.each(["property", "individual"] as const)("uses the newly committed revision for a second %s edit", async entityType => {
     const label = await openEntityForm(entityType);
     await editAndSave(label, "First change");
@@ -1353,8 +1363,10 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     const original = classParents;
     classParents = parents as string[];
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(savedBodies).toHaveLength(2));
-    const undone = parseBlockTriples((savedBodies[1] as { content: string }).content, iri)
+    // A parent added twice changed nothing, so undoing it commits nothing.
+    const commits = mode === "add-existing" ? 1 : 2;
+    await waitFor(() => expect(savedBodies).toHaveLength(commits));
+    const undone = parseBlockTriples((savedBodies[commits - 1] as { content: string }).content, iri)
       ?.filter(t => t.predicate === "http://www.w3.org/2000/01/rdf-schema#subClassOf").map(t => t.object.value);
     expect(undone?.sort()).toEqual([...original].sort());
   });

@@ -8,10 +8,9 @@
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import {
   parseDeclarations,
-  parseExistingTurtleBlock,
   reverseMap,
   toTurtle,
-  findBlock,
+  findEntityStatement,
   literal,
   isIriValue,
   annotationObject,
@@ -19,8 +18,10 @@ import {
   OWL_CLASS_IRI,
   OWL_DEPRECATED_IRI,
 } from "@/lib/ontology/turtleUtils";
-import { carriedEntries, isNamedIri, isPlainText, pruneOrphanedAxioms } from "@/lib/ontology/carriedTriples";
-import { parseBlockText, type ParsedObject, type ParsedTriple } from "@/lib/ontology/turtleBlockParser";
+import { carriedEntries, isNamedIri, isPlainText, pruneOrphanedAxioms, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
+import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { patchStatement } from "@/lib/ontology/turtleBlockPatch";
+import { parseStatement, type Entry } from "@/lib/ontology/turtleStatement";
 
 const XSD_BOOLEAN_IRI = "http://www.w3.org/2001/XMLSchema#boolean";
 const RDFS_LABEL_IRI = "http://www.w3.org/2000/01/rdf-schema#label";
@@ -121,13 +122,13 @@ function genBlock(
   iri: string,
   data: TurtleClassUpdateData,
   rev: Map<string, string>,
-  subject: string,
-  existing: ParsedTriple[],
+  existing: Entry[],
   carriedPredicateObjects: string[],
 ): string {
+  const subject = toTurtle(iri, rev);
   const po: string[] = [];
   const addValues = (predicate: string, values: LocalizedString[]) => {
-    const objects = existing.filter((t) => t.predicate === predicate).map((t) => t.object);
+    const objects = existing.filter((e) => e.predicateIri === predicate).flatMap((e) => e.objects.map((o) => o.object));
     for (const object of objectsFor(values.filter((v) => v.value.trim()), objects, rev)) {
       po.push(`${toTurtle(predicate, rev)} ${object}`);
     }
@@ -178,9 +179,9 @@ function genBlock(
 /**
  * Update a class definition in Turtle source text.
  *
- * Finds the class block by IRI (handling full IRIs, prefixed names, and
- * relative IRIs via @base), generates a replacement block with all
- * provided properties, and returns the modified source.
+ * Finds the class's statement by IRI (handling full IRIs, prefixed names, and
+ * relative IRIs via @base) and changes the triples the data changes. All other
+ * text keeps its bytes, comments and layout included.
  *
  * @throws Error if the class block cannot be found in the source
  */
@@ -190,36 +191,28 @@ export function updateClassInTurtle(
   data: TurtleClassUpdateData,
 ): string {
   const declarations = parseDeclarations(source);
-  const { prefixes, base } = declarations;
-  const rev = reverseMap(prefixes);
-  const lines = source.split("\n");
-
-  const block = findBlock(lines, classIri, prefixes, base);
-  if (!block) {
+  const statement = findEntityStatement(source, classIri, declarations);
+  if (!statement) {
     throw new Error(
       `Could not find class "${classIri}" in ontology source. ` +
         `The class may have been added via the form and not yet committed to the source file.`,
     );
   }
 
-  const oldBlock = lines.slice(block.startLine, block.endLine + 1).join("\n");
-  const existing = parseExistingTurtleBlock(oldBlock);
-  const carriedPredicateObjects = carriedEntries(existing, declarations, heldByForm(data));
+  const existing = parseStatement(statement.text, declarations);
+  const settled = withoutSettledFlag(data, existing);
   const newBlock = genBlock(
     classIri,
-    data,
-    rev,
-    existing.subject,
-    parseBlockText(oldBlock, declarations) ?? [],
-    carriedPredicateObjects,
+    settled,
+    reverseMap(declarations.prefixes),
+    existing.entries,
+    carriedEntries(existing, heldByForm(settled)),
   );
-  const before = lines.slice(0, block.startLine);
-  const after = lines.slice(block.endLine + 1);
 
   return pruneOrphanedAxioms(
-    [...before, newBlock, ...after].join("\n"),
+    patchStatement(source, statement, newBlock, declarations),
     classIri,
-    { oldBlock, newBlock },
+    { oldBlock: statement.text, newBlock },
     declarations,
   );
 }

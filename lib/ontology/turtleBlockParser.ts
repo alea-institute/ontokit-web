@@ -8,7 +8,7 @@
 import {
   ABSOLUTE_IRI,
   parseDeclarations,
-  findBlock,
+  findEntityStatement,
   type ParsedDeclarations,
   type PrefixMap,
 } from "@/lib/ontology/turtleUtils";
@@ -127,12 +127,6 @@ function parseLiteral(raw: string): ParsedObject {
   return { type: "literal", value };
 }
 
-/**
- * Tokenize a Turtle block body (everything after the subject) into
- * predicate-object groups separated by ; and objects separated by ,.
- *
- * Returns a flat array of tokens with special markers for ; and , and .
- */
 /** Index just past the quoted literal opening at `start`, without its suffix. */
 function endOfString(text: string, start: number): number {
   const quote = text.startsWith(text[start].repeat(3), start) ? text[start].repeat(3) : text[start];
@@ -173,8 +167,18 @@ function endOfName(text: string, start: number): number {
   return Math.min(end, text.length);
 }
 
-function tokenizeBlock(text: string): string[] {
-  const tokens: string[] = [];
+/** One token of Turtle: a term, or one of `;` `,` `.`. Comments are skipped. */
+export interface TurtleToken {
+  /** The token as written, with no space around the `^^` of a typed literal. */
+  text: string;
+  /** Where it stands in the tokenized text; `end` is just past it. */
+  start: number;
+  end: number;
+}
+
+/** Split Turtle into terms and the `;` `,` `.` between them, with a nested `[…]` or `(…)` as one term. */
+export function tokenizeTurtle(text: string): TurtleToken[] {
+  const tokens: TurtleToken[] = [];
   let i = 0;
 
   while (i < text.length) {
@@ -192,17 +196,14 @@ function tokenizeBlock(text: string): string[] {
     // Read numeric tokens before punctuation so decimal points stay in the value.
     const numeric = /^[+-]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)[eE][+-]?[0-9]+|[0-9]*\.[0-9]+|[0-9]+)(?=$|[\s;,\]().#])/.exec(text.slice(i));
     if (numeric) {
-      tokens.push(numeric[0]);
+      tokens.push({ text: numeric[0], start: i, end: i + numeric[0].length });
       i += numeric[0].length;
       continue;
     }
 
     // Statement terminators
-    if (c === ";") { tokens.push(";"); i++; continue; }
-    if (c === ",") { tokens.push(","); i++; continue; }
-    if (c === ".") {
-      // Check it's not inside an IRI (shouldn't be since we handle <...>)
-      tokens.push(".");
+    if (c === ";" || c === "," || c === ".") {
+      tokens.push({ text: c, start: i, end: i + 1 });
       i++;
       continue;
     }
@@ -211,7 +212,7 @@ function tokenizeBlock(text: string): string[] {
     if (c === "<") {
       let end = i + 1;
       while (end < text.length && text[end] !== ">") end++;
-      tokens.push(text.slice(i, end + 1));
+      tokens.push({ text: text.slice(i, end + 1), start: i, end: end + 1 });
       i = end + 1;
       continue;
     }
@@ -233,7 +234,7 @@ function tokenizeBlock(text: string): string[] {
         suffix = `^^${text.slice(start, end)}`;
       }
 
-      tokens.push(text.slice(i, close) + suffix);
+      tokens.push({ text: text.slice(i, close) + suffix, start: i, end });
       i = end;
       continue;
     }
@@ -241,7 +242,7 @@ function tokenizeBlock(text: string): string[] {
     // Blank node [] or collection ()
     if (c === "[" || c === "(") {
       const end = endOfNested(text, i);
-      tokens.push(text.slice(i, end));
+      tokens.push({ text: text.slice(i, end), start: i, end });
       i = end;
       continue;
     }
@@ -249,7 +250,7 @@ function tokenizeBlock(text: string): string[] {
     // Prefixed name, keyword, or bare value
     const end = endOfName(text, i);
     if (end > i) {
-      tokens.push(text.slice(i, end));
+      tokens.push({ text: text.slice(i, end), start: i, end });
       i = end;
     } else {
       i++;
@@ -259,8 +260,12 @@ function tokenizeBlock(text: string): string[] {
   return tokens;
 }
 
+function tokenizeBlock(text: string): string[] {
+  return tokenizeTurtle(text).map((token) => token.text);
+}
+
 /** Read one object token as an IRI, literal or boolean. */
-function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): ParsedObject {
+export function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): ParsedObject {
   if (tok === "true" || tok === "false") return { type: "boolean", value: tok === "true" };
   if (tok.startsWith('"') || tok.startsWith("'")) {
     const literal = parseLiteral(tok);
@@ -298,15 +303,9 @@ export function parseBlockTriples(
   source: string,
   entityIri: string,
 ): ParsedTriple[] | null {
-  const { prefixes, base } = parseDeclarations(source);
-  const lines = source.split("\n");
-
-  const block = findBlock(lines, entityIri, prefixes, base);
-  if (!block) return null;
-
-  // Extract block text (everything from subject line to terminal .)
-  const blockLines = lines.slice(block.startLine, block.endLine + 1);
-  return parseBlockText(blockLines.join("\n"), { prefixes, base });
+  const declarations = parseDeclarations(source);
+  const statement = findEntityStatement(source, entityIri, declarations);
+  return statement && parseBlockText(statement.text, declarations);
 }
 
 /** Parse the triples of one subject block, given the document's declarations. */
