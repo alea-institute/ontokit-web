@@ -75,6 +75,24 @@ describe.each([
     expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", "New comment"));
   });
 
+  it("restores and then saves an edit the browser closed on", async () => {
+    const source = write("Thing", "Old comment");
+    const first = mount(source);
+    await screen.findByDisplayValue("Old comment");
+    edit("Thing", "Renamed");
+    await waitFor(() => expect(Object.keys(useDraftStore.getState().drafts)).toHaveLength(1));
+    const drafts = structuredClone(useDraftStore.getState().drafts);
+    first.leave();
+    await waitFor(() => expect(first.onSaved).toHaveBeenCalledOnce());
+    useDraftStore.setState({ drafts }); // A closed browser never ran that save.
+
+    const { onSaved, leave } = mount(source);
+    await screen.findByDisplayValue("Renamed");
+    leave();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", "Old comment"));
+  });
+
   it("keeps text still being typed", async () => {
     const { change } = mount(write("Thing", "Old comment"));
     fireEvent.change(await screen.findByDisplayValue("Old comment"), { target: { value: "Half a sent" } });
