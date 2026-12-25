@@ -41,6 +41,7 @@ import { RejectSuggestionDialog } from "@/components/suggestions/RejectSuggestio
 import { RequestChangesDialog } from "@/components/suggestions/RequestChangesDialog";
 import { ApiError, getApiErrorMessage } from "@/lib/api/client";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
+import { PatchLines } from "@/components/revision/PatchLines";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
 function DiffView({ diff }: { diff: PRDiffResponse }) {
@@ -113,27 +114,7 @@ function DiffView({ diff }: { diff: PRDiffResponse }) {
             </button>
             {isExpanded && file.patch && (
               <div className="overflow-x-auto border-t border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-900">
-                {file.patch.split("\n").map((line, idx) => {
-                  let bgClass = "";
-                  let textClass = "text-slate-700 dark:text-slate-300";
-
-                  if (line.startsWith("+") && !line.startsWith("+++")) {
-                    bgClass = "bg-green-50 dark:bg-green-900/20";
-                    textClass = "text-green-800 dark:text-green-300";
-                  } else if (line.startsWith("-") && !line.startsWith("---")) {
-                    bgClass = "bg-red-50 dark:bg-red-900/20";
-                    textClass = "text-red-800 dark:text-red-300";
-                  } else if (line.startsWith("@@")) {
-                    bgClass = "bg-blue-50 dark:bg-blue-900/20";
-                    textClass = "text-blue-700 dark:text-blue-300";
-                  }
-
-                  return (
-                    <div key={idx} className={cn("px-4 py-0.5 font-mono whitespace-pre", bgClass, textClass)}>
-                      {line || " "}
-                    </div>
-                  );
-                })}
+                <PatchLines patch={file.patch} />
               </div>
             )}
           </div>

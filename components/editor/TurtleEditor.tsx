@@ -11,6 +11,7 @@ import {
   commonProperties,
   TURTLE_LANGUAGE_ID,
 } from "@/lib/editor/languages/turtle";
+import { findIriAtColumn, isInternalIri, readEditorNamespaces } from "@/lib/editor/turtleIris";
 
 // Configure Monaco to load from CDN for faster initial load
 loader.config({
@@ -207,111 +208,28 @@ export function TurtleEditor({
     // Register hover provider for IRIs
     monaco.languages.registerHoverProvider(TURTLE_LANGUAGE_ID, {
       provideHover: (model: editor.ITextModel, position: { lineNumber: number; column: number }) => {
-        const lineContent = model.getLineContent(position.lineNumber);
-        const column = position.column;
+        const token = findIriAtColumn(
+          model.getLineContent(position.lineNumber),
+          position.column,
+          readEditorNamespaces(model.getValue()),
+        );
+        if (!token) return null;
 
-        // Get all prefixes and @base defined in the document
-        const content = model.getValue();
-        const docPrefixes = new Map<string, string>();
-        const internalNamespaces = new Set<string>();
-        let docBase: string | null = null;
-        const baseMatch = content.match(/@?base\s+<([^>]+)>/i);
-        if (baseMatch) {
-          docBase = baseMatch[1];
-        }
-        const prefixMatches = content.matchAll(/@?prefix\s+(\w*):\s*<([^>]+)>/gi);
-        for (const match of prefixMatches) {
-          const prefix = match[1];
-          const namespace = match[2];
-          docPrefixes.set(prefix, namespace);
-          // Check if this is NOT a known external vocabulary
-          const isKnownExternal = commonPrefixes.some(p => p.namespace === namespace);
-          if (!isKnownExternal) {
-            internalNamespaces.add(namespace);
-          }
-        }
-        // Also add common prefixes as fallback
-        for (const p of commonPrefixes) {
-          if (!docPrefixes.has(p.prefix)) {
-            docPrefixes.set(p.prefix, p.namespace);
-          }
-        }
-
-        // Find IRIs in angle brackets at cursor position: <...>
-        const angleBracketMatches = lineContent.matchAll(/<([^>\s]+)>/g);
-        for (const match of angleBracketMatches) {
-          const iriContent = match[1];
-          const matchStart = match.index! + 1;
-          const matchEnd = matchStart + match[0].length;
-
-          if (column >= matchStart && column <= matchEnd) {
-            const isAbsolute = !!iriContent.match(/^[a-z][a-z0-9+.-]*:/i);
-            let fullIri: string;
-            if (isAbsolute) {
-              fullIri = iriContent;
-            } else if (docBase) {
-              fullIri = docBase + iriContent;
-            } else {
-              continue; // Relative IRI with no @base — can't resolve
-            }
-
-            // Check if this IRI belongs to an internal namespace or matches @base
-            const isInternal = (docBase && fullIri.startsWith(docBase))
-              || [...internalNamespaces].some(ns => fullIri.startsWith(ns));
-
-            const label = hoverLabelCache.get(fullIri);
-            return {
-              range: {
-                startLineNumber: position.lineNumber,
-                endLineNumber: position.lineNumber,
-                startColumn: matchStart,
-                endColumn: matchEnd,
-              },
-              contents: [
-                { value: `**${markdownIri(iriContent)}**` },
-                ...(label ? [{ value: `Label: ${escapeMarkdown(label)}` }] : []),
-                ...(isAbsolute ? [] : [{ value: `Full IRI: ${markdownCode(fullIri)}` }]),
-                { value: isInternal ? `*Ctrl+Click to navigate to class*` : `*Ctrl+Click to open in browser*` },
-              ],
-            };
-          }
-        }
-
-        // Find prefixed names at cursor position (including empty prefix :localName)
-        const prefixedMatches = lineContent.matchAll(/(\w*):([A-Za-z_][A-Za-z0-9_\-]*)/g);
-        for (const match of prefixedMatches) {
-          const matchStart = match.index! + 1;
-          const matchEnd = matchStart + match[0].length;
-
-          if (column >= matchStart && column <= matchEnd) {
-            const prefix = match[1];
-            const localName = match[2];
-            const namespace = docPrefixes.get(prefix);
-
-            if (namespace) {
-              const fullIri = namespace + localName;
-              const isInternal = internalNamespaces.has(namespace);
-              const label = hoverLabelCache.get(fullIri);
-
-              return {
-                range: {
-                  startLineNumber: position.lineNumber,
-                  endLineNumber: position.lineNumber,
-                  startColumn: matchStart,
-                  endColumn: matchEnd,
-                },
-                contents: [
-                  { value: `**${escapeMarkdownLinks(`${prefix}:${localName}`)}**` },
-                  ...(label ? [{ value: `Label: ${escapeMarkdown(label)}` }] : []),
-                  { value: `Full IRI: ${markdownCode(fullIri)}` },
-                  { value: isInternal ? `*Ctrl+Click to navigate to class*` : `*Ctrl+Click to open in browser*` },
-                ],
-              };
-            }
-          }
-        }
-
-        return null;
+        const label = hoverLabelCache.get(token.iri);
+        return {
+          range: {
+            startLineNumber: position.lineNumber,
+            endLineNumber: position.lineNumber,
+            startColumn: token.startColumn,
+            endColumn: token.endColumn,
+          },
+          contents: [
+            { value: `**${token.kind === "prefixed" ? escapeMarkdownLinks(token.text) : markdownIri(token.text)}**` },
+            ...(label ? [{ value: `Label: ${escapeMarkdown(label)}` }] : []),
+            ...(token.kind === "absolute" ? [] : [{ value: `Full IRI: ${markdownCode(token.iri)}` }]),
+            { value: token.isInternal ? `*Ctrl+Click to navigate to class*` : `*Ctrl+Click to open in browser*` },
+          ],
+        };
       },
     });
 
@@ -322,21 +240,7 @@ export function TurtleEditor({
         const links: languages.ILink[] = [];
         const lineCount = model.getLineCount();
 
-        // Determine internal namespaces to exclude from browser links
-        const content = model.getValue();
-        const internalNs = new Set<string>();
-        const baseMatch = content.match(/@?base\s+<([^>]+)>/i);
-        if (baseMatch) {
-          internalNs.add(baseMatch[1]);
-        }
-        const prefixMatches = content.matchAll(/@?prefix\s+(\w*):\s*<([^>]+)>/gi);
-        for (const match of prefixMatches) {
-          const namespace = match[2];
-          const isKnownExternal = commonPrefixes.some(p => p.namespace === namespace);
-          if (!isKnownExternal) {
-            internalNs.add(namespace);
-          }
-        }
+        const namespaces = readEditorNamespaces(model.getValue());
 
         for (let lineNum = 1; lineNum <= lineCount; lineNum++) {
           const lineContent = model.getLineContent(lineNum);
@@ -346,8 +250,7 @@ export function TurtleEditor({
           for (const match of iriMatches) {
             const url = match[1];
             // Skip internal IRIs — these are handled by Ctrl+Click → tree navigation
-            const isInternal = [...internalNs].some(ns => url.startsWith(ns));
-            if (isInternal) continue;
+            if (isInternalIri(url, namespaces)) continue;
 
             let hostname: string;
             try {
@@ -388,117 +291,27 @@ export function TurtleEditor({
 
       const model = editor.getModel();
 
-      // Get prefixes and @base from the document + common prefixes for resolving links
-      const getPrefixInfo = (): { prefixes: Map<string, string>; internalNamespaces: Set<string>; baseUri: string | null } => {
-        const prefixes = new Map<string, string>();
-        const internalNamespaces = new Set<string>();
-        let baseUri: string | null = null;
-
-        // Add common prefixes first (these are external vocabularies)
-        for (const p of commonPrefixes) {
-          prefixes.set(p.prefix, p.namespace);
-        }
-
-        // Document prefixes override common ones
-        // Document-defined prefixes (especially empty prefix) are considered internal
-        if (model) {
-          const content = model.getValue();
-          // Extract @base
-          const baseMatch = content.match(/@?base\s+<([^>]+)>/i);
-          if (baseMatch) {
-            baseUri = baseMatch[1];
-          }
-          const prefixMatches = content.matchAll(/@?prefix\s+(\w*):\s*<([^>]+)>/gi);
-          for (const match of prefixMatches) {
-            const prefix = match[1];
-            const namespace = match[2];
-            prefixes.set(prefix, namespace);
-            // Empty prefix and any custom prefixes defined in the document are internal
-            // (unless they're well-known external vocabularies)
-            const isKnownExternal = commonPrefixes.some(p => p.namespace === namespace);
-            if (!isKnownExternal) {
-              internalNamespaces.add(namespace);
-            }
-          }
-        }
-
-        return { prefixes, internalNamespaces, baseUri };
-      };
-
       // Handle Ctrl+Click for links (relative IRIs and prefixed names)
       editor.onMouseDown((e) => {
         // Check for Ctrl+Click (or Cmd+Click on Mac)
         if ((e.event.ctrlKey || e.event.metaKey) && model) {
           const position = e.target.position;
           if (position) {
-            const lineContent = model.getLineContent(position.lineNumber);
-            const column = position.column;
-            const { prefixes, internalNamespaces, baseUri } = getPrefixInfo();
+            const token = findIriAtColumn(
+              model.getLineContent(position.lineNumber),
+              position.column,
+              readEditorNamespaces(model.getValue()),
+            );
+            if (token) {
+              e.event.preventDefault();
+              e.event.stopPropagation();
 
-            // Check for IRIs in angle brackets: <...>
-            const angleBracketMatches = lineContent.matchAll(/<([^>\s]+)>/g);
-            for (const match of angleBracketMatches) {
-              const iriContent = match[1];
-              const matchStart = match.index! + 1;
-              const matchEnd = matchStart + match[0].length;
-
-              if (column >= matchStart && column <= matchEnd) {
-                const isAbsolute = !!iriContent.match(/^[a-z][a-z0-9+.-]*:/i);
-                let fullIri: string;
-                if (isAbsolute) {
-                  fullIri = iriContent;
-                } else if (baseUri) {
-                  fullIri = baseUri + iriContent;
-                } else {
-                  continue; // Can't resolve relative IRI
-                }
-
-                // Check if internal (matches @base or internal namespace)
-                const isInternal = (baseUri && fullIri.startsWith(baseUri))
-                  || [...internalNamespaces].some(ns => fullIri.startsWith(ns));
-
-                e.event.preventDefault();
-                e.event.stopPropagation();
-
-                if (isInternal && onInternalLinkClickRef.current) {
-                  onInternalLinkClickRef.current(fullIri);
-                } else if (fullIri.startsWith('http://') || fullIri.startsWith('https://')) {
-                  window.open(fullIri, '_blank', 'noopener,noreferrer');
-                }
-                return;
+              if (token.isInternal && onInternalLinkClickRef.current) {
+                onInternalLinkClickRef.current(token.iri);
+              } else if (token.iri.startsWith('http://') || token.iri.startsWith('https://')) {
+                window.open(token.iri, '_blank', 'noopener,noreferrer');
               }
-            }
-
-            // Find if we're clicking on a prefixed name pattern
-            // Look for prefix:localName where cursor is within the match
-            const prefixedMatches = lineContent.matchAll(/(\w*):([A-Za-z_][A-Za-z0-9_\-]*)/g);
-            for (const match of prefixedMatches) {
-              const matchStart = match.index! + 1;
-              const matchEnd = matchStart + match[0].length;
-
-              if (column >= matchStart && column <= matchEnd) {
-                const prefix = match[1];
-                const localName = match[2];
-                const namespace = prefixes.get(prefix);
-
-                if (namespace) {
-                  const fullIri = namespace + localName;
-                  e.event.preventDefault();
-                  e.event.stopPropagation();
-
-                  // Check if this is an internal namespace (defined in document, not a known external vocabulary)
-                  const isInternal = internalNamespaces.has(namespace);
-
-                  if (isInternal && onInternalLinkClickRef.current) {
-                    // Navigate to internal class
-                    onInternalLinkClickRef.current(fullIri);
-                  } else if (fullIri.startsWith('http://') || fullIri.startsWith('https://')) {
-                    // Open external link in new tab
-                    window.open(fullIri, '_blank', 'noopener,noreferrer');
-                  }
-                  return;
-                }
-              }
+              return;
             }
           }
         }
