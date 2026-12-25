@@ -509,6 +509,19 @@ it("uses one tab stop and manual keyboard activation before loading Files", asyn
   expect(summary.getAttribute("aria-selected")).toBe("true");
 });
 
+it("says what a renamed file was called before", async () => {
+  items = [{ ...suggestion("Ada"), pr_number: 7 }];
+  diffResponse = () => json({ files_changed: 2, total_additions: 0, total_deletions: 0, files: [
+    { path: "terms.ttl", change_type: "renamed", old_path: "ontology.ttl", additions: 0, deletions: 0 },
+    { path: "notes.ttl", change_type: "added", additions: 0, deletions: 0 },
+  ] });
+  mount(); await ready();
+  fireEvent.click(screen.getByRole("button", { name: /Ada.*1 change/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+  expect((await screen.findByRole("button", { name: /terms\.ttl/ })).textContent).toContain("renamed from ontology.ttl");
+  expect(screen.getByRole("button", { name: /notes\.ttl/ }).textContent).not.toContain("renamed from");
+});
+
 it("renders a linked PR diff and retries its visible HTTP failure", async () => {
   items[0].pr_number = 19;
   diffResponse = () => json({ detail: "Diff unavailable" }, 404);
