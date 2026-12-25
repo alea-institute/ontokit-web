@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef, useImperativeHandle, forwardRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, useImperativeHandle, forwardRef } from "react";
 import type { editor } from "monaco-editor";
 import { Save, RotateCcw, AlertCircle, CheckCircle, Loader2, FileText } from "lucide-react";
 import { TurtleEditor, type TurtleDiagnostic } from "./TurtleEditor";
@@ -54,6 +54,15 @@ export interface OntologySourceEditorRef {
   focus?: () => void;
 }
 
+/** How long typing pauses before the edited text is indexed again. */
+const REINDEX_DELAY_MS = 500;
+
+function countLines(text: string): number {
+  let lines = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) lines++;
+  return lines;
+}
+
 /**
  * Full-featured ontology source editor with linting integration
  */
@@ -93,6 +102,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
   }, []);
 
   const hasChanges = value !== originalValue;
+  const lineCount = useMemo(() => countLines(value), [value]);
 
   // Diagnostics state - computed in Web Worker
   const [diagnostics, setDiagnostics] = useState<TurtleDiagnostic[]>([]);
@@ -102,6 +112,8 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
   const [diagnosticsReady, setDiagnosticsReady] = useState(false);
   const [indexStats, setIndexStats] = useState<{ linesProcessed: number; irisIndexed: number; localNamesIndexed: number; issuesMatched: number; timeMs: number } | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const [indexedText, setIndexedText] = useState(value);
+  const lastEditRef = useRef(-Infinity);
   const pendingScrollIriRef = useRef<string | null>(null);
   const [editorReady, setEditorReady] = useState(false);
 
@@ -287,10 +299,25 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
     fetchLintIssues();
   }, [projectId, accessToken]);
 
+  // Each index run copies the whole text to a worker. A lone edit is indexed at
+  // once; one that follows another closely waits for a pause in the typing.
+  useEffect(() => {
+    if (value === indexedText) return;
+    const now = performance.now();
+    const isTyping = now - lastEditRef.current < REINDEX_DELAY_MS;
+    lastEditRef.current = now;
+    if (!isTyping) {
+      setIndexedText(value);
+      return;
+    }
+    const timer = setTimeout(() => setIndexedText(value), REINDEX_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [value, indexedText]);
+
   // Build IRI index and compute diagnostics in Web Worker
   // Always runs when we have content (for "View in Source" feature)
   useEffect(() => {
-    if (!value) {
+    if (!indexedText) {
       setDiagnostics([]);
       setIssuePositions(new Map());
       setIriIndex(new Map());
@@ -375,7 +402,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
     // Send data to worker
     worker.postMessage({
       type: 'index',
-      content: value,
+      content: indexedText,
       issues: lintIssues.map((i) => ({
         id: i.id,
         subject_iri: i.subject_iri,
@@ -389,7 +416,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
       worker.terminate();
       workerRef.current = null;
     };
-  }, [lintIssues, value]);
+  }, [lintIssues, indexedText]);
 
   // Handle clicking on an issue in the Problems panel
   const handleProblemClick = useCallback((issue: LintIssue) => {
@@ -657,7 +684,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
           {/* File info */}
           <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
             <FileText className="h-3 w-3" />
-            {value.split("\n").length.toLocaleString()} lines
+            {lineCount.toLocaleString()} lines
           </span>
 
           {/* Indexing status */}
