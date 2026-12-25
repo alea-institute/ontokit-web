@@ -58,27 +58,29 @@ export function RevisionHistoryPanel({
     if (!projectId) return;
 
     let cancelled = false;
-    const asked = JSON.stringify([projectId, !!accessToken]);
-    const isBehind = shownRef.current === asked;
-    if (!isBehind) {
-      shownRef.current = null;
-      setIsLoading(true);
-      setError(null);
-    }
-
-    revisionsApi.getHistory(projectId, accessToken)
-      .then((response) => {
+    const loadHistory = async () => {
+      const asked = JSON.stringify([projectId, !!accessToken]);
+      const isBehind = shownRef.current === asked;
+      if (!isBehind) {
+        shownRef.current = null;
+        setIsLoading(true);
+        setError(null);
+      }
+      try {
+        const response = await revisionsApi.getHistory(projectId, accessToken);
         if (cancelled) return;
         shownRef.current = asked;
         setCommits(response.commits);
         setRefs(response.refs);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (cancelled || (isBehind && !isAccessRefused(err))) return;
         shownRef.current = null;
         setError(err instanceof Error ? err.message : "Failed to load history");
-      })
-      .finally(() => { if (!cancelled) setIsLoading(false); });
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+    void loadHistory();
     return () => { cancelled = true; };
   }, [isOpen, projectId, accessToken]);
 
