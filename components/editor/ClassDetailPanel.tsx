@@ -103,6 +103,8 @@ interface ClassDetailPanelProps {
   classIri: string | null;
   accessToken?: string;
   branch?: string;
+  /** Load the class from this branch instead, such as a suggestion that already changed it. */
+  detailBranch?: string;
   onNavigateToClass?: (iri: string) => void;
   onNavigateToSource?: (iri: string) => void;
   onCopyIri?: (iri: string) => void;
@@ -145,7 +147,7 @@ export function ClassDetailPanel(props: ClassDetailPanelProps) {
   return (
     <ReviewEntityDetail iri={props.classIri} kind="class" branch={props.branch} review={review}>
       {(detail) => (
-        <ClassDetailContent {...props} branch={detail.branch} reviewDetail={detail}
+        <ClassDetailContent {...props} branch={detail.branch} detailBranch={undefined} reviewDetail={detail}
           canEdit={false} canUseLLM={false} canPropose={false} showSignInToEdit={false}
           headerActions={undefined} onNavigateToSource={undefined}
           onNavigateToClass={props.onNavigateToClass && ((iri) => review.guard(() => props.onNavigateToClass?.(iri)))} />
@@ -159,6 +161,7 @@ function ClassDetailContent({
   classIri,
   accessToken,
   branch,
+  detailBranch,
   onNavigateToClass,
   onNavigateToSource,
   onCopyIri,
@@ -471,7 +474,7 @@ function ClassDetailContent({
 
       try {
         const [detail, issuesResponse] = await Promise.all([
-          projectOntologyApi.getClassDetail(projectId, classIri, accessToken, branch),
+          projectOntologyApi.getClassDetail(projectId, classIri, accessToken, detailBranch ?? branch),
           lintApi.getIssues(projectId, accessToken, { subject_iri: classIri, limit: 50 }).catch(() => ({ items: [] })),
         ]);
         if (cancelled) return;
@@ -503,7 +506,7 @@ function ClassDetailContent({
     return () => {
       cancelled = true;
     };
-  }, [projectId, classIri, accessToken, branch, detailKey, selectedNodeFallback, refreshKey, reviewRevision]);
+  }, [projectId, classIri, accessToken, branch, detailBranch, detailKey, selectedNodeFallback, refreshKey, reviewRevision]);
 
   // Resolve labels for relationship target IRIs
   useEffect(() => {

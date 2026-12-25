@@ -9,6 +9,7 @@ import {
 import { PRListItem } from "./PRListItem";
 import { cn } from "@/lib/utils";
 import { GitPullRequest } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface PRListProps {
   projectId: string;
@@ -53,6 +54,11 @@ export function PRList({
         limit
       );
       if (!isLatest()) return;
+      // Merges and closes shrink the list; step back when this page no longer exists.
+      if (response.items.length === 0 && skip > 0 && response.total <= skip) {
+        setSkip(Math.max(0, Math.ceil(response.total / limit) - 1) * limit);
+        return;
+      }
       setPrs(response.items);
       setTotal(response.total);
     } catch (err) {
@@ -89,6 +95,8 @@ export function PRList({
           {statusTabs.map((tab) => (
             <button
               key={tab.value}
+              type="button"
+              aria-pressed={statusFilter === tab.value}
               className={cn(
                 "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
                 statusFilter === tab.value
@@ -102,9 +110,12 @@ export function PRList({
           ))}
         </div>
 
-        <span className="text-sm text-slate-500">
-          {total} pull request{total !== 1 ? "s" : ""}
-        </span>
+        {/* A failed load leaves the last tab's total behind, so say nothing. */}
+        {!error && (
+          <span className="text-sm text-slate-500">
+            {total} pull request{total !== 1 ? "s" : ""}
+          </span>
+        )}
       </div>
 
       {/* Loading state */}
@@ -114,7 +125,10 @@ export function PRList({
         </div>
       ) : error ? (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-8 text-center text-red-600 dark:border-red-900 dark:bg-red-900/20 dark:text-red-400">
-          {error}
+          <p role="alert">{error}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void loadPRs()}>
+            Try again
+          </Button>
         </div>
       ) : prs.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-12 text-center dark:border-slate-700 dark:bg-slate-800/50">

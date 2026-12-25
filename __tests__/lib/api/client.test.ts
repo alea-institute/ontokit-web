@@ -22,6 +22,31 @@ describe("ApiError", () => {
     expect(error.name).toBe("ApiError");
     expect(error).toBeInstanceOf(Error);
   });
+
+  it.each([
+    ["a FastAPI string detail", 403, "Forbidden", '{"detail":"Only the owner can do that"}', "Only the owner can do that"],
+    ["a detail object with a message", 409, "Conflict", '{"detail":{"code":"busy","message":"Already running"}}', "Already running"],
+    [
+      "validation entries",
+      422,
+      "Unprocessable Entity",
+      JSON.stringify({ detail: [
+        { loc: ["body", "name"], msg: "String should have at most 255 characters", type: "string_too_long" },
+        { loc: ["body"], msg: "Value error, Pick one source.", type: "value_error" },
+      ] }),
+      "name: String should have at most 255 characters. Pick one source.",
+    ],
+    ["a plain-text body", 400, "Bad Request", "Not allowed here", "Not allowed here"],
+    ["a proxy's HTML page", 502, "Bad Gateway", "<html><body>nginx</body></html>", "Bad Gateway"],
+    ["JSON that explains nothing", 409, "Conflict", '{"detail":{"code":"count_mismatch"}}', "Conflict"],
+    ["a JSON body with its own message", 403, "Forbidden", '{"message":"Permission expired"}', "Permission expired"],
+    ["an empty body without a status text", 500, "", "", "Request failed"],
+  ])("gives %s a message a screen can show", (_, status, statusText, body, message) => {
+    const error = new ApiError(status, statusText, body);
+    expect(error.message).toBe(message);
+    expect(error.userMessage).toBe(message);
+    expect(error.rawBody).toBe(body);
+  });
 });
 
 describe("api.get", () => {
@@ -64,7 +89,8 @@ describe("api.get", () => {
     });
 
     await expect(api.get("/api/v1/conflict")).rejects.toMatchObject({
-      message: JSON.stringify({ detail: "Job already active" }),
+      message: "Job already active",
+      rawBody: JSON.stringify({ detail: "Job already active" }),
       detail: "Job already active",
       userMessage: "Job already active",
     });
