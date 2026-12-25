@@ -1959,6 +1959,37 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(requests.find(r => r.path.endsWith("/suggestion-session/resubmit"))).toMatchObject({ method: "POST" });
   });
 
+  it("offers a retry and the suggestions list when resuming conflicts", async () => {
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    boundary.search = new URLSearchParams({ resumeSession: "suggestion-session", branch: "suggestion/draft" });
+    extraBranches = [{ name: "suggestion/draft", is_current: false }];
+    const session = { session_id: "suggestion-session", branch: "suggestion/draft", status: "changes-requested", changes_count: 1, entities_modified: ["Person"] };
+    resumableSessions = [session];
+    reopenStatus = 409;
+    mount();
+
+    const banner = (await screen.findByText(/The editor is read-only/)).parentElement!;
+    expect(banner.textContent).toContain("Reopen refused");
+    expect(within(banner).getByRole("link", { name: "My Suggestions" }).getAttribute("href")).toBe("/projects/route-project/suggestions");
+
+    // A second refusal keeps the explanation and the control in place.
+    const reopens = () => requests.filter(r => r.path.endsWith("/suggestion-session/reopen")).length;
+    const retry = within(banner).getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(reopens()).toBe(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" }).getAttribute("aria-disabled")).toBe("false"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText(/The editor is read-only/).textContent).toContain("Reopen refused");
+
+    // Another tab reopened it: retrying adopts the active session.
+    resumableSessions = [{ ...session, status: "active" }];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/The editor is read-only/)).toBeNull());
+    expect(await screen.findByRole("button", { name: /Resubmit Suggestions/ })).toBeDefined();
+    expect(reopens()).toBe(2);
+  });
+
   it.each(["submitted", "missing", "forbidden", "reopen-refused"])("reports an unavailable resumed session (%s) without changing source", async state => {
     projectResponse = { ...projectResponse, user_role: "suggester" };
     boundary.search = new URLSearchParams({ resumeSession: "suggestion-session", branch: "suggestion/draft" });
@@ -2110,6 +2141,22 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+
+  it.each(["suggester", "owner"])("keeps every toolbar control named for a %s when a phone hides its text", async role => {
+    projectResponse = { ...projectResponse, user_role: role };
+    mount();
+    await screen.findByText("Person");
+    // The phone rule behind Tailwind's `hidden sm:inline`, which this DOM would not otherwise apply.
+    const phone = document.createElement("style");
+    phone.textContent = ".hidden { display: none }";
+    document.head.append(phone);
+    try {
+      const names = role === "owner" ? ["Health", "History", "PRs"] : ["Health", "History", "PRs", "My Suggestions"];
+      for (const name of names) expect.soft(screen.queryAllByRole("button", { name: new RegExp(`^${name}`) }), name).toHaveLength(1);
+    } finally {
+      phone.remove();
+    }
+  });
 });
 
 it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {

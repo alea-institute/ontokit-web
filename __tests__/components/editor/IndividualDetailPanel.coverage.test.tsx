@@ -212,6 +212,10 @@ describe("individual panel real editing chain", () => {
     vi.mocked(projectOntologyApi.searchEntities).mockRejectedValueOnce(new Error("Offline"));
     const input = screen.getByPlaceholderText("Search classes...");
     fireEvent.focus(input); fireEvent.change(input, { target: { value: "offline" } });
+    await screen.findByText("The search failed, so matches may exist.");
+    expect(screen.queryByText("No results")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search again" }));
+    expect(document.activeElement).toBe(input);
     await screen.findByText("No results");
     fireEvent.mouseDown(document.body);
     expect(screen.queryByText("No results")).toBeNull();
