@@ -1248,7 +1248,7 @@ function ClassDetailContent({
                         onChange={(e) => updateLabel(index, "value", e.target.value)}
                         onBlur={() => triggerSave()}
                         placeholder="Label text"
-                        className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                        className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                       />
                       <LanguagePicker
                         ariaLabel={`Primary label language ${rowName}`}
@@ -1389,7 +1389,7 @@ function ClassDetailContent({
                         onBlur={() => triggerSave()}
                         placeholder={isGhost ? "Add another Comment \u2014 or translation." : ""}
                         rows={isGhost ? 1 : 2}
-                        className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                        className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                       />
                       <div className="mt-1 shrink-0">
                         <LanguagePicker
