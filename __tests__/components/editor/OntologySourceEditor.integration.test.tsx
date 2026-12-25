@@ -157,6 +157,28 @@ describe("source editor integration through real TurtleEditor and lint API", () 
     expect(recovered.terminate).toHaveBeenCalled();
   });
 
+  it("indexes a burst of typing once at its start and once after it stops", async () => {
+    render(<OntologySourceEditor {...props} />);
+    mountEditor();
+    await screen.findByText(issue.message);
+    await waitFor(() => expect(IndexWorker.instances.at(-1)?.postMessage).toHaveBeenCalledWith(expect.objectContaining({ issues: [expect.objectContaining({ id: issue.id })] })));
+    vi.useFakeTimers();
+    try {
+      const before = IndexWorker.instances.length;
+      const typed = ["#", "# ", "# a", "# ab", "# abc"].map(text => `${text}\n${content}`);
+      for (const value of typed) {
+        fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+        act(() => { vi.advanceTimersByTime(100); });
+      }
+      expect(IndexWorker.instances).toHaveLength(before + 1);
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(IndexWorker.instances).toHaveLength(before + 2);
+      expect(IndexWorker.instances.at(-1)!.postMessage).toHaveBeenCalledWith(expect.objectContaining({ content: typed.at(-1) }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fulfills an imperative scroll queued before the local worker index arrives", async () => {
     const ref = createRef<OntologySourceEditorRef>();
     render(<OntologySourceEditor {...props} ref={ref} />);
