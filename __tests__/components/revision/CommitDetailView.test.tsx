@@ -428,4 +428,17 @@ describe("CommitDetailView", () => {
       expect(screen.getByText(/renamed from old\.ttl/)).toBeDefined();
     });
   });
+
+  it("keeps the diff, and its closed files closed, when the session token refreshes", async () => {
+    mockGetDiff.mockImplementation(async () => ({ from_version: "a", to_version: "b", files_changed: 1, changes: [{ path: "ontology.ttl", change_type: "M", additions: 1, deletions: 0, patch: "+ex:Lease a owl:Class ." }] }));
+    const view = render(<CommitDetailView commit={mockCommit} projectId="p" accessToken="old" onBack={vi.fn()} commits={[]} />);
+    const file = (await screen.findByText("ontology.ttl")).closest("button")!;
+    fireEvent.click(file);
+    expect(screen.queryByText("+ex:Lease a owl:Class .")).toBeNull();
+    view.rerender(<CommitDetailView commit={mockCommit} projectId="p" accessToken="new" onBack={vi.fn()} commits={[]} />);
+    expect(file.isConnected).toBe(true);
+    await act(async () => {});
+    expect(mockGetDiff.mock.calls.at(-1)![3]).toBe("new");
+    expect(screen.queryByText("+ex:Lease a owl:Class .")).toBeNull();
+  });
 });

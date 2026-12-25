@@ -74,6 +74,7 @@ export function PropertyAssertionSection({
                   onClick={() => { onRemove(idx); onSaveNeeded?.(); }}
                   className="shrink-0 rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                   title="Remove"
+                  aria-label={`Remove ${propLabel}: ${a.targetIri ? resolvedLabels?.[a.targetIri] || getLocalName(a.targetIri) : a.value}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -231,6 +232,7 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
             onChange={(e) => setPropQuery(e.target.value)}
             onFocus={() => setIsPropFocused(true)}
             placeholder="Select property..."
+            aria-label={assertionType === "object" ? "Object property" : "Data property"}
             className="w-full rounded-md border border-dashed border-slate-300 bg-white px-2 py-1.5 text-xs placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500"
           />
         )}
@@ -265,6 +267,7 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
               onChange={(e) => setValueQuery(e.target.value)}
               onFocus={() => setIsValueFocused(true)}
               placeholder={selectedPropIri ? "Search entity..." : "Select a property first"}
+              aria-label="Object property value"
               disabled={!selectedPropIri}
               className="w-full rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500 dark:disabled:bg-slate-800"
             />
@@ -292,14 +295,18 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
             )}
           </div>
         ) : (
-          <div className="flex items-start gap-2">
+          <div
+            className="flex items-start gap-2"
+            // A value and its language are added together, once focus leaves both.
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) handleAddData(); }}
+          >
             <input
               type="text"
               value={dataValue}
               onChange={(e) => setDataValue(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
-              onBlur={() => { if (dataValue.trim()) handleAddData(); }}
               placeholder={selectedPropIri ? "Enter value..." : "Select a property first"}
+              aria-label="Data property value"
               disabled={!selectedPropIri}
               className="flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500 dark:disabled:bg-slate-800"
             />
@@ -310,8 +317,10 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
               type="text"
               value={dataLang}
               onChange={(e) => setDataLang(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
               className="w-14 shrink-0 rounded-md border border-dashed border-slate-300 bg-white px-2 py-1.5 text-center text-xs focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
               title="Language tag"
+              aria-label="Data property language"
               placeholder="lang"
               disabled={!selectedPropIri}
             />

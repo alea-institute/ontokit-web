@@ -101,6 +101,7 @@ describe("CommitMessageDialog", () => {
       await userEvent.click(screen.getByRole("button", { name: "Save & Commit" }));
     });
     expect(screen.getByText("Network error")).toBeDefined();
+    expect(screen.getByText("Network error").closest('[role="alert"]')).not.toBeNull();
   });
 
   it("has maxLength 500 on input", () => {

@@ -530,7 +530,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
 
       {/* Error message */}
       {saveError && (
-        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+        <div role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
           {saveError}
         </div>
       )}
