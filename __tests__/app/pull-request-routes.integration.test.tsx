@@ -98,6 +98,29 @@ describe('pull request list route through real providers, controls and HTTP', ()
     expect((await screen.findByRole('link', { name: /Review ontology/ })).getAttribute('href')).toBe('/projects/project/pull-requests/7');
     expect(screen.queryByText('List unavailable')).toBeNull();
   });
+  it('retries a failed list on the same tab', async () => {
+    let attempts = 0;
+    mount({ handler: url => url.pathname.endsWith('/pull-requests') ? ++attempts === 1 ? new Response('List unavailable', { status: 403 }) : jsonResponse({ items: [initialPR], total: 1 }) : undefined });
+    expect((await screen.findByRole('alert')).textContent).toBe('List unavailable');
+    expect(screen.queryByText('0 pull requests')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('link', { name: /Review ontology/ });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('false');
+  });
+  it('steps back when the page it asked for emptied in the meantime', async () => {
+    let total = 21;
+    mount({ handler: url => {
+      if (!url.pathname.endsWith('/pull-requests')) return undefined;
+      const second = url.searchParams.get('skip') === '20'; if (second) total = 20;
+      return jsonResponse({ items: second ? [] : [initialPR], total });
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(screen.getByText('20 pull requests')).toBeDefined());
+    expect(await screen.findByRole('link', { name: /Review ontology/ })).toBeDefined();
+    expect(screen.queryByText('No pull requests')).toBeNull();
+  });
   it('paginates server results and resets the offset when the status changes', async () => {
     const fetcher = mount({ handler: url => url.pathname.endsWith('/pull-requests') ? jsonResponse({ items: [{ ...initialPR, title: url.searchParams.get('skip') === '20' ? 'Last result' : 'First result' }], total: 21 }) : undefined });
     await screen.findByText('First result'); expect(screen.getByRole('button', { name: 'Previous' }).hasAttribute('disabled')).toBe(true);
