@@ -1,7 +1,8 @@
 "use client";
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isAccessRefused } from "@/lib/api/client";
 import { revisionsApi, type RevisionCommit } from "@/lib/api/revisions";
 import { calendarDaysAgo, cn } from "@/lib/utils";
 import {
@@ -45,30 +46,41 @@ export function RevisionHistoryPanel({
   const [selectedCommit, setSelectedCommit] = useState<RevisionCommit | null>(null);
   const { defaultBranch } = useBranch();
 
-  const loadHistory = useCallback(async () => {
-    if (!projectId) return;
-
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const response = await revisionsApi.getHistory(projectId, accessToken);
-      setCommits(response.commits);
-      setRefs(response.refs);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to load history";
-      setError(message);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [projectId, accessToken]);
+  // The history on screen. A renewed token asks for the same history again, so that
+  // load runs behind it and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      loadHistory();
+    if (!isOpen) {
+      shownRef.current = null;
+      return;
     }
-  }, [isOpen, loadHistory]);
+    if (!projectId) return;
+
+    let cancelled = false;
+    const asked = JSON.stringify([projectId, !!accessToken]);
+    const isBehind = shownRef.current === asked;
+    if (!isBehind) {
+      shownRef.current = null;
+      setIsLoading(true);
+      setError(null);
+    }
+
+    revisionsApi.getHistory(projectId, accessToken)
+      .then((response) => {
+        if (cancelled) return;
+        shownRef.current = asked;
+        setCommits(response.commits);
+        setRefs(response.refs);
+      })
+      .catch((err) => {
+        if (cancelled || (isBehind && !isAccessRefused(err))) return;
+        shownRef.current = null;
+        setError(err instanceof Error ? err.message : "Failed to load history");
+      })
+      .finally(() => { if (!cancelled) setIsLoading(false); });
+    return () => { cancelled = true; };
+  }, [isOpen, projectId, accessToken]);
 
   const handleSelectCommit = (commit: RevisionCommit) => {
     setSelectedHash(commit.hash);
