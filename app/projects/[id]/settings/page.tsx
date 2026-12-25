@@ -2451,7 +2451,7 @@ function WebhookConfigPanel({
           )}
 
           {webhookMessage && !["configured", "created"].includes(webhookStatus) && webhookStatus !== "checking" && (
-            <div className={cn(
+            <div role={webhookStatus === "error" ? "alert" : "status"} className={cn(
               "flex items-start gap-2 rounded-lg border p-2.5 text-sm",
               webhookStatus === "error"
                 ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300"
@@ -2571,7 +2571,7 @@ function WebhookConfigPanel({
       )}
 
       {error && (
-        <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5 dark:border-red-900/50 dark:bg-red-900/20">
+        <div role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5 dark:border-red-900/50 dark:bg-red-900/20">
           <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-red-600 dark:text-red-400" />
             <div className="min-w-0 flex-1">
@@ -2928,7 +2928,7 @@ function RemoteSyncSection({
 
           {/* Error from hook */}
           {syncError && (
-            <p className="text-sm text-red-600 dark:text-red-400">{syncError}</p>
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">{syncError}</p>
           )}
 
           {/* History */}
@@ -3157,10 +3157,10 @@ function RemoteSyncSection({
 
               {/* Form errors */}
               {formError && (
-                <p className="text-sm text-red-600 dark:text-red-400">{formError}</p>
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">{formError}</p>
               )}
               {syncError && (
-                <p className="text-sm text-red-600 dark:text-red-400">{syncError}</p>
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">{syncError}</p>
               )}
 
               {/* Actions */}
@@ -3502,7 +3502,7 @@ function EmbeddingSettingsSection({
           )}
 
           {error && (
-            <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
           )}
           {success && (
             <p className="text-sm text-green-600 dark:text-green-400">{success}</p>

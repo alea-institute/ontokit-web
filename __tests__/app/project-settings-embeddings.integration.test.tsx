@@ -150,6 +150,7 @@ describe('embedding settings through the settings route and real HTTP client', (
     fireEvent.change(ui.getByPlaceholderText('Enter API key'), { target: { value: 'fixture-token' } });
     fireEvent.click(ui.getByRole('button', { name: 'Save Configuration' }));
     await ui.findByText('Embedding save refused');
+    expect(ui.getByText('Embedding save refused').closest('[role="alert"]')).not.toBeNull();
     expect((ui.getByPlaceholderText('Enter API key') as HTMLInputElement).value).toBe('fixture-token');
     harness.failSave(false);
     fireEvent.click(ui.getByRole('button', { name: 'Save Configuration' }));
