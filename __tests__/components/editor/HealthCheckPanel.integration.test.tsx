@@ -189,6 +189,36 @@ describe("health panel real API and socket integration", () => {
     expect(screen.getByText("Duplicate detection failed")).toBeTruthy();
   });
 
+  it.each([
+    { tab: "Consistency", kind: "consistency", idle: "Run Check" },
+    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates" },
+  ])("stops waiting for someone else's $kind check when its end never arrives", async ({ tab, kind, idle }) => {
+    render(<HealthCheckPanel {...props} />);
+    const ws = await socket("quality");
+    act(() => ws.onopen?.());
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    await screen.findByRole("button", { name: idle });
+    const started = { type: `${kind}_started`, project_id: props.projectId, branch: "review" };
+    vi.useFakeTimers();
+
+    // The connection drops: nobody can tell this panel that the check ended.
+    act(() => ws.send(started));
+    expect(screen.queryByRole("button", { name: idle })).toBeNull();
+    act(() => ws.onclose?.({ code: 1006 } as CloseEvent));
+    expect((screen.getByRole("button", { name: idle }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    const replacement = Socket.instances.filter(s => s.url.includes("/quality/ws")).at(-1)!;
+    await act(async () => replacement.open());
+
+    // The connection holds, but the check dies without a word.
+    act(() => replacement.send(started));
+    await act(async () => { await vi.advanceTimersByTimeAsync(119_000); });
+    expect(screen.queryByRole("button", { name: idle })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect((screen.getByRole("button", { name: idle }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("alert").textContent).toBe("A check started elsewhere did not report back. Run a new one to see the current state.");
+  });
+
   it.each(["error", "close"] as const)("polls authenticated consistency results after the quality socket %s", async (event) => {
     let polls = 0;
     route = url => {
