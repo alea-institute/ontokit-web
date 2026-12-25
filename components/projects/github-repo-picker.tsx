@@ -25,8 +25,9 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Only the newest request may fill the list; each keystroke drops the one before it.
   const latestRequest = useRef(0);
-  // The account whose repositories are listed.
-  const listedFor = useRef<string | null>(null);
+  // The account that the list, the search, and the choice belong to, and whether its list has loaded.
+  const owner = useRef<string | null>(null);
+  const hasListed = useRef(false);
   const accountId = session?.user?.id ?? "";
 
   // Check if user has a GitHub token
@@ -44,7 +45,7 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
     try {
       const result = await userSettingsApi.listGitHubRepos(accessToken, query || undefined, 1, 20);
       if (request !== latestRequest.current) return;
-      listedFor.current = accountId;
+      hasListed.current = true;
       setRepos(result.items);
       setReposError(null);
     } catch (err) {
@@ -58,12 +59,15 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
 
   // Load each account's first list. A refreshed token keeps the list, and any search, on screen.
   useEffect(() => {
-    if (!session?.accessToken || !hasToken || listedFor.current === accountId) return;
-    if (listedFor.current === null) {
-      void loadRepos(session.accessToken, searchQuery);
+    if (!session?.accessToken || !hasToken) return;
+    const isNewOwner = owner.current !== null && owner.current !== accountId;
+    owner.current = accountId;
+    if (!isNewOwner) {
+      if (!hasListed.current) void loadRepos(session.accessToken, searchQuery);
       return;
     }
     // Another account signed in: nothing chosen or listed for the last one stays.
+    hasListed.current = false;
     if (searchTimeout.current) clearTimeout(searchTimeout.current);
     setRepos([]);
     setSearchQuery("");

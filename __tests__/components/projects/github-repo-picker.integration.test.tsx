@@ -117,6 +117,30 @@ describe("GitHub repository picker through the real settings API", () => {
     expect(onSelect).toHaveBeenLastCalledWith(null);
   });
 
+  it("drops a search on its way when another account signs in after a failed list", async () => {
+    route = url => url.pathname.endsWith("github-token") ? undefined : json({ detail: "Refused" }, 403);
+    const view = render(<GitHubRepoPicker onSelect={vi.fn()} />);
+    await screen.findByRole("alert");
+    search("court");
+    route = () => undefined;
+    Object.assign(account, { id: "u2", token: "second-token" });
+    view.rerender(<GitHubRepoPicker onSelect={vi.fn()} />);
+    await screen.findByText(repo.full_name);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    expect(request.mock.calls.some(([url]) => String(url).includes("q=court"))).toBe(false);
+    expect((screen.getByPlaceholderText("Search by name...") as HTMLInputElement).value).toBe("");
+  });
+
+  it("loads a list that failed once the session token refreshes", async () => {
+    route = url => url.pathname.endsWith("github-token") ? undefined : json({ detail: "Expired" }, 401);
+    const view = render(<GitHubRepoPicker onSelect={vi.fn()} />);
+    await screen.findByRole("alert");
+    route = () => undefined;
+    account.token = "refreshed-token";
+    view.rerender(<GitHubRepoPicker onSelect={vi.fn()} />);
+    expect(await screen.findByText(repo.full_name)).toBeDefined();
+  });
+
   it("tells the form when a new search drops the chosen repository", async () => {
     const select = vi.fn(); render(<GitHubRepoPicker onSelect={select} />);
     fireEvent.click(await screen.findByRole("button", { name: /example\/ontology/ }));

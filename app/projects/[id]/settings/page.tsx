@@ -118,7 +118,13 @@ function normalizationJobFailure({ status, error, result }: JobStatusResponse): 
   return failed ? error || recorded || "Normalization job failed" : null;
 }
 
+/** One account's settings page. A refreshed token keeps it; another account starts it over. */
 export default function ProjectSettingsPage() {
+  const { data: session } = useSession();
+  return <ProjectSettings key={session?.user?.id} />;
+}
+
+function ProjectSettings() {
   const { data: session, status } = useSession();
   const router = useRouter();
   const params = useParams();
@@ -664,6 +670,11 @@ export default function ProjectSettingsPage() {
       }
     }, 300);
   };
+
+  // A search still on its way must not go out once the page has started over.
+  useEffect(() => () => {
+    if (repoSearchTimeout.current) clearTimeout(repoSearchTimeout.current);
+  }, []);
 
   // Load initial repos when setup panel opens
   useEffect(() => {
