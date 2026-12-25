@@ -16,15 +16,16 @@ import {
   parseDeclarations,
   reverseMap,
   toTurtle,
-  findBlock,
+  findEntityStatement,
   literal,
   annotationObject,
   isStructuralObjectText,
-  parseExistingTurtleBlock,
   OWL_DEPRECATED_IRI,
   RDF_TYPE_IRI,
 } from "@/lib/ontology/turtleUtils";
-import { carriedEntries, holdsIri, isPlainText, isTrue } from "@/lib/ontology/carriedTriples";
+import { carriedEntries, holdsIri, isPlainText, isTrue, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
+import { patchStatement } from "@/lib/ontology/turtleBlockPatch";
+import { parseStatement } from "@/lib/ontology/turtleStatement";
 import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractPropertyDetail,
@@ -201,6 +202,8 @@ function heldByForm(data: TurtlePropertyUpdateData, detail: ParsedPropertyDetail
   const primaryTypes = Object.values(PROPERTY_TYPE_MAP);
 
   return (predicate: string, object: ParsedObject): boolean => {
+    // The writer skips a blank value, so it has to be carried.
+    if (object.type === "literal" && !object.value.trim()) return false;
     switch (predicate) {
       case RDF_TYPE_IRI: {
         const type = String(object.value);
@@ -215,7 +218,7 @@ function heldByForm(data: TurtlePropertyUpdateData, detail: ParsedPropertyDetail
       case DEFINITION_IRI:
         return isPlainText(object);
       case OWL_DEPRECATED_IRI:
-        return isTrue(object) || !!data.deprecated;
+        return data.deprecated !== undefined && (isTrue(object) || data.deprecated);
       case OWL_INVERSE_OF_IRI:
         return object.value === detail?.inverseOf && holdsIri(data.inverseOf ? [data.inverseOf] : [], object);
     }
@@ -237,25 +240,21 @@ export function updatePropertyInTurtle(
   data: TurtlePropertyUpdateData,
 ): string {
   const declarations = parseDeclarations(source);
-  const { prefixes, base } = declarations;
-  const rev = reverseMap(prefixes);
-  const lines = source.split("\n");
-
-  const block = findBlock(lines, propertyIri, prefixes, base);
-  if (!block) {
+  const statement = findEntityStatement(source, propertyIri, declarations);
+  if (!statement) {
     throw new Error(
       `Could not find property "${propertyIri}" in ontology source.`,
     );
   }
 
-  const existing = parseExistingTurtleBlock(
-    lines.slice(block.startLine, block.endLine + 1).join("\n"),
-  );
+  const existing = parseStatement(statement.text, declarations);
+  const settled = withoutSettledFlag(data, existing);
   const detail = extractPropertyDetail(source, propertyIri);
-  const carriedPredicateObjects = carriedEntries(existing, declarations, heldByForm(data, detail));
-  const newBlock = genPropertyBlock(propertyIri, data, rev, carriedPredicateObjects);
-  const before = lines.slice(0, block.startLine);
-  const after = lines.slice(block.endLine + 1);
-
-  return [...before, newBlock, ...after].join("\n");
+  const newBlock = genPropertyBlock(
+    propertyIri,
+    settled,
+    reverseMap(declarations.prefixes),
+    carriedEntries(existing, heldByForm(settled, detail)),
+  );
+  return patchStatement(source, statement, newBlock, declarations);
 }
