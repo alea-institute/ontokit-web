@@ -647,6 +647,49 @@ describe("formatSyncTime", () => {
       expect(document.activeElement).toBe(trigger());
     });
 
+    it("ArrowDown on the trigger opens the menu on the current branch", async () => {
+      const user = userEvent.setup();
+      mockBranchState = { ...mockBranchState, currentBranch: "feature/test" };
+      render(<BranchSelector canCreateBranch />);
+      screen.getByRole("button", { name: /feature\/test/ }).focus();
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(screen.getByRole("option", { name: /feature\/test/ }));
+      expect(mockSwitchBranch).not.toHaveBeenCalled();
+    });
+
+    it("arrow keys, Home, and End move through the menu and stop at its ends", async () => {
+      const user = userEvent.setup();
+      render(<BranchSelector canCreateBranch />);
+      const trigger = screen.getByRole("button", { name: /main/ });
+      trigger.focus();
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(trigger);
+      await user.keyboard("{ArrowDown}");
+      const create = screen.getByRole("button", { name: "Create new branch" });
+      const [main, feature] = screen.getAllByRole("option");
+      expect(document.activeElement).toBe(main);
+      for (const [key, item] of [["ArrowDown", feature], ["ArrowDown", feature], ["ArrowUp", main], ["ArrowUp", create], ["ArrowUp", create], ["End", feature], ["Home", create]] as const) {
+        await user.keyboard(`{${key}}`);
+        expect(document.activeElement).toBe(item);
+      }
+      await user.keyboard("{End}{Enter}");
+      expect(mockSwitchBranch).toHaveBeenCalledExactlyOnceWith("feature/test");
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+    });
+
+    it("arrow keys leave a row's delete button for the next row, and stay with the text in the new-branch box", async () => {
+      const user = userEvent.setup();
+      render(<BranchSelector canCreateBranch />);
+      await user.click(screen.getByRole("button", { name: /main/ }));
+      screen.getByRole("button", { name: "Delete branch feature/test" }).focus();
+      await user.keyboard("{ArrowUp}");
+      expect(document.activeElement).toBe(screen.getAllByRole("option")[0]);
+      await user.click(screen.getByRole("button", { name: "Create new branch" }));
+      const box = screen.getByRole("textbox", { name: "New branch name" });
+      await user.type(box, "draft{ArrowDown}{Home}");
+      expect(document.activeElement).toBe(box);
+    });
+
     it("Escape in the new-branch box leaves the menu open, on the button that opened the box", async () => {
       const user = userEvent.setup();
       render(<BranchSelector canCreateBranch />);

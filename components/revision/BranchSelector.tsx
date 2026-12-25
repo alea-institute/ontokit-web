@@ -81,6 +81,41 @@ export function BranchSelector({
   const [refocusCreate, setRefocusCreate] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [focusRowOnOpen, setFocusRowOnOpen] = useState(false);
+
+  /** The current branch's row, or the first row when the list does not name it. */
+  const focusCurrentRow = () => {
+    const rows = menuRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [];
+    ([...rows].find((row) => row.getAttribute("aria-selected") === "true") ?? rows[0])?.focus();
+  };
+
+  useEffect(() => {
+    if (isOpen && focusRowOnOpen) focusCurrentRow();
+  }, [isOpen, focusRowOnOpen]);
+
+  const handleTriggerKey = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" || readOnly || lockedReason) return;
+    e.preventDefault();
+    if (isOpen) focusCurrentRow();
+    else {
+      setFocusRowOnOpen(true);
+      setIsOpen(true);
+    }
+  };
+
+  // Arrow keys walk "Create new branch" and the rows. Tab still reaches each row's delete button.
+  const handleMenuKey = (e: React.KeyboardEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.tagName === "INPUT") return;
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[data-branch-menu-item]") ?? [])];
+    const at = items.findIndex((item) => item.contains(target));
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    items[Math.min(Math.max(next, 0), items.length - 1)]?.focus();
+  };
+
   const closeMenu = () => {
     setIsOpen(false);
     setRefocusCreate(false);
@@ -203,7 +238,12 @@ export function BranchSelector({
           isFeatureBranch && "border-amber-500 text-amber-600 dark:text-amber-400",
           lockedReason && "cursor-not-allowed opacity-70"
         )}
-        onClick={() => !readOnly && !lockedReason && setIsOpen(!isOpen)}
+        onClick={() => {
+          if (readOnly || lockedReason) return;
+          setFocusRowOnOpen(false);
+          setIsOpen(!isOpen);
+        }}
+        onKeyDown={handleTriggerKey}
         disabled={isLoading || readOnly}
         aria-disabled={lockedReason ? true : undefined}
         aria-describedby={lockedReason ? lockId : undefined}
@@ -264,7 +304,7 @@ export function BranchSelector({
           />
 
           {/* Menu */}
-          <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-800">
+          <div ref={menuRef} onKeyDown={handleMenuKey} className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-800">
             {/* Error message */}
             {error && (
               <div role="alert" className="flex items-center gap-2 border-b border-slate-200 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-slate-700 dark:bg-red-900/20 dark:text-red-400">
@@ -308,6 +348,7 @@ export function BranchSelector({
               </div>
             ) : (
               <button
+                data-branch-menu-item
                 className="flex w-full items-center gap-2 border-b border-slate-200 px-3 py-2 text-left text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700"
                 onClick={() => setIsCreating(true)}
                 autoFocus={refocusCreate}
@@ -335,6 +376,7 @@ export function BranchSelector({
                       handleSwitchBranch(branch.name);
                     }
                   }}
+                  data-branch-menu-item
                   role="option"
                   aria-selected={branch.name === currentBranch}
                   tabIndex={0}
