@@ -1,6 +1,6 @@
 "use client";
 
-import { ApiError } from "@/lib/api/client";
+import { ApiError, isAccessRefused } from "@/lib/api/client";
 import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { useParams } from "next/navigation";
@@ -17,38 +17,48 @@ export default function PullRequestDetailPage() {
   const projectId = params.id as string;
   const prNumber = parseInt(params.prNumber as string, 10);
 
-  const [project, setProject] = useState<Project | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // What loaded, and for whom. A refreshed session gives the same reader a new
+  // token and must not unmount the review they are writing; a different reader,
+  // or none, starts over from the first render.
+  const accessToken = session?.accessToken;
+  const reader = accessToken ? session.user?.id ?? "signed-in" : "anonymous";
+  const scope = `${reader} ${projectId}`;
+  const [loaded, setLoaded] = useState<{ scope: string; project: Project | null; error: string | null } | null>(null);
+  const current = loaded?.scope === scope ? loaded : null;
+  const project = current?.project;
 
   useEffect(() => {
-    // Loading starts true and stays off once the project is here: a refreshed
-    // session must not unmount the pull request and the review being written.
-    const fetchProject = async () => {
-      setError(null);
+    if (status === "loading" || !projectId) return;
+    let superseded = false;
 
+    const fetchProject = async () => {
       try {
-        const data = await projectApi.get(projectId, session?.accessToken);
-        setProject(data);
+        const data = await projectApi.get(projectId, accessToken);
+        if (!superseded) setLoaded({ scope, project: data, error: null });
       } catch (err) {
+        if (superseded) return;
+        let message: string;
         if (err instanceof ApiError && err.status === 403) {
-          setError("You don't have access to this project");
+          message = "You don't have access to this project";
         } else if (err instanceof ApiError && err.status === 404) {
-          setError("Project not found");
+          message = "Project not found";
         } else {
-          setError(err instanceof Error ? err.message : "Failed to load project");
+          message = err instanceof Error ? err.message : "Failed to load project";
         }
-      } finally {
-        setIsLoading(false);
+        // A passing failure leaves the page alone; a refusal clears it.
+        setLoaded((previous) => (
+          previous?.scope === scope && previous.project && !isAccessRefused(err)
+            ? previous
+            : { scope, project: null, error: message }
+        ));
       }
     };
 
-    if (status !== "loading" && projectId) {
-      fetchProject();
-    }
-  }, [projectId, session?.accessToken, status]);
+    void fetchProject();
+    return () => { superseded = true; };
+  }, [projectId, accessToken, scope, status]);
 
-  if (isLoading || status === "loading") {
+  if (!current || status === "loading") {
     return (
       <>
         <Header />
@@ -77,7 +87,7 @@ export default function PullRequestDetailPage() {
 
             <div className="rounded-lg border border-red-200 bg-red-50 p-8 text-center dark:border-red-900/50 dark:bg-red-900/20">
               <h2 className="text-xl font-semibold text-red-700 dark:text-red-400">
-                {error || "Project not found"}
+                {current.error || "Project not found"}
               </h2>
               <Link href="/" className="mt-4 inline-block">
                 <Button variant="outline">Back to Projects</Button>
@@ -110,7 +120,7 @@ export default function PullRequestDetailPage() {
             <PRDetail
               projectId={projectId}
               prNumber={prNumber}
-              accessToken={session?.accessToken}
+              accessToken={accessToken}
               userRole={project.user_role}
               currentUserId={session?.user?.id}
             />

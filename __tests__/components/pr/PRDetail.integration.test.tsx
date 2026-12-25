@@ -199,6 +199,90 @@ describe("PRDetail real API and child integration", () => {
     expect(body.value).toBe("Half a thought");
   });
 
+  describe("clears content when the session or access changes", () => {
+    const loads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/7")).length;
+    const detail = (props: { accessToken?: string; currentUserId?: string }) =>
+      <PRDetail projectId="project" prNumber={7} {...props} />;
+    async function mountRead() {
+      comments = [{ ...comment }];
+      const view = mount();
+      await screen.findByText("Original comment");
+      fireEvent.change(screen.getByPlaceholderText("Leave a comment..."), { target: { value: "Half a thought" } });
+      return view;
+    }
+    const expectCleared = () => {
+      expect(screen.queryByText("Review ontology")).toBeNull();
+      expect(screen.queryByText("Original comment")).toBeNull();
+      expect(screen.queryByDisplayValue("Half a thought")).toBeNull();
+    };
+
+    it.each([
+      ["signing out", {}],
+      ["signing in as someone else", { accessToken: "other-token", currentUserId: "other" }],
+    ])("on %s, before the next answer arrives", async (_name, props) => {
+      const view = await mountRead();
+      let answer!: (value: Response) => void;
+      handler = path => path.endsWith("/7") ? new Promise(resolve => { answer = resolve; }) : undefined;
+      view.rerender(detail(props));
+      expectCleared();
+      comments = [];
+      await act(async () => answer(json({ ...current, title: "What the new reader may see" })));
+      expect(await screen.findByText("What the new reader may see")).toBeDefined();
+      expectCleared();
+    });
+
+    it.each([401, 403, 404])("on a %s answer for the pull request", async status => {
+      const view = await mountRead();
+      handler = path => path.endsWith("/7") ? json({ detail: "Refused" }, status) : undefined;
+      view.rerender(detail({ accessToken: "refreshed-token", currentUserId: "author" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("Refused");
+      expectCleared();
+      // Access that comes back brings the page back.
+      handler = () => undefined;
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByText("Original comment")).toBeDefined();
+    });
+
+    it.each([401, 403, 404])("on a %s answer for the comments, which leave the rest in place", async status => {
+      const view = await mountRead();
+      handler = path => path.endsWith("/comments") ? json({ detail: "Refused" }, status) : undefined;
+      view.rerender(detail({ accessToken: "refreshed-token", currentUserId: "author" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("Reviews and comments could not load.");
+      expect(screen.queryByText("Original comment")).toBeNull();
+      expect(screen.getByText("Review ontology")).toBeDefined();
+    });
+
+    it("on a refusal while waiting for the GitHub mirror", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      current = { ...current, github_sync_status: "pending", github_sync_last_attempted_at: new Date().toISOString() };
+      await mountRead();
+      handler = path => path.endsWith("/7") ? json({ detail: "Refused" }, 403) : undefined;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect((await screen.findByRole("alert")).textContent).toContain("Refused");
+      expectCleared();
+    });
+
+    it("but not on another failure, nor on an old token's refusal that arrives late", async () => {
+      const view = await mountRead();
+      handler = path => path.endsWith("/7") ? json({ detail: "Try later" }, 422) : undefined;
+      view.rerender(detail({ accessToken: "second-token", currentUserId: "author" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("Try later");
+      expect(screen.getByText("Original comment")).toBeDefined();
+
+      let refuse!: (value: Response) => void;
+      handler = path => path.endsWith("/7") ? new Promise(resolve => { refuse = resolve; }) : undefined;
+      view.rerender(detail({ accessToken: "third-token", currentUserId: "author" }));
+      const before = loads();
+      handler = () => undefined;
+      view.rerender(detail({ accessToken: "fourth-token", currentUserId: "author" }));
+      await waitFor(() => expect(loads()).toBe(before + 1));
+      await act(async () => refuse(json({ detail: "Refused" }, 401)));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText("Original comment")).toBeDefined();
+      expect(screen.getByDisplayValue("Half a thought")).toBeDefined();
+    });
+  });
+
   it("renders mirror retry errors and replaces them with a successful receipt", async () => {
     current.github_sync_status = "failed";
     let attempts = 0;

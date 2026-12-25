@@ -13,7 +13,7 @@ import {
 import { PRActions } from "./PRActions";
 import { PRCommentThread } from "./PRCommentThread";
 import { Button } from "@/components/ui/button";
-import { getApiErrorMessage } from "@/lib/api/client";
+import { getApiErrorMessage, isAccessRefused } from "@/lib/api/client";
 import type { ProjectRole } from "@/lib/api/projects";
 import { cn } from "@/lib/utils";
 import {
@@ -66,7 +66,16 @@ interface PRDetailProps {
   className?: string;
 }
 
-export function PRDetail({
+/**
+ * One pull request, as one reader sees it. Signing out, or signing in as someone
+ * else, starts over with nothing on screen; a refreshed token changes nothing.
+ */
+export function PRDetail(props: PRDetailProps) {
+  const reader = props.accessToken ? props.currentUserId ?? "signed-in" : "anonymous";
+  return <PRDetailForReader key={`${reader} ${props.projectId} ${props.prNumber}`} {...props} />;
+}
+
+function PRDetailForReader({
   projectId,
   prNumber,
   accessToken,
@@ -98,34 +107,77 @@ export function PRDetail({
   const [githubRetryError, setGitHubRetryError] = useState<string | null>(null);
   const [timedOutGitHubAttempt, setTimedOutGitHubAttempt] = useState<string | null>(null);
 
+  // The latest request for each part. An answer to an earlier one, such as an
+  // old token's refusal that arrives after the refresh, no longer counts.
+  const latestRequest = useRef({ pr: 0, conversation: 0, commits: 0, diff: 0 });
+  const startRequest = useCallback((part: keyof typeof latestRequest.current) => {
+    const id = ++latestRequest.current[part];
+    return () => latestRequest.current[part] === id;
+  }, []);
+
   const loadConversation = useCallback(async () => {
-    const [reviewsData, commentsData] = await Promise.all([
-      pullRequestsApi.listReviews(projectId, prNumber, accessToken),
-      pullRequestsApi.listComments(projectId, prNumber, accessToken),
-    ]);
-    setReviews(reviewsData.items);
-    setComments(commentsData.items);
-    setConversationLoaded(true);
-  }, [projectId, prNumber, accessToken]);
+    const isCurrent = startRequest("conversation");
+    try {
+      const [reviewsData, commentsData] = await Promise.all([
+        pullRequestsApi.listReviews(projectId, prNumber, accessToken),
+        pullRequestsApi.listComments(projectId, prNumber, accessToken),
+      ]);
+      if (!isCurrent()) return;
+      setReviews(reviewsData.items);
+      setComments(commentsData.items);
+      setConversationLoaded(true);
+    } catch (err) {
+      if (!isCurrent()) return;
+      if (isAccessRefused(err)) {
+        setReviews([]);
+        setComments([]);
+        setConversationLoaded(false);
+      }
+      throw err;
+    }
+  }, [projectId, prNumber, accessToken, startRequest]);
 
   // Set once the pull request is on screen. Later loads, such as the one a
   // refreshed session starts, must not blank the page: a half-written review or
   // comment lives below it.
   const hasLoadedRef = useRef(false);
 
+  // The server no longer lets this reader see the pull request, so nothing that
+  // came with it stays: not here, and not in a tab that is out of view.
+  const clearRefused = useCallback((message: string) => {
+    for (const part of ["pr", "conversation", "commits", "diff"] as const) startRequest(part);
+    hasLoadedRef.current = false;
+    setPR(null);
+    setReviews([]);
+    setComments([]);
+    setConversationLoaded(false);
+    setCommits([]);
+    setFileChanges([]);
+    setDiffStats(null);
+    setIsLoadingCommits(false);
+    setIsLoadingDiff(false);
+    setIsLoading(false);
+    setError(message);
+  }, [startRequest]);
+
   const loadPR = useCallback(async () => {
     if (!projectId || !prNumber) return;
 
+    const isCurrent = startRequest("pr");
     if (!hasLoadedRef.current) setIsLoading(true);
     setError(null);
     setRefreshError(null);
 
     try {
-      setPR(await pullRequestsApi.get(projectId, prNumber, accessToken));
+      const data = await pullRequestsApi.get(projectId, prNumber, accessToken);
+      if (!isCurrent()) return;
+      setPR(data);
       hasLoadedRef.current = true;
     } catch (err) {
+      if (!isCurrent()) return;
       const message = getApiErrorMessage(err, "Failed to load pull request");
-      if (hasLoadedRef.current) setRefreshError(message);
+      if (isAccessRefused(err)) clearRefused(message);
+      else if (hasLoadedRef.current) setRefreshError(message);
       else setError(message);
       setIsLoading(false);
       return;
@@ -134,12 +186,13 @@ export function PRDetail({
     try {
       await loadConversation();
     } catch (err) {
+      if (!isCurrent()) return;
       console.error("Failed to load reviews and comments:", err);
       setRefreshError("Reviews and comments could not load.");
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) setIsLoading(false);
     }
-  }, [projectId, prNumber, accessToken, loadConversation]);
+  }, [projectId, prNumber, accessToken, loadConversation, startRequest, clearRefused]);
 
   useEffect(() => {
     loadPR();
@@ -187,8 +240,10 @@ export function PRDetail({
           return updated;
         });
         if (updated.github_sync_status === "pending") schedulePoll();
-      } catch {
-        if (!cancelled) schedulePoll();
+      } catch (err) {
+        if (cancelled) return;
+        if (isAccessRefused(err)) clearRefused(getApiErrorMessage(err, "Failed to load pull request"));
+        else schedulePoll();
       }
     };
 
@@ -206,33 +261,38 @@ export function PRDetail({
       window.clearTimeout(staleDeadlineId);
       controller?.abort();
     };
-  }, [pr?.github_sync_status, pr?.github_sync_last_attempted_at, projectId, prNumber, accessToken]);
+  }, [pr?.github_sync_status, pr?.github_sync_last_attempted_at, projectId, prNumber, accessToken, clearRefused]);
 
   // Load commits when switching to commits tab
   const loadCommits = useCallback(async () => {
     if (!projectId || !prNumber || commits.length > 0) return;
 
+    const isCurrent = startRequest("commits");
     setIsLoadingCommits(true);
     setCommitsError(null);
     try {
       const commitsData = await pullRequestsApi.getCommits(projectId, prNumber, accessToken);
+      if (!isCurrent()) return;
       setCommits(commitsData.items);
     } catch (err) {
+      if (!isCurrent()) return;
       console.error("Failed to load commits:", err);
       setCommitsError(getApiErrorMessage(err, "Failed to load commits"));
     } finally {
-      setIsLoadingCommits(false);
+      if (isCurrent()) setIsLoadingCommits(false);
     }
-  }, [projectId, prNumber, accessToken, commits.length]);
+  }, [projectId, prNumber, accessToken, commits.length, startRequest]);
 
   // Load diff when switching to files tab
   const loadDiff = useCallback(async () => {
     if (!projectId || !prNumber || fileChanges.length > 0) return;
 
+    const isCurrent = startRequest("diff");
     setIsLoadingDiff(true);
     setDiffError(null);
     try {
       const diffData = await pullRequestsApi.getDiff(projectId, prNumber, accessToken);
+      if (!isCurrent()) return;
       setFileChanges(diffData.files);
       setDiffStats({
         additions: diffData.total_additions,
@@ -242,12 +302,13 @@ export function PRDetail({
       // Expand all files by default
       setExpandedFiles(new Set(diffData.files.map((f) => f.path)));
     } catch (err) {
+      if (!isCurrent()) return;
       console.error("Failed to load diff:", err);
       setDiffError(getApiErrorMessage(err, "Failed to load file changes"));
     } finally {
-      setIsLoadingDiff(false);
+      if (isCurrent()) setIsLoadingDiff(false);
     }
-  }, [projectId, prNumber, accessToken, fileChanges.length]);
+  }, [projectId, prNumber, accessToken, fileChanges.length, startRequest]);
 
   // Load data when tab changes
   useEffect(() => {
