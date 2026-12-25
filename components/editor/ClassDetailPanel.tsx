@@ -50,6 +50,8 @@ import { useCrossReferences } from "@/lib/hooks/useCrossReferences";
 import { useEntityHistory } from "@/lib/hooks/useEntityHistory";
 import { useSimilarEntities } from "@/lib/hooks/useSimilarEntities";
 import { useAutoSave } from "@/lib/hooks/useAutoSave";
+import { useFormRefresh } from "@/lib/hooks/useFormRefresh";
+import { draftKey, useDraftStore } from "@/lib/stores/draftStore";
 import { siblingSuggestionLockReason } from "@/components/editor/TreeNodeContextMenu";
 import { useToast } from "@/lib/context/ToastContext";
 import { AUTO_SAVE_TEACHING_TOAST } from "@/lib/editor/autoSave";
@@ -367,12 +369,7 @@ function ClassDetailContent({
   // Initialize edit state from OWLClassDetail.
   // Declared before enterEditMode / cancelEditMode so those callbacks can list
   // it in their dependency arrays without tripping a use-before-declared error.
-  const initEditState = useCallback((detail: OWLClassDetail) => {
-    setEditLabels(detail.labels.length > 0 ? detail.labels.map((l) => ({ ...l })) : [{ value: "", lang: "en" }]);
-    setEditComments(ensureTrailingEmpty(detail.comments.map((c) => ({ ...c }))));
-    setEditParentIris([...detail.parent_iris]);
-    setEditParentLabels({ ...detail.parent_labels });
-
+  const toForm = useCallback((detail: OWLClassDetail) => {
     const allAnnotations = detail.annotations || [];
     const regularAnnotations: AnnotationUpdate[] = [];
     const relationships: RelationshipGroup[] = [];
@@ -403,9 +400,43 @@ function ClassDetailContent({
       relationships.push({ property_iri: SEE_ALSO_IRI, property_label: "See Also", targets: [] });
     }
 
-    setEditAnnotations(regularAnnotations);
-    setEditRelationships(relationships);
+    return {
+      labels: detail.labels.length > 0 ? detail.labels.map((l) => ({ ...l })) : [{ value: "", lang: "en" }],
+      comments: ensureTrailingEmpty(detail.comments.map((c) => ({ ...c }))),
+      parentIris: [...detail.parent_iris],
+      parentLabels: { ...detail.parent_labels },
+      annotations: regularAnnotations,
+      relationships,
+    };
   }, [resolvedTargetLabels]);
+
+  const applyForm = useCallback((fields: Partial<ReturnType<typeof toForm>>) => {
+    if (fields.labels) setEditLabels(fields.labels);
+    if (fields.comments) setEditComments(fields.comments);
+    if (fields.parentIris) setEditParentIris(fields.parentIris);
+    if (fields.parentLabels) setEditParentLabels(fields.parentLabels);
+    if (fields.annotations) setEditAnnotations(fields.annotations);
+    if (fields.relationships) setEditRelationships(fields.relationships);
+  }, []);
+  const initEditState = useCallback((detail: OWLClassDetail) => applyForm(toForm(detail)), [applyForm, toForm]);
+
+  // Take in changes made outside this form, and keep a waiting draft in step.
+  useFormRefresh({
+    detail: classDetail,
+    isEditing,
+    form: {
+      labels: editLabels, comments: editComments, parentIris: editParentIris,
+      parentLabels: editParentLabels, annotations: editAnnotations,
+      relationships: editRelationships,
+    },
+    toForm,
+    apply: (fields) => {
+      applyForm(fields);
+      if (classIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", classIri))) {
+        requestAnimationFrame(() => triggerSave());
+      }
+    },
+  });
 
   // Enter edit mode: initialize edit state from classDetail
   const enterEditMode = useCallback(() => {
