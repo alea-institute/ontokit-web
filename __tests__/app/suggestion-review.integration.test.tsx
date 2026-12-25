@@ -179,6 +179,31 @@ describe("Suggestion review page through real project hook, API client and revie
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
+  it("tries the project again when the server could not answer", async () => {
+    // The hook waits between its own three attempts at a server failure.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      projectStatus = 422;
+      mount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      // The page waits again, and comes back to the button when the server still fails.
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      projectStatus = 200;
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      await screen.findByRole("heading", { name: "Review Suggestions" });
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("offers no second try for a project that does not exist", async () => {
+    projectStatus = 404;
+    mount();
+    await screen.findByText("Project not found");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("exposes a queue HTTP failure instead of presenting a false empty queue", async () => {
     pendingStatus = 403; mount();
     expect((await screen.findByRole("alert")).textContent).toContain("Queue unavailable");
