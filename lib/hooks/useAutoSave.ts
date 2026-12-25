@@ -7,6 +7,7 @@ import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { RELATIONSHIP_PROPERTY_IRIS } from "@/lib/ontology/annotationProperties";
 import type { SaveOrigin } from "@/lib/editor/autoSave";
+import { useOpenForm } from "@/lib/editor/openForms";
 
 export type SaveStatus = "idle" | "draft" | "saving" | "saved" | "error";
 
@@ -266,6 +267,8 @@ export function useAutoSave({
       if (flushingRef.current === scope) flushingRef.current = null;
     }
   }, [classIri, branch, projectId, canEdit, saveMode, onUpdateClass, onSuggestSave, getDraft, clearDraft]);
+
+  useOpenForm(flushToGit, classIri && branch ? draftKey(projectId, branch, classIri) : null);
 
   // Cleanup timer on unmount
   useEffect(() => {

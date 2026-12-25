@@ -188,4 +188,104 @@ describe("NotificationBell through notification API", () => {
     expect(await screen.findByText("Review update")).toBeDefined();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  describe("older notifications", () => {
+    let stored: Notification[];
+    let ignoresSkip: boolean;
+    let olderStatus: number;
+    const page = 3;
+    const note = (n: number, overrides: Partial<Notification> = {}) => item({
+      id: `n${n}`, title: `Notice ${n}`, created_at: new Date(Date.UTC(2026, 8, 1, 0, n)).toISOString(), ...overrides,
+    });
+    const titles = () => screen.queryAllByText(/^Notice \d+$/).map((row) => row.textContent);
+    const older = () => screen.queryByRole("button", { name: "Show older" });
+    const refresh = () => act(async () => { window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT)); });
+    const showOlder = () => act(async () => { fireEvent.click(older()!); });
+
+    beforeEach(() => {
+      stored = [7, 6, 5, 4, 3, 2, 1].map((n) => note(n));
+      ignoresSkip = false; olderStatus = 200;
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        if (init?.method === "POST") {
+          stored = stored.map((entry) => ({ ...entry, is_read: true }));
+          return new Response(null, { status: 204 });
+        }
+        const skip = ignoresSkip ? 0 : Number(url.searchParams.get("skip") ?? 0);
+        if (url.searchParams.has("skip") && olderStatus !== 200) return response({ detail: "Not now" }, olderStatus);
+        return response({ items: stored.slice(skip, skip + page), total: stored.length, unread_count: stored.filter((entry) => !entry.is_read).length });
+      });
+    });
+    const openList = async () => {
+      render(<NotificationBell />);
+      fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+      await screen.findByText("Notice 7");
+    };
+
+    it("reaches every notification, a page at a time", async () => {
+      await openList();
+      expect(titles()).toEqual(["Notice 7", "Notice 6", "Notice 5"]);
+      older()!.focus();
+      await showOlder();
+      expect(titles()).toHaveLength(6);
+      // Keyboard readers continue at the first one that was added.
+      expect(document.activeElement?.textContent).toContain("Notice 4");
+      await showOlder();
+      expect(titles()).toEqual([7, 6, 5, 4, 3, 2, 1].map((n) => `Notice ${n}`));
+      expect(older()).toBeNull();
+    });
+
+    it("keeps the older ones through a refresh, adds new ones once, and drops removed ones", async () => {
+      await openList(); await showOlder();
+      stored = [note(8), ...stored.filter((entry) => entry.id !== "n7")];
+      await refresh();
+      expect(titles()).toEqual([8, 6, 5, 4, 3, 2].map((n) => `Notice ${n}`));
+      await showOlder();
+      expect(titles()).toEqual([8, 6, 5, 4, 3, 2, 1].map((n) => `Notice ${n}`));
+    });
+
+    it("says when the older ones did not load, and tries again", async () => {
+      await openList(); olderStatus = 403;
+      await showOlder();
+      expect(screen.getByRole("alert").textContent).toBe("Could not load older notifications.");
+      expect(titles()).toHaveLength(3);
+      olderStatus = 200; await showOlder();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(titles()).toHaveLength(6);
+    });
+
+    it("stops offering more when a server repeats the first page", async () => {
+      await openList(); ignoresSkip = true;
+      await showOlder();
+      expect(titles()).toEqual(["Notice 7", "Notice 6", "Notice 5"]);
+      expect(older()).toBeNull();
+    });
+
+    it("does not bring back unread marks from a page asked for before everything was read", async () => {
+      stored = stored.map((entry) => ({ ...entry, is_read: false }));
+      await openList();
+      const answer = fetchMock.getMockImplementation()!;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      fetchMock.mockImplementation(async (input, init) => {
+        const result = await answer(input, init);
+        if (String(input).includes("skip=")) await gate;
+        return result;
+      });
+      await showOlder();
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Mark all as read" })); });
+      await act(async () => { release(); });
+      await showOlder();
+      expect(titles()).toHaveLength(6);
+      expect(screen.getByText("Notice 4").className).not.toContain("font-medium");
+    });
+
+    it("explains an automatic submission and opens the review queue", async () => {
+      stored = [note(7, { type: "suggestion_auto_submitted", target_url: undefined })];
+      await openList();
+      expect(older()).toBeNull();
+      await act(async () => { fireEvent.click(screen.getByText("Notice 7")); });
+      expect(boundary.push).toHaveBeenCalledWith("/projects/project-1/suggestions/review");
+    });
+  });
 });

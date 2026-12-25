@@ -10,12 +10,26 @@ import {
 export const NOTIFICATIONS_CHANGED_EVENT = "notifications:changed";
 
 const POLL_INTERVAL = 30_000; // 30 seconds
-const EMPTY_NOTIFICATIONS = { notifications: [] as Notification[], unreadCount: 0 };
+const EMPTY_NOTIFICATIONS = { notifications: [] as Notification[], unreadCount: 0, total: 0 };
+
+/** A fresh first page, followed by the older rows already loaded. */
+function withOlder(firstPage: Notification[], total: number, loaded: Notification[]): Notification[] {
+  const last = firstPage.at(-1);
+  if (!last || firstPage.length >= total) return firstPage;
+  const ids = new Set(firstPage.map((item) => item.id));
+  const oldest = Date.parse(last.created_at);
+  return [...firstPage, ...loaded.filter((item) => !ids.has(item.id) && Date.parse(item.created_at) <= oldest)];
+}
 
 export interface UseNotificationsReturn {
   notifications: Notification[];
   unreadCount: number;
   isLoading: boolean;
+  /** The server holds older notifications than those loaded. */
+  hasOlder: boolean;
+  isLoadingOlder: boolean;
+  olderFailed: boolean;
+  loadOlder: () => Promise<void>;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   refetch: () => void;
@@ -23,8 +37,13 @@ export interface UseNotificationsReturn {
 
 export function useNotifications(): UseNotificationsReturn {
   const { data: session, status } = useSession();
-  const [{ notifications, unreadCount }, setNotificationState] = useState(EMPTY_NOTIFICATIONS);
+  const [{ notifications, unreadCount, total }, setNotificationState] = useState(EMPTY_NOTIFICATIONS);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  // A server without paging repeats its first page; asking it again would never end.
+  const [olderEnded, setOlderEnded] = useState(false);
+  const olderRequestRef = useRef(0);
   const stopPollingRef = useRef(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const scopeRef = useRef(0);
@@ -35,6 +54,9 @@ export function useNotifications(): UseNotificationsReturn {
     stopPollingRef.current = false;
     setNotificationState(EMPTY_NOTIFICATIONS);
     setIsLoading(false);
+    setIsLoadingOlder(false);
+    setOlderFailed(false);
+    setOlderEnded(false);
     return () => { scopeRef.current = scope + 1; };
   }, [session?.accessToken, status]);
 
@@ -48,7 +70,12 @@ export function useNotifications(): UseNotificationsReturn {
       setIsLoading(true);
       const response = await notificationsApi.list(session.accessToken);
       if (!isCurrent()) return;
-      setNotificationState({ notifications: response.items, unreadCount: response.unread_count });
+      const total = response.total ?? response.items.length;
+      setNotificationState((prev) => ({
+        notifications: withOlder(response.items, total, prev.notifications),
+        unreadCount: response.unread_count,
+        total,
+      }));
     } catch (err) {
       if (!isCurrent()) return;
       // Stop polling on 401 (expired session)
@@ -59,6 +86,29 @@ export function useNotifications(): UseNotificationsReturn {
       if (isCurrent()) setIsLoading(false);
     }
   }, [session?.accessToken, status]);
+
+  const loadOlder = useCallback(async () => {
+    if (!session?.accessToken) return;
+    const scope = scopeRef.current;
+    const request = ++olderRequestRef.current;
+    const isCurrent = () => scope === scopeRef.current && request === olderRequestRef.current;
+    const known = new Set(notifications.map((item) => item.id));
+    setIsLoadingOlder(true);
+    setOlderFailed(false);
+    try {
+      const response = await notificationsApi.list(session.accessToken, undefined, notifications.length);
+      if (!isCurrent()) return;
+      if (response.items.every((item) => known.has(item.id))) setOlderEnded(true);
+      setNotificationState((prev) => {
+        const shown = new Set(prev.notifications.map((item) => item.id));
+        return { ...prev, notifications: [...prev.notifications, ...response.items.filter((item) => !shown.has(item.id))] };
+      });
+    } catch {
+      if (isCurrent()) setOlderFailed(true);
+    } finally {
+      if (isCurrent()) setIsLoadingOlder(false);
+    }
+  }, [session?.accessToken, notifications]);
 
   // Initial fetch + polling
   useEffect(() => {
@@ -91,6 +141,7 @@ export function useNotifications(): UseNotificationsReturn {
             item.id === id ? { ...item, is_read: true } : item,
           ),
           unreadCount: Math.max(0, prev.unreadCount - 1),
+          total: prev.total,
         };
       });
       // Starting a fresh list supersedes requests made before the read succeeded.
@@ -109,7 +160,11 @@ export function useNotifications(): UseNotificationsReturn {
       setNotificationState((prev) => ({
         notifications: prev.notifications.map((item) => ({ ...item, is_read: true })),
         unreadCount: 0,
+        total: prev.total,
       }));
+      // An older page asked for before this would still show its rows as unread.
+      olderRequestRef.current += 1;
+      setIsLoadingOlder(false);
       void fetchNotifications();
     } catch {
       // Silently fail
@@ -120,6 +175,10 @@ export function useNotifications(): UseNotificationsReturn {
     notifications,
     unreadCount,
     isLoading,
+    hasOlder: !olderEnded && notifications.length < total,
+    isLoadingOlder,
+    olderFailed,
+    loadOlder,
     markAsRead,
     markAllAsRead,
     refetch: fetchNotifications,
