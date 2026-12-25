@@ -36,7 +36,7 @@ import { DraggableTreeWrapper } from "@/components/editor/shared/DraggableTreeWr
 import { useInvalidateChangedEntitiesAfterSave } from "@/lib/hooks/useChangedEntities";
 import { useTreeSearch } from "@/lib/hooks/useTreeSearch";
 import { useFilteredTree } from "@/lib/hooks/useFilteredTree";
-import { useTreeDragDrop, type DragMode } from "@/lib/hooks/useTreeDragDrop";
+import { useTreeDragDrop, type ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
 import { useToast } from "@/lib/context/ToastContext";
 import { PendingSuggestionBadge } from "@/components/editor/PendingSuggestionBadge";
 import { useAutoSuggestNavigation } from "@/lib/hooks/useAutoSuggestNavigation";
@@ -88,6 +88,8 @@ export interface DeveloperEditorLayoutProps {
   projectId: string;
   accessToken?: string;
   activeBranch?: string;
+  /** The branch to load class details from, when it differs from the active one. */
+  classSourceBranch?: string;
   canEdit: boolean;
   canSuggest?: boolean;
   /** Trust-ladder state for entity minting (R8). Absent = ladder not applicable. */
@@ -148,7 +150,7 @@ export interface DeveloperEditorLayoutProps {
   onUpdateIndividual?: (individualIri: string, data: TurtleIndividualUpdateData) => Promise<void>;
 
   // Drag-and-drop reparenting
-  onReparentClass?: (classIri: string, oldParentIris: string[], newParentIris: string[], mode: DragMode) => Promise<void>;
+  onReparentClass?: ReparentHandler;
   reparentOptimistic?: (iri: string, oldParentIri: string | null, newParentIri: string | null) => { previousNodes: ClassTreeNode[] };
   rollbackReparent?: (snapshot: { previousNodes: ClassTreeNode[] }) => void;
 
@@ -178,6 +180,7 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
     projectId,
     accessToken,
     activeBranch,
+    classSourceBranch,
     canEdit,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     canSuggest = false,
@@ -290,12 +293,7 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
   const treeLabelHintsRecord = useMemo(() => Object.fromEntries(treeLabelHints), [treeLabelHints]);
 
   // Drag-and-drop reparenting
-  const handleDndReparent = useCallback(async (
-    classIri: string,
-    oldParentIris: string[],
-    newParentIris: string[],
-    mode: DragMode,
-  ) => {
+  const handleDndReparent = useCallback<ReparentHandler>(async (classIri, oldParentIris, newParentIris, mode, ...restore) => {
     if (!onReparentClass || !reparentOptimistic || !rollbackReparent) return;
 
     const oldTreeParent = oldParentIris[0] || null;
@@ -303,7 +301,7 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
     const snapshot = reparentOptimistic(classIri, oldTreeParent, newTreeParent);
 
     try {
-      await onReparentClass(classIri, oldParentIris, newParentIris, mode);
+      return await onReparentClass(classIri, oldParentIris, newParentIris, mode, ...restore);
     } catch (err) {
       rollbackReparent(snapshot);
       toast.error(
@@ -545,6 +543,7 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
       classIri={selectedIri}
       accessToken={accessToken}
       branch={classDetailBranch}
+      detailBranch={classSourceBranch}
       onNavigateToClass={(iri) => navigateToNode(iri)}
       onNavigateToSource={handleNavigateToSource}
       onCopyIri={onCopyIri}
@@ -840,7 +839,9 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
                 classDetail
               ) : activeTab === "properties" ? (
                 <PropertyDetailPanel
-                  key={selectedPropertyIri ?? "no-property"}
+                  // The selection outlives a branch switch; the edit fields must not,
+                  // or a save would write the old branch's values to the new one.
+                  key={`${activeBranch ?? ""}|${selectedPropertyIri ?? "no-property"}`}
                   projectId={projectId}
                   propertyIri={selectedPropertyIri}
                   sourceContent={sourceContent || ""}
@@ -868,7 +869,7 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
                 />
               ) : (
                 <IndividualDetailPanel
-                  key={selectedIndividualIri ?? "no-individual"}
+                  key={`${activeBranch ?? ""}|${selectedIndividualIri ?? "no-individual"}`}
                   projectId={projectId}
                   individualIri={selectedIndividualIri}
                   sourceContent={sourceContent || ""}

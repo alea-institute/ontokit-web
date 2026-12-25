@@ -56,6 +56,14 @@ describe("AnnotationRow", () => {
     vi.clearAllMocks();
   });
 
+  it("names a typed value's datatype in place of the language it cannot have", () => {
+    const { rerender } = render(<AnnotationRow {...defaultProps} lang="" datatype="http://www.w3.org/2001/XMLSchema#date" />);
+    expect(screen.getByTitle("http://www.w3.org/2001/XMLSchema#date").textContent).toBe("Datatype: date");
+    expect(screen.queryByTestId("lang-picker")).toBeNull();
+    rerender(<AnnotationRow {...defaultProps} />);
+    expect(screen.getByTestId("lang-picker")).toBeTruthy();
+  });
+
   it("renders with a text input for short values", () => {
     render(<AnnotationRow {...defaultProps} />);
     const input = screen.getByLabelText("Label value") as HTMLInputElement;

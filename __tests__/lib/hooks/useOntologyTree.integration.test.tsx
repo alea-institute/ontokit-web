@@ -40,6 +40,129 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("ontology tree through the real API client", () => {
+  it("keeps the open class and expanded branches when a session refresh replaces the token", async () => {
+    const { result, rerender } = renderHook(
+      ({ accessToken }) => useOntologyTree({ projectId: "project", accessToken, branchKey: "main" }),
+      { initialProps: { accessToken: "first-token" as string | undefined } },
+    );
+    await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+    await act(async () => { await result.current.navigateToNode(leaf); });
+    const nodes = result.current.nodes;
+    transport.mockClear();
+
+    rerender({ accessToken: "refreshed-token" });
+    expect(result.current.selectedIri).toBe(leaf);
+    expect(result.current.nodes).toBe(nodes);
+    expect(transport).not.toHaveBeenCalled();
+
+    // Later requests carry the new token.
+    await act(async () => { await result.current.expandNode(sibling); });
+    expect(new Headers(transport.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer refreshed-token");
+
+    // Signing out is a change of reader, so the tree starts over.
+    rerender({ accessToken: undefined });
+    await waitFor(() => expect(result.current.selectedIri).toBeNull());
+  });
+
+  it("reloads a tree that an expired token was refused once a new token arrives", async () => {
+    transport.mockImplementationOnce(async () => new Response("Token expired", { status: 401 }));
+    const { result, rerender } = renderHook(
+      ({ accessToken }) => useOntologyTree({ projectId: "project", accessToken, branchKey: "main" }),
+      { initialProps: { accessToken: "expired-token" } },
+    );
+    await waitFor(() => expect(result.current.error).toBe("Token expired"));
+    rerender({ accessToken: "refreshed-token" });
+    await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+    expect(result.current.error).toBeNull();
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  describe("a refusal of the old token that arrives after the new one", () => {
+    const tokenOf = (call: Parameters<typeof fetch>) => new Headers(call[1]?.headers).get("Authorization");
+    function mountPending(accessToken = "old-token") {
+      let refuse!: () => void;
+      const pending = new Promise<Response>(resolve => {
+        refuse = () => resolve(new Response("Token expired", { status: 401 }));
+      });
+      const hook = renderHook(
+        ({ accessToken, userId }: { accessToken?: string; userId?: string }) =>
+          useOntologyTree({ projectId: "project", accessToken, userId, branchKey: "main" }),
+        { initialProps: { accessToken, userId: "reader" } as { accessToken?: string; userId?: string } },
+      );
+      return { ...hook, pending, refuse };
+    }
+
+    it("loads the tree with the new token", async () => {
+      let refuse!: () => void;
+      transport.mockImplementationOnce(() => new Promise(resolve => {
+        refuse = () => resolve(new Response("Token expired", { status: 401 }));
+      }));
+      const { result, rerender } = mountPending();
+      rerender({ accessToken: "new-token", userId: "reader" });
+      expect(transport).toHaveBeenCalledTimes(1);
+      await act(async () => refuse());
+      await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+      expect(result.current.error).toBeNull();
+      expect(result.current.isLoading).toBe(false);
+      expect(transport.mock.calls.map(tokenOf)).toEqual(["Bearer old-token", "Bearer new-token"]);
+    });
+
+    it("shows the error, once, when the new token is refused too", async () => {
+      let refuse!: () => void;
+      transport.mockImplementationOnce(() => new Promise(resolve => {
+        refuse = () => resolve(new Response("Token expired", { status: 401 }));
+      }));
+      const { result, rerender } = mountPending();
+      rerender({ accessToken: "new-token", userId: "reader" });
+      transport.mockImplementation(async () => new Response("No access", { status: 403 }));
+      await act(async () => refuse());
+      await waitFor(() => expect(result.current.error).toBe("No access"));
+      expect(result.current.isLoading).toBe(false);
+      expect(transport).toHaveBeenCalledTimes(2);
+    });
+
+    it("finishes opening a branch with the new token", async () => {
+      const { result, rerender, pending, refuse } = mountPending();
+      await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+      transport.mockImplementationOnce(() => pending);
+      let expanding!: Promise<void>;
+      act(() => { expanding = result.current.expandNode(root); });
+      rerender({ accessToken: "new-token", userId: "reader" });
+      await act(async () => { refuse(); await expanding; });
+      expect(result.current.nodes[0].isExpanded).toBe(true);
+      expect(result.current.nodes[0].children.map(n => n.iri)).toEqual([child]);
+    });
+
+    it("is not retried after signing out", async () => {
+      const { result, rerender, pending, refuse } = mountPending();
+      await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+      transport.mockImplementationOnce(() => pending);
+      act(() => { void result.current.expandNode(root); });
+      rerender({});
+      await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+      transport.mockClear();
+      await act(async () => refuse());
+      expect(transport).not.toHaveBeenCalled();
+      expect(result.current.nodes[0].isExpanded).toBe(false);
+    });
+  });
+
+  it("starts over when someone else signs in, even though a token was present throughout", async () => {
+    const { result, rerender } = renderHook(
+      ({ accessToken, userId }) => useOntologyTree({ projectId: "project", accessToken, userId, branchKey: "main" }),
+      { initialProps: { accessToken: "first-token", userId: "first" } },
+    );
+    await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+    await act(async () => { await result.current.navigateToNode(leaf); });
+    transport.mockClear();
+    transport.mockImplementation(async () => response([node(sibling)], 1));
+    rerender({ accessToken: "second-token", userId: "second" });
+    expect(result.current.nodes).toEqual([]);
+    expect(result.current.selectedIri).toBeNull();
+    await waitFor(() => expect(result.current.nodes.map(n => n.iri)).toEqual([sibling]));
+    expect(new Headers(transport.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer second-token");
+  });
+
   it('preserves a newer selection when an older navigation completes', async () => {
     const { result } = await loadedTree();
     let finish!: (value: Response) => void;

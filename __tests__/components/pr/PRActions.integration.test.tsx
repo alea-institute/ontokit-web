@@ -28,6 +28,39 @@ function mount(list: Response, rejectDelete = false) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+describe("a write that succeeds before its refresh fails", () => {
+  const open: PullRequest = { ...pr, status: "open", can_merge: true };
+  function mountOpen(writePath: string) {
+    const onUpdate = vi.fn();
+    const onReviewSubmitted = vi.fn();
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input));
+      if (init?.method === "POST" && pathname.endsWith(writePath)) return json({ success: true });
+      return json({ detail: "Service unavailable" }, 403);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<PRActions projectId="project" pr={open} accessToken="test-token" userRole="owner" onUpdate={onUpdate} onReviewSubmitted={onReviewSubmitted} />);
+    return { onUpdate, onReviewSubmitted };
+  }
+
+  it("shows a completed merge as merged and closes the dialog", async () => {
+    const { onUpdate } = mountOpen("/merge");
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ pr_number: 7, status: "merged" }));
+  });
+
+  it("says a submitted review went in and clears its form", async () => {
+    const { onReviewSubmitted } = mountOpen("/reviews");
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Your review was submitted.");
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(onReviewSubmitted).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("merged PR actions through the real branch API and confirmation dialog", () => {
   it("deletes the listed source branch only after confirmation and preserves the editor destination", async () => {
     const fetcher = mount(json({ items: [{ name: "main" }, { name: pr.source_branch }] }));

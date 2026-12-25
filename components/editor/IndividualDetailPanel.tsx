@@ -23,7 +23,9 @@ import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import { cn, getLocalName } from "@/lib/utils";
 import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
+import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
+import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
 import { RelationshipSection, type RelationshipGroup, type RelationshipTarget } from "@/components/editor/standard/RelationshipSection";
@@ -42,7 +44,7 @@ import { draftKey, useDraftStore, type IndividualDraftEntry } from "@/lib/stores
 import { useFormRefresh } from "@/lib/hooks/useFormRefresh";
 import { useIriLabels } from "@/lib/hooks/useIriLabels";
 
-function ensureTrailingEmpty(arr: LocalizedString[]): LocalizedString[] {
+function ensureTrailingEmpty<T extends LocalizedString>(arr: T[]): (T | LocalizedString)[] {
   if (arr.length === 0 || arr[arr.length - 1].value.trim() !== "") {
     return [...arr, { value: "", lang: "en" }];
   }
@@ -183,9 +185,7 @@ function IndividualDetailContent({
       const draft = buildDraftEntry();
       if (!draft) return;
 
-      const cleanAnnotations = draft.annotations
-        .map((a) => ({ ...a, values: a.values.filter((v) => v.value.trim()) }))
-        .filter((a) => a.values.length > 0);
+      const cleanAnnotations = annotationsToSave(draft.annotations, detail?.annotations);
 
       const relationshipAnnotations: AnnotationUpdate[] = draft.relationships
         // Built-in relationships are written only through their dedicated arrays.
@@ -761,7 +761,7 @@ function IndividualDetailContent({
                 {editAnnotations.map((ann) => (
                   <div key={ann.property_iri} className="space-y-2">
                     {ann.values.map((v, vi) => (
-                      <AnnotationRow key={`${ann.property_iri}-${vi}`} propertyIri={ann.property_iri} value={v.value} lang={v.lang}
+                      <AnnotationRow key={`${ann.property_iri}-${vi}`} propertyIri={ann.property_iri} value={v.value} lang={v.lang} datatype={v.datatype}
                         onValueChange={(val) => updateAnnotationValue(ann.property_iri, vi, "value", val)}
                         onLangChange={(lang) => updateAnnotationValue(ann.property_iri, vi, "lang", lang)}
                         onRemove={ann.values.filter((x) => x.value.trim()).length > 0 && vi < ann.values.length - 1 ? () => removeAnnotationValue(ann.property_iri, vi) : undefined}
@@ -812,6 +812,7 @@ function IndividualDetailContent({
                         <div className="min-w-0 flex-1 flex items-center gap-2">
                           {v.lang && <LanguageFlag lang={v.lang} />}
                           <span className="text-sm text-slate-700 dark:text-slate-300">{v.value}</span>
+                          {v.datatype && <DatatypeTag datatype={v.datatype} />}
                         </div>
                       </div>
                     );

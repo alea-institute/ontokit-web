@@ -2,12 +2,15 @@
 
 import { Trash2 } from "lucide-react";
 import { getAnnotationPropertyInfo } from "@/lib/ontology/annotationProperties";
+import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
 
 interface AnnotationRowProps {
   propertyIri: string;
   value: string;
   lang: string;
+  /** Datatype IRI of a typed literal; shown in place of the language, which it excludes */
+  datatype?: string;
   onValueChange: (value: string) => void;
   onLangChange: (lang: string) => void;
   onRemove?: () => void;
@@ -23,6 +26,7 @@ export function AnnotationRow({
   propertyIri,
   value,
   lang,
+  datatype,
   onValueChange,
   onLangChange,
   onRemove,
@@ -64,13 +68,17 @@ export function AnnotationRow({
           className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
         />
       )}
-      <LanguagePicker
-        value={lang}
-        onChange={(code) => {
-          onLangChange(code);
-          onBlur?.();
-        }}
-      />
+      {datatype ? (
+        <span className="mt-1.5 flex"><DatatypeTag datatype={datatype} /></span>
+      ) : (
+        <LanguagePicker
+          value={lang}
+          onChange={(code) => {
+            onLangChange(code);
+            onBlur?.();
+          }}
+        />
+      )}
       {onRemove ? (
         <button
           onClick={onRemove}
