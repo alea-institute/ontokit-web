@@ -51,7 +51,7 @@ import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
-import { describesEntity, isUsableIri, iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
+import { describesEntity, isUsableIri, parseDeclarations } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
   numericAfter,
@@ -525,25 +525,14 @@ export default function EditorPage() {
     if (iriPatternDetectedRef.current || sourceIriIndex.size === 0 || !sourceContent) return;
     iriPatternDetectedRef.current = true;
 
-    const internalNamespaces = new Set<string>();
-    const prefixMap = new Map<string, string>();
+    const { prefixes, base } = parseDeclarations(sourceContent);
+    const prefixMap = new Map(Object.entries(prefixes));
     const externalNamespaces = new Set(commonPrefixes.map((p) => p.namespace));
-
-    for (const { text: line, inLiteral } of iterateCodeLines(sourceContent)) {
-      if (inLiteral) continue;
-      const base = matchBaseDeclaration(line);
-      if (base) {
-        internalNamespaces.add(base);
-      }
-      const declaration = matchPrefixDeclaration(line);
-      if (declaration) {
-        const { prefix: pfx, namespace: ns } = declaration;
-        prefixMap.set(pfx, ns);
-        if (!externalNamespaces.has(ns)) {
-          internalNamespaces.add(ns);
-        }
-      }
-    }
+    const ownNamespaces = [...prefixMap.values()].filter((ns) => !externalNamespaces.has(ns));
+    // The base leads when names can be added to it. `https://example.org/ont`
+    // names the document, so it comes after the prefixes.
+    const internalNamespaces = new Set(!base ? ownNamespaces
+      : /[/#]$/.test(base) ? [base, ...ownNamespaces] : [...ownNamespaces, base]);
 
     const defaultNs = prefixMap.get("") ?? [...internalNamespaces][0];
     if (defaultNs) {

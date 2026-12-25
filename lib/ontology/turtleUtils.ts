@@ -174,13 +174,47 @@ export function parseExistingTurtleBlock(block: string): ExistingTurtleBlock {
  * Prefix names may hold `-` and `.` (Turtle PN_PREFIX), as in `my-ont:`.
  */
 export function matchPrefixDeclaration(line: string): { prefix: string; namespace: string } | null {
-  const match = line.match(/^\s*@?prefix\s+([^\s:<>]*):\s*<([^>]+)>/i);
+  const match = line.match(/^\s*@?prefix\s+([^\s:<>]*):\s*<([^>]*)>/i);
   return match ? { prefix: match[1], namespace: match[2] } : null;
 }
 
 /** The IRI an `@base` or SPARQL `BASE` directive opening this line declares, or null. */
 export function matchBaseDeclaration(line: string): string | null {
   return line.match(/^\s*@?base\s+<([^>]+)>/i)?.[1] ?? null;
+}
+
+/** `/a/b/../c` as `/a/c`, the way RFC 3986 section 5.2.4 removes dot segments. */
+function removeDotSegments(path: string): string {
+  const kept: string[] = [];
+  const segments = path.split("/");
+  segments.forEach((segment, i) => {
+    const isLast = i === segments.length - 1;
+    if (segment === "..") {
+      if (kept.length > 1) kept.pop();
+    } else if (segment !== ".") {
+      kept.push(segment);
+      return;
+    }
+    if (isLast) kept.push("");
+  });
+  return kept.join("/");
+}
+
+/**
+ * The IRI a reference stands for under `base` (RFC 3986 section 5.2). `URL` is
+ * no use here: it percent-encodes the letters an IRI may hold.
+ */
+export function resolveIriReference(reference: string, base: string | undefined): string {
+  if (ABSOLUTE_IRI.test(reference)) return reference;
+  const parts = base?.match(/^([^:/?#]+:)(\/\/[^/?#]*)?([^?#]*)(\?[^#]*)?/);
+  if (!parts) return reference;
+  const [, scheme, authority = "", path, query = ""] = parts;
+  if (reference.startsWith("//")) return scheme + reference;
+  const [, ownPath, rest] = reference.match(/^([^?#]*)([^]*)$/)!;
+  if (!ownPath) return scheme + authority + path + (rest.startsWith("?") ? "" : query) + rest;
+  const merged = ownPath.startsWith("/") ? ownPath
+    : (authority && !path ? "/" : path.slice(0, path.lastIndexOf("/") + 1)) + ownPath;
+  return scheme + authority + removeDotSegments(merged) + rest;
 }
 
 export interface CodeLine {
@@ -266,8 +300,11 @@ export function parseDeclarations(source: string): ParsedDeclarations {
     // A Turtle example quoted in a long literal declares nothing.
     if (inLiteral) continue;
     const declaration = matchPrefixDeclaration(text);
-    if (declaration) prefixes[declaration.prefix] = declaration.namespace;
-    base = matchBaseDeclaration(text) ?? base;
+    const namespace = declaration && resolveIriReference(declaration.namespace, base);
+    // `<>` without a base names nothing, and an empty namespace would match every IRI.
+    if (namespace) prefixes[declaration.prefix] = namespace;
+    const declaredBase = matchBaseDeclaration(text);
+    if (declaredBase) base = resolveIriReference(declaredBase, base);
   }
 
   return { prefixes, base };
