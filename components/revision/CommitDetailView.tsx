@@ -56,6 +56,8 @@ export function CommitDetailView({
   // again, so that load runs behind it and replaces it only with an answer.
   const shownRef = useRef<string | null>(null);
   const requestRef = useRef(0);
+  // "Try again" goes away with the failure, so focus moves to what replaces it.
+  const changesRef = useRef<HTMLDivElement>(null);
 
   const loadDiff = useCallback(async () => {
     const request = ++requestRef.current;
@@ -264,7 +266,7 @@ export function CommitDetailView({
         </div>
 
         {/* Changes section */}
-        <div>
+        <div ref={changesRef} tabIndex={-1} className="focus:outline-hidden">
           <h4 className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
             <FileText className="h-4 w-4" />
             Changes
@@ -282,7 +284,7 @@ export function CommitDetailView({
           ) : diffError ? (
             <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-center text-sm text-red-600 dark:border-red-900 dark:bg-red-900/20 dark:text-red-400">
               <p className="break-words">{diffError}</p>
-              <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadDiff()}>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => { changesRef.current?.focus(); void loadDiff(); }}>
                 Try again
               </Button>
             </div>

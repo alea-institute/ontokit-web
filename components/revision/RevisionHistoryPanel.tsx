@@ -50,6 +50,8 @@ export function RevisionHistoryPanel({
   // that load runs behind it and replaces it only with an answer.
   const shownRef = useRef<string | null>(null);
   const requestRef = useRef(0);
+  // "Try again" goes away with the failure, so focus moves to what replaces it.
+  const listRef = useRef<HTMLDivElement>(null);
 
   const loadHistory = useCallback(async () => {
     if (!projectId) return;
@@ -172,7 +174,7 @@ export function RevisionHistoryPanel({
             commits={commits}
           />
         ) : (
-          <div className="h-full overflow-y-auto">
+          <div ref={listRef} tabIndex={-1} className="h-full overflow-y-auto focus:outline-hidden">
             {isLoading ? (
               <div role="status" className="flex items-center justify-center py-8">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
@@ -181,7 +183,7 @@ export function RevisionHistoryPanel({
             ) : error ? (
               <div role="alert" className="px-4 py-8 text-center text-sm text-red-600 dark:text-red-400">
                 <p className="break-words">{error}</p>
-                <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadHistory()}>
+                <Button variant="outline" size="sm" className="mt-3" onClick={() => { listRef.current?.focus(); void loadHistory(); }}>
                   Try again
                 </Button>
               </div>

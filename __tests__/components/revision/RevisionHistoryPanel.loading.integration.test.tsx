@@ -34,8 +34,12 @@ describe("revision history on a slow or failing server", () => {
     expect(screen.getByRole("status").textContent).toBe("Loading history");
     await pending[0].answer({ detail: "History is unavailable" }, 403);
     expect(screen.getByRole("alert").textContent).toContain("History is unavailable");
+    retry().focus();
     fireEvent.click(retry());
     expect(screen.queryByRole("alert")).toBeNull();
+    const kept = document.activeElement!;
+    expect(kept.contains(screen.getByRole("status"))).toBe(true);
+    expect(kept).not.toBe(document.body);
     await pending[1].answer(history(head));
     expect(screen.getByText("Clarify terminology")).toBeDefined();
   });
@@ -95,8 +99,11 @@ describe("a commit's changes on a slow or failing server", () => {
     expect(screen.getByRole("status").textContent).toBe("Loading changes");
     await pending[0].answer({ detail: "Diff is unavailable" }, 403);
     expect(screen.getByRole("alert").textContent).toContain("Diff is unavailable");
+    retry().focus();
     fireEvent.click(retry());
     await pending[1].answer(diff("Lease"));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement!.contains(screen.getByText("+Lease"))).toBe(true);
     expect(screen.getByText("+Lease")).toBeDefined();
     expect(screen.queryByRole("alert")).toBeNull();
   });
