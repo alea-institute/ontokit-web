@@ -2,6 +2,7 @@
 // This runs in a separate thread to avoid blocking the main UI
 
 import { iterateSubjectLines, type IriPosition } from "@/lib/editor/turtleIris";
+import { parseObjectTerm } from "@/lib/ontology/turtleBlockParser";
 
 export type { IriPosition };
 
@@ -34,6 +35,10 @@ export interface IndexWorkerResult {
   };
 }
 
+// An rdfs:label and its whole string, in any quoting that closes on the same line
+const LABEL_LITERAL =
+  /(?:rdfs:label|<http:\/\/www\.w3\.org\/2000\/01\/rdf-schema#label>)\s*("""(?:[^"\\]|\\.|"(?!""))*"""|'''(?:[^'\\]|\\.|'(?!''))*'''|"(?!"")(?:[^"\\]|\\.)*"|'(?!'')(?:[^'\\]|\\.)*')/;
+
 // Build IRI index and label map from content
 // Only indexes IRIs in SUBJECT position (definitions)
 // This ensures we find where entities are defined, not where they're referenced
@@ -51,11 +56,9 @@ function buildIriIndex(content: string): { index: Map<string, IriPosition>; labe
     // Extract rdfs:label from any line in the current subject block
     const trimmed = text.trim();
     if (currentSubjectIri && !inLiteral && !trimmed.startsWith("#") && !labels.has(currentSubjectIri)) {
-      const labelMatch = trimmed.match(
-        /(?:rdfs:label|<http:\/\/www\.w3\.org\/2000\/01\/rdf-schema#label>)\s+"([^"]*)"(?:@(\w+))?/
-      );
+      const labelMatch = trimmed.match(LABEL_LITERAL);
       if (labelMatch) {
-        labels.set(currentSubjectIri, labelMatch[1]);
+        labels.set(currentSubjectIri, String(parseObjectTerm(labelMatch[1], {}).value));
       }
     }
   }

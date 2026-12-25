@@ -4,6 +4,8 @@ import {
   isProvPrefixBoundToProvO,
   PROV_NAMESPACE,
 } from "@/lib/ontology/turtleSnippetGenerator";
+import { parseBlockTriples } from "@/lib/ontology/turtleBlockParser";
+import { iterateStatements } from "@/lib/ontology/turtleUtils";
 
 describe("generateTurtleSnippet", () => {
   // ── Entity types ─────────────────────────────────────────────────
@@ -107,14 +109,15 @@ describe("generateTurtleSnippet", () => {
     expect(snippet).toContain("rdfs:subPropertyOf");
   });
 
-  it("adds rdf:type for an individual with parent class", () => {
+  it("types an individual with its parent class, without needing an rdf: prefix", () => {
     const snippet = generateTurtleSnippet({
       iri: "http://example.org/ont#fido",
       label: "Fido",
       entityType: "individual",
       parentIri: "http://example.org/ont#Dog",
     });
-    expect(snippet).toContain("rdf:type");
+    expect(snippet).toContain("a <http://example.org/ont#Dog>");
+    expect(snippet).not.toContain("rdf:");
   });
 
   // ── Prefix usage ─────────────────────────────────────────────────
@@ -130,6 +133,22 @@ describe("generateTurtleSnippet", () => {
     expect(snippet).toContain("ex:Foo a owl:Class");
     expect(snippet).not.toContain("<http://example.org/ont#Foo>");
   });
+
+  it.each(["lib#Book", "lib/Book", "Act_(1998)", "Smith,_J", "v1."])(
+    "writes a full IRI when %s cannot be a prefixed name, so the statement stays whole",
+    (localName) => {
+      const parentIri = `http://example.org/${localName}`;
+      const snippet = generateTurtleSnippet({
+        iri: "http://example.org/Foo", label: "Foo", entityType: "class", parentIri,
+        ontologyPrefix: "ex", ontologyNamespace: "http://example.org/",
+      });
+      const source = `@prefix ex: <http://example.org/> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n${snippet}`;
+      expect([...iterateStatements(source)]).toMatchObject([{ terminated: true }]);
+      expect(parseBlockTriples(source, "http://example.org/Foo")).toContainEqual({
+        predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: parentIri },
+      });
+    },
+  );
 
   it("uses prefixed names for parent when in same namespace", () => {
     const snippet = generateTurtleSnippet({

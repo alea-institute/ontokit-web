@@ -52,7 +52,6 @@ ex:hasPart a owl:ObjectProperty ;
 
   it("leaves annotations the form cannot write back faithfully out of the form", () => {
     const iris = extractPropertyDetail(source, PROPERTY)!.annotations.map((annotation) => annotation.property_iri);
-    expect(iris).not.toContain(DC + "created");
     expect(iris).not.toContain(DC + "identifier");
     expect(iris).toContain(DC + "description");
   });
@@ -104,43 +103,107 @@ ex:hasPart a owl:ObjectProperty ;
   const individualSource = `${HEADER}
 ex:alice a owl:NamedIndividual ;
     rdfs:label "Alice"@en ;
-    dcterms:created "2021-05-04"^^xsd:date .
+    dcterms:identifier "http://legacy.example/id/8" .
 `;
 
   it("reports the hidden predicates so the form can keep them out of its picker", () => {
-    expect(extractPropertyDetail(propertySource, PROPERTY)!.lockedAnnotationIris.sort()).toEqual(
-      [DC + "created", DC + "identifier"],
-    );
-    expect(extractIndividualDetail(individualSource, INDIVIDUAL)!.lockedAnnotationIris).toEqual([DC + "created"]);
-    expect(extractPropertyDetail(propertySource, PROPERTY)!.annotations).toEqual([]);
+    expect(extractPropertyDetail(propertySource, PROPERTY)!.lockedAnnotationIris).toEqual([DC + "identifier"]);
+    expect(extractPropertyDetail(propertySource, PROPERTY)!.annotations.map((a) => a.property_iri)).toEqual([DC + "created"]);
+    expect(extractIndividualDetail(individualSource, INDIVIDUAL)!.lockedAnnotationIris).toEqual([DC + "identifier"]);
   });
 
-  it("keeps a property's typed value and writes the new one alongside it", () => {
+  it("keeps a property's hidden value and writes the new one alongside it", () => {
     const detail = extractPropertyDetail(propertySource, PROPERTY)!;
     const saved = updatePropertyInTurtle(propertySource, PROPERTY, {
       ...detail,
-      annotations: [{ property_iri: DC + "created", values: [{ value: "early 2020", lang: "en" }] }],
+      annotations: [...detail.annotations, { property_iri: DC + "identifier", values: [{ value: "seven", lang: "en" }] }],
     });
-    expect(objectsOf(saved, PROPERTY, DC + "created")).toEqual(
-      [
-        { type: "literal", value: "2020-01-01", datatype: "http://www.w3.org/2001/XMLSchema#date" },
-        { type: "literal", value: "early 2020", lang: "en" },
-      ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-    );
-    expect(objectsOf(saved, PROPERTY, DC + "identifier")).toEqual(objectsOf(propertySource, PROPERTY, DC + "identifier"));
+    expect(objectsOf(saved, PROPERTY, DC + "identifier")).toEqual([
+      { type: "literal", value: "http://legacy.example/id/7" },
+      { type: "literal", value: "seven", lang: "en" },
+    ]);
+    expect(objectsOf(saved, PROPERTY, DC + "created")).toEqual(objectsOf(propertySource, PROPERTY, DC + "created"));
   });
 
-  it("keeps an individual's typed value and writes the new one alongside it", () => {
+  it("keeps an individual's hidden value and writes the new one alongside it", () => {
     const detail = extractIndividualDetail(individualSource, INDIVIDUAL)!;
     const saved = updateIndividualInTurtle(individualSource, INDIVIDUAL, {
       ...detail,
-      annotations: [{ property_iri: DC + "created", values: [{ value: "spring 2021", lang: "en" }] }],
+      annotations: [{ property_iri: DC + "identifier", values: [{ value: "eight", lang: "en" }] }],
     });
-    expect(objectsOf(saved, INDIVIDUAL, DC + "created")).toEqual(
-      [
-        { type: "literal", value: "2021-05-04", datatype: "http://www.w3.org/2001/XMLSchema#date" },
-        { type: "literal", value: "spring 2021", lang: "en" },
-      ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-    );
+    expect(objectsOf(saved, INDIVIDUAL, DC + "identifier")).toEqual([
+      { type: "literal", value: "eight", lang: "en" },
+      { type: "literal", value: "http://legacy.example/id/8" },
+    ]);
+  });
+});
+
+describe("typed annotation values in the forms", () => {
+  const XSD = "http://www.w3.org/2001/XMLSchema#";
+  const body = `rdfs:label "thing"@en ;
+    dcterms:created "2020-01-01"^^xsd:date ;
+    dcterms:type true ;
+    dcterms:format 4.5 ;
+    dcterms:rights "http://rights.example/1"^^xsd:anyURI ;
+    dcterms:title "Titre"@fr, "7"^^<http://example.org/ont#code> .
+`;
+  const cases = [
+    {
+      kind: "property", iri: PROPERTY, source: `${HEADER}\nex:hasPart a owl:ObjectProperty ;\n    ${body}`,
+      extract: extractPropertyDetail, update: updatePropertyInTurtle as (s: string, i: string, d: never) => string,
+    },
+    {
+      kind: "individual", iri: INDIVIDUAL, source: `${HEADER}\nex:alice a owl:NamedIndividual ;\n    ${body}`,
+      extract: extractIndividualDetail, update: updateIndividualInTurtle as (s: string, i: string, d: never) => string,
+    },
+  ];
+
+  it.each(cases)("shows a $kind's typed values with their datatype", ({ source, iri, extract }) => {
+    const detail = extract(source, iri)!;
+    expect(detail.lockedAnnotationIris).toEqual([]);
+    expect(Object.fromEntries(detail.annotations.map((a) => [a.property_iri.slice(DC.length), a.values]))).toEqual({
+      created: [{ value: "2020-01-01", lang: "", datatype: `${XSD}date` }],
+      type: [{ value: "true", lang: "", datatype: `${XSD}boolean` }],
+      format: [{ value: "4.5", lang: "", datatype: `${XSD}decimal` }],
+      rights: [{ value: "http://rights.example/1", lang: "", datatype: `${XSD}anyURI` }],
+      title: [{ value: "Titre", lang: "fr" }, { value: "7", lang: "", datatype: "http://example.org/ont#code" }],
+    });
+  });
+
+  it.each(cases)("writes a $kind's edited value under the same datatype and leaves the rest equal", ({ source, iri, extract, update }) => {
+    const detail = extract(source, iri)!;
+    const annotations = detail.annotations.map((a) => a.property_iri === DC + "created"
+      ? { ...a, values: a.values.map((v) => ({ ...v, value: "2021-12-31" })) } : a);
+    const saved = update(source, iri, { ...detail, annotations } as never);
+    expect(saved).toContain('dcterms:created "2021-12-31"^^xsd:date');
+    expect(saved).toContain("dcterms:type true");
+    expect(saved).toContain("dcterms:format 4.5");
+    expect(saved).toContain('"http://rights.example/1"^^xsd:anyURI');
+    expect(extract(saved, iri)!.annotations).toEqual(annotations);
+  });
+
+  it("keeps a value's axiom when the axiom spells the datatype in full", () => {
+    const source = `${HEADER}
+ex:alice a owl:NamedIndividual ;
+    rdfs:label "Alice"@en ;
+    dcterms:created "2020-01-01"^^xsd:date .
+
+[] a owl:Axiom ;
+    owl:annotatedSource ex:alice ;
+    owl:annotatedProperty dcterms:created ;
+    owl:annotatedTarget "2020-01-01"^^<${XSD}date> ;
+    rdfs:comment "From the register" .
+`;
+    const detail = extractIndividualDetail(source, INDIVIDUAL)!;
+    expect(updateIndividualInTurtle(source, INDIVIDUAL, detail)).toContain("From the register");
+    const cleared = { ...detail, annotations: [{ property_iri: DC + "created", values: [{ value: "2022-02-02", lang: "", datatype: `${XSD}date` }] }] };
+    expect(updateIndividualInTurtle(source, INDIVIDUAL, cleared)).not.toContain("From the register");
+  });
+
+  it("keeps a blank literal the form would drop", () => {
+    const source = `${HEADER}\nex:hasPart a owl:ObjectProperty ;\n    rdfs:label "p"@en ;\n    dcterms:type ""^^xsd:string .\n`;
+    const detail = extractPropertyDetail(source, PROPERTY)!;
+    expect(detail.lockedAnnotationIris).toEqual([DC + "type"]);
+    expect(updatePropertyInTurtle(source, PROPERTY, detail)).toContain('dcterms:type ""^^xsd:string');
   });
 });
