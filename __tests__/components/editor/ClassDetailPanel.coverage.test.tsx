@@ -107,6 +107,33 @@ describe("class detail real editing and suggestion chains", () => {
     }
   });
 
+  it("restores an unsaved draft without undoing what others saved since", async () => {
+    const label = async (from: string, to: string) => {
+      const field = await screen.findByDisplayValue(from);
+      fireEvent.change(field, { target: { value: to } });
+      fireEvent.blur(field);
+    };
+    const first = mount({ onUpdateClass: vi.fn(async () => {}) });
+    await label("Person", "Human");
+    await waitFor(() => expect(useDraftStore.getState().getDraft(key)).toBeDefined());
+    const drafts = structuredClone(useDraftStore.getState().drafts);
+    first.unmount();
+    await waitFor(() => expect(useDraftStore.getState().getDraft(key)).toBeUndefined());
+    useDraftStore.setState({ drafts }); // A closed browser never ran that save.
+
+    currentDetail.comments = [{ value: "Added by a colleague", lang: "en" }];
+    output = source.replace(/\.$/, ';\n    rdfs:comment "Added by a colleague"@en .');
+    const { save } = mount();
+    await screen.findByDisplayValue("Human");
+    await screen.findByDisplayValue("Added by a colleague");
+    await savePanel();
+    expect(save.mock.calls[0][1]).toMatchObject({
+      labels: [{ value: "Human", lang: "en" }],
+      comments: [{ value: "Added by a colleague", lang: "en" }],
+    });
+    expect(output).toContain('"Added by a colleague"@en');
+  });
+
   it.each([true, false])("offers sign-in without creating an editable draft when proposals are enabled: %s", async canPropose => {
     const signIn = vi.fn();
     const propose = vi.fn();

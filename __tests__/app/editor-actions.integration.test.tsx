@@ -2325,6 +2325,18 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+  it.each(["", "ex"])("adds an entity to a namespace declared relative to the base (prefix %j)", async prefix => {
+    sourceContent = `@base <https://vocabulary.test/custom> .\n@prefix ${prefix}: <#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n${prefix}:Existing a owl:Class .\n`;
+    mount(); await screen.findByText("Person");
+    await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });
+    fireEvent.keyDown(document, { key: "n", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Add Entity" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+    await within(dialog).findByText("Derived from label");
+    fireEvent.change(within(dialog).getByLabelText("Label"), { target: { value: "New concept" } });
+    expect((within(dialog).getByLabelText("IRI") as HTMLInputElement).value).toBe("https://vocabulary.test/custom#NewConcept");
+  });
+
 
   it.each(["suggester", "owner"])("keeps every toolbar control named for a %s when a phone hides its text", async role => {
     projectResponse = { ...projectResponse, user_role: role };

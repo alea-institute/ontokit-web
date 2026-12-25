@@ -17,6 +17,7 @@ import { readReviewParams, writeReviewParams } from "@/lib/review/reviewUrl";
 import { AddEntityDialog, type NewEntityInfo } from "@/components/editor/AddEntityDialog";
 import { useToast } from "@/lib/context/ToastContext";
 import { ModeSwitcher } from "@/components/editor/ModeSwitcher";
+import { ClassCount } from "@/components/editor/ClassCount";
 import { ViewerEditorSwitcher } from "@/components/editor/ViewerEditorSwitcher";
 import { readSelectionFromSearchParams } from "@/lib/utils/selectionUrl";
 import { DeveloperEditorLayout } from "@/components/editor/developer/DeveloperEditorLayout";
@@ -51,7 +52,7 @@ import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
-import { describesEntity, isUsableIri, iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
+import { describesEntity, isUsableIri, parseDeclarations } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
   numericAfter,
@@ -542,25 +543,14 @@ export default function EditorPage() {
     if (iriPatternDetectedRef.current || sourceIriIndex.size === 0 || !sourceContent) return;
     iriPatternDetectedRef.current = true;
 
-    const internalNamespaces = new Set<string>();
-    const prefixMap = new Map<string, string>();
+    const { prefixes, base } = parseDeclarations(sourceContent);
+    const prefixMap = new Map(Object.entries(prefixes));
     const externalNamespaces = new Set(commonPrefixes.map((p) => p.namespace));
-
-    for (const { text: line, inLiteral } of iterateCodeLines(sourceContent)) {
-      if (inLiteral) continue;
-      const base = matchBaseDeclaration(line);
-      if (base) {
-        internalNamespaces.add(base);
-      }
-      const declaration = matchPrefixDeclaration(line);
-      if (declaration) {
-        const { prefix: pfx, namespace: ns } = declaration;
-        prefixMap.set(pfx, ns);
-        if (!externalNamespaces.has(ns)) {
-          internalNamespaces.add(ns);
-        }
-      }
-    }
+    const ownNamespaces = [...prefixMap.values()].filter((ns) => !externalNamespaces.has(ns));
+    // The base leads when names can be added to it. `https://example.org/ont`
+    // names the document, so it comes after the prefixes.
+    const internalNamespaces = new Set(!base ? ownNamespaces
+      : /[/#]$/.test(base) ? [base, ...ownNamespaces] : [...ownNamespaces, base]);
 
     const defaultNs = prefixMap.get("") ?? [...internalNamespaces][0];
     if (defaultNs) {
@@ -1338,7 +1328,6 @@ export default function EditorPage() {
   const reviewActive = reviewState.active;
   const reviewActions = useRef<ReviewActions | null>(null);
   const [reviewBranch, setReviewBranch] = useState<string>();
-  const [reviewBarHeight, setReviewBarHeight] = useState(0);
   // The review provider writes the URL itself, so this only points the editor at the branch.
   const switchBranchForReview = useCallback((branchName: string) => {
     // Review's code can load after the tree has opened a link's class; entering keeps that class.
@@ -1600,7 +1589,7 @@ export default function EditorPage() {
         actionsRef={reviewActions}
       >
       <Header />
-      <main id="main-content" className={`min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900${reviewActive ? " md:flex md:h-[calc(100vh-4rem-1px)] md:min-h-0 md:flex-col md:overflow-hidden" : ""}`} style={{ "--review-bar-h": `${reviewBarHeight}px` } as React.CSSProperties}>
+      <main id="main-content" className="min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900 md:flex md:h-[calc(100vh-4rem-1px)] md:min-h-0 md:flex-col md:overflow-hidden">
         {sourceRevisionConflict && (
           <SourceRevisionConflictBanner
             conflict={sourceRevisionConflict}
@@ -1622,7 +1611,7 @@ export default function EditorPage() {
               >
                 {project.name}
               </h1>
-              <span className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400">{totalClasses} classes</span>
+              <ClassCount total={totalClasses} className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400" />
               {/* Viewer / Editor switcher */}
               <ViewerEditorSwitcher projectId={projectId} />
               {/* Standard / Developer mode switcher — stays on phones so a stored Developer preference is never a dead end */}
@@ -1845,14 +1834,12 @@ export default function EditorPage() {
         )}
 
         {/* Review bar — present only in review mode; the panes below give up its height. */}
-        {reviewActive && <ReviewBarSlot onHeightChange={setReviewBarHeight} />}
+        {reviewActive && <ReviewBarSlot />}
 
         {/* Main Editor Layout — mode-dependent */}
         {/* Phones: the page itself scrolls instead of fixed-height panes. */}
-        {/* In review the panes take what the header rows and the review bar leave, however those wrap. */}
-        <div className={reviewActive
-          ? "relative flex max-md:h-auto max-md:min-h-[calc(100dvh-4rem)] md:min-h-0 md:flex-1"
-          : "relative flex h-[calc(100vh-4rem-3.5rem-var(--review-bar-h,0px))] max-md:h-auto max-md:min-h-[calc(100dvh-4rem)]"}>
+        {/* The panes take what the header rows and the review bar leave, however those wrap. */}
+        <div className="relative flex max-md:h-auto max-md:min-h-[calc(100dvh-4rem)] md:min-h-0 md:flex-1">
           <div className="flex-1 flex min-w-0 overflow-hidden max-md:overflow-visible">
             {editorMode === "developer" ? (
               <div className="flex min-w-0 flex-1 flex-col">
