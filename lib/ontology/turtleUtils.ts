@@ -237,7 +237,7 @@ export function resolveIriReference(reference: string, base: string | undefined)
   return scheme + authority + removeDotSegments(merged) + rest;
 }
 
-const DIRECTIVE_KEYWORD = /@(?:prefix|base)\b|(?:^|[>.])[^\S\n]*(?:prefix|base)\s/gim;
+const DIRECTIVE_KEYWORD = /@(?:prefix|base)\b|(?:prefix|base)\s+[^\s:<>]*:?\s*[<#]/gi;
 /** A directive, or a token whose text could look like one: a literal, an IRI, or a comment. */
 const DIRECTIVE_OR_OPAQUE = new RegExp([
   '"""(?:[^"\\\\]+|\\\\[^]|"(?!""))*(?:"""|$)(?:@[\\w-]+)?',
