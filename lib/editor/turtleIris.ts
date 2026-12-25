@@ -9,6 +9,7 @@
 
 import { commonPrefixes } from "@/lib/editor/languages/turtle";
 import {
+  ABSOLUTE_IRI,
   iterateCodeLines,
   parseDeclarations,
   PN_CHARS,
@@ -35,7 +36,6 @@ const PLX = "%[0-9A-Fa-f]{2}|\\\\[_~.\\-!$&'()*+,;=/?#@%]";
 const PREFIXED_NAME = `((?:[${PN_CHARS}](?:\\.*[${PN_CHARS}])*)?):((?:[${PN_CHARS_BASE}_:0-9]|${PLX})(?:\\.*(?:[${PN_CHARS}:]|${PLX}))*)`;
 const PREFIXED_NAMES = new RegExp(PREFIXED_NAME, "gu");
 const LEADING_PREFIXED_NAME = new RegExp(`^${PREFIXED_NAME}(?=[\\s<"'\\[(#]|$)`, "u");
-const ABSOLUTE_IRI = /^[a-z][a-z0-9+.-]*:/i;
 
 function unescapeLocalName(local: string): string {
   return local.replace(/\\(.)/gu, "$1");
