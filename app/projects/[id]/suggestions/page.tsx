@@ -26,6 +26,7 @@ import {
   type SuggestionSessionSummary,
   type SuggestionSessionStatus,
 } from "@/lib/api/suggestions";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
 const statusConfig: Record<
@@ -70,14 +71,23 @@ const statusConfig: Record<
 };
 
 export default function SuggestionsPage() {
+  const { data: session } = useSession();
+  // A renewed token keeps the list on screen; a new session starts over.
+  const reader = session?.accessToken ? session.user?.id ?? "signed-in" : "anonymous";
+  return <SuggestionHistory key={reader} />;
+}
+
+function SuggestionHistory() {
   const { data: session, status } = useSession();
   const params = useParams();
   const projectId = params.id as string;
 
   const { project, isRetiredRedirecting, isLoading: isProjectLoading, error: projectError } = useProject(projectId, session?.accessToken);
   const projectHomeHref = useProjectHomeHref(projectId);
-  const [sessions, setSessions] = useState<SuggestionSessionSummary[]>([]);
+  // null until a load succeeds: only then can an empty list mean "none yet".
+  const [sessions, setSessions] = useState<SuggestionSessionSummary[] | null>(null);
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -85,16 +95,23 @@ export default function SuggestionsPage() {
       setIsLoadingSessions(false);
       return;
     }
+    let current = true;
     setIsLoadingSessions(true);
-    setSessionsError(null);
     suggestionsApi.listSessions(projectId, session.accessToken)
-      .then((res) => setSessions(res.items))
-      .catch((err) => { setSessionsError(err instanceof Error ? err.message : "Failed to load suggestions"); })
-      .finally(() => setIsLoadingSessions(false));
-  }, [projectId, session?.accessToken]);
+      .then((res) => { if (current) { setSessions(res.items); setSessionsError(null); } })
+      .catch((err) => { if (current) setSessionsError(getApiErrorMessage(err, "Failed to load suggestions")); })
+      .finally(() => { if (current) setIsLoadingSessions(false); });
+    return () => { current = false; };
+  }, [projectId, session?.accessToken, loadAttempt]);
 
-  const isLoading = isProjectLoading || isLoadingSessions;
-  const error = projectError || sessionsError;
+  // A renewed session reloads the list behind the one on screen.
+  const isLoading = isProjectLoading || (isLoadingSessions && sessions === null && !sessionsError);
+  const error = projectError || (sessions === null ? sessionsError : null);
+  const retry = (
+    <Button variant="outline" size="sm" aria-disabled={isLoadingSessions} onClick={() => { if (!isLoadingSessions) setLoadAttempt((attempt) => attempt + 1); }}>
+      {isLoadingSessions ? "Trying again..." : "Try again"}
+    </Button>
+  );
 
   if (isLoading || isRetiredRedirecting || status === "loading") {
     return (
@@ -123,9 +140,12 @@ export default function SuggestionsPage() {
               Back to projects
             </Link>
             <div className="rounded-lg border border-red-200 bg-red-50 p-8 text-center dark:border-red-900/50 dark:bg-red-900/20">
-              <h2 className="text-xl font-semibold text-red-700 dark:text-red-400">
-                {error || "Project not found"}
-              </h2>
+              <div role="alert">
+                <h2 className="text-xl font-semibold text-red-700 dark:text-red-400">
+                  {error || "Project not found"}
+                </h2>
+              </div>
+              {!projectError && sessionsError && <div className="mt-4">{retry}</div>}
             </div>
           </div>
         </main>
@@ -165,8 +185,15 @@ export default function SuggestionsPage() {
             </p>
           </div>
 
+          {sessionsError && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-300">
+              <p role="alert">This list may be out of date. {sessionsError}</p>
+              {retry}
+            </div>
+          )}
+
           {/* Suggestion Sessions List */}
-          {sessions.length === 0 ? (
+          {!sessions?.length ? (
             <div className="rounded-lg border border-slate-200 bg-white p-12 text-center dark:border-slate-700 dark:bg-slate-800">
               <Lightbulb className="mx-auto h-12 w-12 text-slate-400" />
               <h3 className="mt-4 text-lg font-medium text-slate-900 dark:text-white">
