@@ -103,6 +103,13 @@ describe('settings membership and join decisions through real UI and HTTP', () =
     expect(h.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/trust/members'))).toHaveLength(2);
   });
 
+  it('names the role menu and announces a refused addition', async () => {
+    const h = mount(); const ui = await selectMember(); h.fail('add');
+    fireEvent.change(ui.getByRole('combobox', { name: 'Role' }), { target: { value: 'editor' } });
+    fireEvent.click(ui.getByRole('button', { name: 'Add' }));
+    expect((await ui.findByRole('alert')).textContent).toBe('Add refused');
+  });
+
   it('searches users and adds an admin, updating shared member and project caches', async () => {
     const h = mount(); const ui = await selectMember(); fireEvent.change(ui.getByRole('combobox'), { target: { value: 'admin' } });
     fireEvent.click(ui.getByRole('button', { name: 'Add' })); await screen.findByText('Member added successfully');
