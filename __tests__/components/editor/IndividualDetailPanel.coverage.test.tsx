@@ -292,7 +292,7 @@ describe("individual panel real editing chain", () => {
     const save = vi.fn(async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); });
     render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={output} canEdit onUpdateIndividual={save} labelHints={hints} /></ToastProvider></TooltipProvider>);
     const integer = "This does not fit the datatype integer. A value that fits looks like 42.";
-    expect(within(screen.getByText("many").closest<HTMLElement>("div.min-w-0")!).getByRole("status").textContent).toBe(integer);
+    expect(within(screen.getByText("many").closest<HTMLElement>(".contents")!).getByRole("status").textContent).toBe(integer);
 
     const born = screen.getByDisplayValue("2026-02-28");
     const warning = () => document.getElementById(born.getAttribute("aria-describedby")!)!.textContent;
