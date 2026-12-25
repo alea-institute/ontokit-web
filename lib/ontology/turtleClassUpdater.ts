@@ -9,101 +9,95 @@ import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import {
   parseDeclarations,
   parseExistingTurtleBlock,
-  type ExistingTurtleBlock,
   reverseMap,
   toTurtle,
   findBlock,
   literal,
   isIriValue,
-  iriTurtleForms,
-  escapeRegex,
-  pruneDeletedLiteralAxioms,
-  carriedPredicateObjectText,
+  annotationObject,
   RDF_TYPE_IRI,
   OWL_CLASS_IRI,
   OWL_DEPRECATED_IRI,
-  type RetainedLiteralTarget,
 } from "@/lib/ontology/turtleUtils";
+import { carriedEntries, isNamedIri, isPlainText, pruneOrphanedAxioms } from "@/lib/ontology/carriedTriples";
+import { parseBlockText, type ParsedObject, type ParsedTriple } from "@/lib/ontology/turtleBlockParser";
 
+const XSD_BOOLEAN_IRI = "http://www.w3.org/2001/XMLSchema#boolean";
 const RDFS_LABEL_IRI = "http://www.w3.org/2000/01/rdf-schema#label";
 const RDFS_COMMENT_IRI = "http://www.w3.org/2000/01/rdf-schema#comment";
 const RDFS_SUBCLASS_IRI = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const OWL_EQUIVALENT_CLASS_IRI = "http://www.w3.org/2002/07/owl#equivalentClass";
 const OWL_DISJOINT_WITH_IRI = "http://www.w3.org/2002/07/owl#disjointWith";
 
-function preserveExistingUntaggedLabels(
-  labels: LocalizedString[],
-  existing: ExistingTurtleBlock,
-  declarations: ReturnType<typeof parseDeclarations>,
-): LocalizedString[] {
-  const labelForms = new Set(
-    iriTurtleForms(RDFS_LABEL_IRI, declarations.prefixes, declarations.base),
-  );
-  const existingLabelObjects = existing.predicateObjects
-    .filter(({ predicate }) => labelForms.has(predicate))
-    .map(({ predicate, text }) => text.slice(predicate.length).trim());
+/** What the class detail endpoint reports for a value that has no language. */
+const API_DEFAULT_LANG = "en";
 
-  return labels.map((label) => {
-    if (!label.lang || !label.value.trim()) return label;
+/**
+ * The Turtle objects for the values a class form sends under one predicate.
+ *
+ * The class detail endpoint reports only a value and a language, so a typed
+ * literal, an IRI and an untagged literal all come back looking like English
+ * text. A value the block already holds keeps the term it has there. When one
+ * typed or IRI value was replaced by one new value, the new one keeps its kind.
+ */
+function objectsFor(values: LocalizedString[], existing: ParsedObject[], rev: Map<string, string>): string[] {
+  const unclaimed = existing.filter((object) => object.type !== "iri" || isNamedIri(object));
+  const claim = (matches: (object: ParsedObject) => boolean) => {
+    const index = unclaimed.findIndex(matches);
+    return index < 0 ? undefined : unclaimed.splice(index, 1)[0];
+  };
+  const langOf = (object: ParsedObject) => (object.type === "literal" ? object.lang ?? "" : "");
+  const mayLackLang = ({ lang }: LocalizedString) => !lang || lang === API_DEFAULT_LANG;
 
-    const untaggedLiteral = literal(label.value, "");
-    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- the only dynamic segment is quoted by escapeRegex
-    const untaggedPattern = new RegExp(
-      `(?:^|,\\s*)${escapeRegex(untaggedLiteral)}(?=\\s*(?:,|$))`,
-      "u",
-    );
-    return existingLabelObjects.some((objects) => untaggedPattern.test(objects))
-      ? { ...label, lang: "" }
-      : label;
+  const kept = values.map((v) =>
+    v.lang ? claim((o) => o.value === v.value && langOf(o).toLowerCase() === v.lang.toLowerCase()) : undefined);
+  values.forEach((v, i) => {
+    if (!kept[i] && mayLackLang(v)) kept[i] = claim((o) => String(o.value) === v.value && !langOf(o));
+  });
+
+  const added = values.flatMap((v, i) => (kept[i] ? [] : [i]));
+  const gone = unclaimed[0];
+  if (added.length === 1 && unclaimed.length === 1 && mayLackLang(values[added[0]]) && !isPlainText(gone)
+    && (gone.type !== "iri" || isIriValue(values[added[0]].value))) {
+    kept[added[0]] = gone;
+  }
+
+  return values.map(({ value, lang }, i) => {
+    const term = kept[i];
+    if (!term) return annotationObject({ value, lang }, rev);
+    if (term.type === "iri") return toTurtle(value, rev);
+    if (isPlainText(term)) return literal(value, langOf(term));
+    return annotationObject({ value, lang: "", datatype: term.type === "boolean" ? XSD_BOOLEAN_IRI : term.datatype }, rev);
   });
 }
 
-function describedPredicateForms(
-  data: TurtleClassUpdateData,
-  declarations: ReturnType<typeof parseDeclarations>,
-): Set<string> {
-  const { prefixes, base } = declarations;
-  const forms = new Set<string>(["a"]);
-  const add = (iri: string) => {
-    for (const form of iriTurtleForms(iri, prefixes, base)) forms.add(form);
-  };
-
-  add(RDF_TYPE_IRI);
-  add(RDFS_LABEL_IRI);
-  add(RDFS_COMMENT_IRI);
-  add(RDFS_SUBCLASS_IRI);
-  add(OWL_DEPRECATED_IRI);
-  add(OWL_EQUIVALENT_CLASS_IRI);
-  add(OWL_DISJOINT_WITH_IRI);
-  for (const annotation of data.annotations ?? []) add(annotation.property_iri);
-  return forms;
-}
-
 /**
- * Literal objects the regenerated block still holds, keyed by the Turtle
- * spellings of their property, for axiom-provenance retention.
+ * Which existing triples the form speaks for, and so may change or remove.
+ * An absent optional field says nothing about its triples, so they stay.
  */
-function retainedLiteralPatterns(
-  data: TurtleClassUpdateData,
-  declarations: ReturnType<typeof parseDeclarations>,
-): RetainedLiteralTarget[] {
-  const patterns: RetainedLiteralTarget[] = [];
-  const add = (propertyIri: string, values: LocalizedString[]) => {
-    for (const value of values) {
-      if (!value.value.trim() || (!value.lang && isIriValue(value.value))) continue;
-      patterns.push({
-        propertyForms: iriTurtleForms(propertyIri, declarations.prefixes, declarations.base),
-        target: literal(value.value, value.lang),
-      });
-    }
-  };
+function heldByForm(data: TurtleClassUpdateData) {
+  const annotated = new Set(data.annotations?.map(({ property_iri }) => property_iri));
 
-  add(RDFS_LABEL_IRI, data.labels);
-  add(RDFS_COMMENT_IRI, data.comments);
-  for (const annotation of data.annotations ?? []) {
-    add(annotation.property_iri, annotation.values);
-  }
-  return patterns;
+  return (predicate: string, object: ParsedObject): boolean => {
+    // The writer skips a blank value, so it has to be carried.
+    if (object.type === "literal" && !object.value.trim()) return false;
+    switch (predicate) {
+      case RDF_TYPE_IRI:
+        return object.value === OWL_CLASS_IRI;
+      case OWL_DEPRECATED_IRI:
+        return data.deprecated !== undefined;
+      case RDFS_LABEL_IRI:
+      case RDFS_COMMENT_IRI:
+        return true;
+      case RDFS_SUBCLASS_IRI:
+        return isNamedIri(object);
+      case OWL_EQUIVALENT_CLASS_IRI:
+        return data.equivalent_iris !== undefined && isNamedIri(object);
+      case OWL_DISJOINT_WITH_IRI:
+        return data.disjoint_iris !== undefined && isNamedIri(object);
+    }
+    return annotated.has(predicate) && (object.type !== "iri" || isNamedIri(object));
+  };
 }
 
 // ── Types ─────────────────────────────────────────────────────────────
@@ -127,10 +121,17 @@ function genBlock(
   iri: string,
   data: TurtleClassUpdateData,
   rev: Map<string, string>,
-  subject = toTurtle(iri, rev),
-  carriedPredicateObjects: string[] = [],
+  subject: string,
+  existing: ParsedTriple[],
+  carriedPredicateObjects: string[],
 ): string {
   const po: string[] = [];
+  const addValues = (predicate: string, values: LocalizedString[]) => {
+    const objects = existing.filter((t) => t.predicate === predicate).map((t) => t.object);
+    for (const object of objectsFor(values.filter((v) => v.value.trim()), objects, rev)) {
+      po.push(`${toTurtle(predicate, rev)} ${object}`);
+    }
+  };
 
   po.push(`a ${toTurtle(OWL_CLASS_IRI, rev)}`);
 
@@ -138,15 +139,8 @@ function genBlock(
     po.push(`${toTurtle(OWL_DEPRECATED_IRI, rev)} true`);
   }
 
-  for (const l of data.labels) {
-    if (!l.value.trim()) continue;
-    po.push(`${toTurtle(RDFS_LABEL_IRI, rev)} ${literal(l.value, l.lang)}`);
-  }
-
-  for (const c of data.comments) {
-    if (!c.value.trim()) continue;
-    po.push(`${toTurtle(RDFS_COMMENT_IRI, rev)} ${literal(c.value, c.lang)}`);
-  }
+  addValues(RDFS_LABEL_IRI, data.labels);
+  addValues(RDFS_COMMENT_IRI, data.comments);
 
   for (const p of data.parent_iris) {
     po.push(`${toTurtle(RDFS_SUBCLASS_IRI, rev)} ${toTurtle(p, rev)}`);
@@ -164,19 +158,7 @@ function genBlock(
     }
   }
 
-  if (data.annotations) {
-    for (const ann of data.annotations) {
-      const prop = toTurtle(ann.property_iri, rev);
-      for (const v of ann.values) {
-        if (!v.value.trim()) continue;
-        if (!v.lang && isIriValue(v.value)) {
-          po.push(`${prop} ${toTurtle(v.value, rev)}`);
-        } else {
-          po.push(`${prop} ${literal(v.value, v.lang)}`);
-        }
-      }
-    }
-  }
+  for (const annotation of data.annotations ?? []) addValues(annotation.property_iri, annotation.values);
 
   po.push(...carriedPredicateObjects);
 
@@ -220,37 +202,24 @@ export function updateClassInTurtle(
     );
   }
 
-  const existing = parseExistingTurtleBlock(
-    lines.slice(block.startLine, block.endLine + 1).join("\n"),
-  );
-  const described = describedPredicateForms(data, declarations);
-  // Undescribed predicates are carried whole; for described ones (e.g.
-  // rdfs:subClassOf) the blank-node restrictions and collections the form
-  // cannot express are carried beside the payload's IRIs.
-  const carriedPredicateObjects = existing.predicateObjects
-    .map((entry) => carriedPredicateObjectText(entry, described))
-    .filter((text): text is string => text !== null);
-  const normalizedData = {
-    ...data,
-    labels: preserveExistingUntaggedLabels(data.labels, existing, declarations),
-  };
+  const oldBlock = lines.slice(block.startLine, block.endLine + 1).join("\n");
+  const existing = parseExistingTurtleBlock(oldBlock);
+  const carriedPredicateObjects = carriedEntries(existing, declarations, heldByForm(data));
   const newBlock = genBlock(
     classIri,
-    normalizedData,
+    data,
     rev,
     existing.subject,
+    parseBlockText(oldBlock, declarations) ?? [],
     carriedPredicateObjects,
   );
   const before = lines.slice(0, block.startLine);
   const after = lines.slice(block.endLine + 1);
 
-  // Only axioms whose literal this save removed from a described predicate
-  // are pruned; provenance on carried or untouched triples survives.
-  return pruneDeletedLiteralAxioms(
-    [...before, newBlock, ...after],
+  return pruneOrphanedAxioms(
+    [...before, newBlock, ...after].join("\n"),
     classIri,
-    described,
-    retainedLiteralPatterns(normalizedData, declarations),
+    { oldBlock, newBlock },
     declarations,
   );
 }

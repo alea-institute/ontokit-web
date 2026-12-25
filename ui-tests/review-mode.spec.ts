@@ -437,6 +437,23 @@ test("loads the review code on entry: a stand-in holds the bar's place, and a fa
   await expect(page).toHaveURL((url) => url.searchParams.has("change"));
 });
 
+test("keeps the link's class when the review code loads after the tree", async ({ page, baseURL }) => {
+  await stubEditor(page, baseURL);
+  // Hold review's code until the tree has opened the class on the branch the link names.
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(/ReviewModeEngine/, async (route) => { await held; return route.continue(); });
+  await page.goto(reviewUrl({ view: "graph", classIri: `${ns}Lease` }));
+  const canvas = page.getByTestId("graph-pane");
+  await expect(canvas.getByRole("group", { name: "Graph of Lease" })).toBeVisible();
+  release();
+
+  const bar = page.getByRole("region", { name: "Review" });
+  await expect(bar.getByTestId("review-progress")).toContainText("0 of 46 decided");
+  await expect(page).toHaveURL((url) => url.searchParams.get("branch") === HEAD);
+  await expect(canvas.getByRole("button", { name: /^Lease, changed in this draft/ })).toBeVisible();
+});
+
 /** Loading states pass through disabled and skeleton styles, so the check holds once the view settles. */
 async function settled(page: Page, view: string) {
   await expect(async () => expect(await seriousViolations(page), view).toEqual([])).toPass({ timeout: 20_000 });

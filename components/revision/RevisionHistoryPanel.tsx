@@ -270,7 +270,7 @@ export function HistoryButton({ onClick, isOpen, className }: HistoryButtonProps
       onClick={onClick}
     >
       <History className="h-4 w-4" />
-      <span className="hidden sm:inline">History</span>
+      <span className="max-sm:sr-only">History</span>
     </Button>
   );
 }

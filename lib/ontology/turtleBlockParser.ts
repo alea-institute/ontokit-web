@@ -6,8 +6,10 @@
  */
 
 import {
+  ABSOLUTE_IRI,
   parseDeclarations,
   findBlock,
+  type ParsedDeclarations,
   type PrefixMap,
 } from "@/lib/ontology/turtleUtils";
 
@@ -33,12 +35,10 @@ const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 function resolveIri(token: string, prefixes: PrefixMap, base?: string): string {
   // Full IRI: <...>
   if (token.startsWith("<") && token.endsWith(">")) {
-    const inner = token.slice(1, -1);
-    // Relative IRI
-    if (base && !inner.includes("://") && !inner.startsWith("urn:")) {
-      return base + inner;
-    }
-    return inner;
+    const inner = token.slice(1, -1)
+      .replace(/\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})/g, (_escape, short, long) =>
+        String.fromCodePoint(Number.parseInt(short ?? long, 16)));
+    return base && !ABSOLUTE_IRI.test(inner) ? base + inner : inner;
   }
 
   // Prefixed name: prefix:local or :local
@@ -46,10 +46,8 @@ function resolveIri(token: string, prefixes: PrefixMap, base?: string): string {
   if (colonIdx >= 0) {
     const prefix = token.slice(0, colonIdx);
     const local = token.slice(colonIdx + 1);
-    const ns = prefixes[prefix];
-    if (ns !== undefined) {
-      return ns + local;
-    }
+    // `\,` in a local name stands for a plain `,`.
+    if (Object.hasOwn(prefixes, prefix)) return prefixes[prefix] + local.replace(/\\(.)/g, "$1");
   }
 
   return token;
@@ -135,6 +133,46 @@ function parseLiteral(raw: string): ParsedObject {
  *
  * Returns a flat array of tokens with special markers for ; and , and .
  */
+/** Index just past the quoted literal opening at `start`, without its suffix. */
+function endOfString(text: string, start: number): number {
+  const quote = text.startsWith(text[start].repeat(3), start) ? text[start].repeat(3) : text[start];
+  for (let i = start + quote.length; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text.startsWith(quote, i)) return i + quote.length;
+  }
+  return text.length;
+}
+
+/** Index just past the blank node or collection opening at `start`. */
+function endOfNested(text: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || c === "'") i = endOfString(text, i) - 1;
+    else if (c === "\\") i++;
+    else if (c === "<" || c === "#") {
+      const end = text.indexOf(c === "<" ? ">" : "\n", i);
+      if (end < 0) return text.length;
+      i = end;
+    } else if (c === "[" || c === "(") depth++;
+    else if ((c === "]" || c === ")") && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/** Index just past the prefixed name, keyword or bare value at `start`. */
+function endOfName(text: string, start: number): number {
+  const stops = /[\s;,#"'<[\](]/;
+  let end = start;
+  while (end < text.length && !stops.test(text[end])) {
+    // A dot can occur inside a prefixed name, but its final dot belongs
+    // to the statement (including when a comment starts immediately).
+    if (text[end] === "." && (end + 1 === text.length || stops.test(text[end + 1]))) break;
+    end += text[end] === "\\" ? 2 : 1;
+  }
+  return Math.min(end, text.length);
+}
+
 function tokenizeBlock(text: string): string[] {
   const tokens: string[] = [];
   let i = 0;
@@ -180,75 +218,36 @@ function tokenizeBlock(text: string): string[] {
 
     // String literals
     if (c === '"' || c === "'") {
-      const isLong = text.slice(i, i + 3) === c.repeat(3);
-      const quoteLen = isLong ? 3 : 1;
-      const quoteStr = isLong ? c.repeat(3) : c;
-      let end = i + quoteLen;
-
-      while (end < text.length) {
-        if (text[end] === "\\") { end += 2; continue; }
-        if (text.slice(end, end + quoteLen) === quoteStr) {
-          end += quoteLen;
-          break;
-        }
-        end++;
-      }
-
+      const close = endOfString(text, i);
+      let suffix = "";
+      let end = close;
       // Consume @lang or ^^datatype
-      if (end < text.length && text[end] === "@") {
-        end++;
-        while (end < text.length && /[a-zA-Z0-9-]/.test(text[end])) end++;
-      } else if (text.slice(end, end + 2) === "^^") {
-        end += 2;
-        if (end < text.length && text[end] === "<") {
-          while (end < text.length && text[end] !== ">") end++;
-          end++; // past >
-        } else {
-          while (end < text.length && /[A-Za-z0-9_:.-]/.test(text[end])) end++;
-        }
+      const lang = /^@[a-zA-Z0-9-]+/.exec(text.slice(close, close + 64));
+      const caret = /^\s*\^\^\s*/.exec(text.slice(close, close + 64));
+      if (lang) {
+        suffix = lang[0];
+        end += suffix.length;
+      } else if (caret) {
+        const start = close + caret[0].length;
+        end = text[start] === "<" ? text.indexOf(">", start) + 1 || text.length : endOfName(text, start);
+        suffix = `^^${text.slice(start, end)}`;
       }
 
-      tokens.push(text.slice(i, end));
+      tokens.push(text.slice(i, close) + suffix);
       i = end;
       continue;
     }
 
-    // Blank node []
-    if (c === "[") {
-      let depth = 1;
-      let end = i + 1;
-      while (end < text.length && depth > 0) {
-        if (text[end] === "[") depth++;
-        if (text[end] === "]") depth--;
-        end++;
-      }
-      tokens.push(text.slice(i, end));
-      i = end;
-      continue;
-    }
-
-    // Collection ()
-    if (c === "(") {
-      let depth = 1;
-      let end = i + 1;
-      while (end < text.length && depth > 0) {
-        if (text[end] === "(") depth++;
-        if (text[end] === ")") depth--;
-        end++;
-      }
+    // Blank node [] or collection ()
+    if (c === "[" || c === "(") {
+      const end = endOfNested(text, i);
       tokens.push(text.slice(i, end));
       i = end;
       continue;
     }
 
     // Prefixed name, keyword, or bare value
-    let end = i;
-    while (end < text.length && !/[\s;,#"'<[\](]/.test(text[end])) {
-      // A dot can occur inside a prefixed name, but its final dot belongs
-      // to the statement (including when a comment starts immediately).
-      if (text[end] === "." && (end + 1 === text.length || /[\s;,#"'<[\](]/.test(text[end + 1]))) break;
-      end++;
-    }
+    const end = endOfName(text, i);
     if (end > i) {
       tokens.push(text.slice(i, end));
       i = end;
@@ -260,7 +259,35 @@ function tokenizeBlock(text: string): string[] {
   return tokens;
 }
 
+/** Read one object token as an IRI, literal or boolean. */
+function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): ParsedObject {
+  if (tok === "true" || tok === "false") return { type: "boolean", value: tok === "true" };
+  if (tok.startsWith('"') || tok.startsWith("'")) {
+    const literal = parseLiteral(tok);
+    return literal.type === "literal" && literal.datatype
+      ? { ...literal, datatype: resolveIri(literal.datatype, prefixes, base) }
+      : literal;
+  }
+  // Blank nodes and collections surface as their own text (see isStructuralObjectText).
+  if (tok.startsWith("[") || tok.startsWith("(")) return { type: "iri", value: tok };
+  if (tok.startsWith("<") || tok.includes(":")) return { type: "iri", value: resolveIri(tok, prefixes, base) };
+  const numericType = /^[+-]?[0-9]+$/.test(tok) ? "integer"
+    : /^[+-]?[0-9]*\.[0-9]+$/.test(tok) ? "decimal"
+    : /^[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)[eE][+-]?[0-9]+$/.test(tok) ? "double" : null;
+  return numericType
+    ? { type: "literal", value: tok, datatype: `http://www.w3.org/2001/XMLSchema#${numericType}` }
+    : { type: "literal", value: tok };
+}
+
 // ── Public API ────────────────────────────────────────────────────────
+
+/** The full IRI a Turtle term stands for. */
+export { resolveIri as resolveTerm };
+
+/** Parse the text of a single object, ignoring comments around it. */
+export function parseObjectTerm(text: string, prefixes: PrefixMap, base?: string): ParsedObject {
+  return parseObjectToken(tokenizeBlock(text)[0] ?? "", prefixes, base);
+}
 
 /**
  * Parse all predicate-object pairs from a subject block in Turtle source.
@@ -279,8 +306,11 @@ export function parseBlockTriples(
 
   // Extract block text (everything from subject line to terminal .)
   const blockLines = lines.slice(block.startLine, block.endLine + 1);
-  const blockText = blockLines.join("\n");
+  return parseBlockText(blockLines.join("\n"), { prefixes, base });
+}
 
+/** Parse the triples of one subject block, given the document's declarations. */
+export function parseBlockText(blockText: string, { prefixes, base }: ParsedDeclarations): ParsedTriple[] | null {
   // Remove the subject token(s) — find the first predicate position
   // The subject is the first token, so skip past it
   const tokens = tokenizeBlock(blockText);
@@ -322,29 +352,7 @@ export function parseBlockTriples(
       }
       expectPredicate = false;
     } else if (currentPredicate) {
-      // This token is an object
-      let obj: ParsedObject;
-
-      if (tok === "true" || tok === "false") {
-        obj = { type: "boolean", value: tok === "true" };
-      } else if (tok.startsWith('"') || tok.startsWith("'")) {
-        obj = parseLiteral(tok);
-        // Resolve datatype IRI if present
-        if (obj.type === "literal" && obj.datatype) {
-          obj = { ...obj, datatype: resolveIri(obj.datatype, prefixes, base) };
-        }
-      } else if (tok.startsWith("<") || tok.includes(":")) {
-        obj = { type: "iri", value: resolveIri(tok, prefixes, base) };
-      } else {
-        const numericType = /^[+-]?[0-9]+$/.test(tok) ? "integer"
-          : /^[+-]?[0-9]*\.[0-9]+$/.test(tok) ? "decimal"
-          : /^[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)[eE][+-]?[0-9]+$/.test(tok) ? "double" : null;
-        obj = numericType
-          ? { type: "literal", value: tok, datatype: `http://www.w3.org/2001/XMLSchema#${numericType}` }
-          : { type: "literal", value: tok };
-      }
-
-      triples.push({ predicate: currentPredicate, object: obj });
+      triples.push({ predicate: currentPredicate, object: parseObjectToken(tok, prefixes, base) });
     }
   }
 
