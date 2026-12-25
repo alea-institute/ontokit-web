@@ -23,6 +23,7 @@ import {
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import { cn, getLocalName } from "@/lib/utils";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
+import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
@@ -47,7 +48,7 @@ import { provenanceFromSuggestion, type AcceptedSuggestionProvenance } from "@/l
 import { distinctDecisionsApi } from "@/lib/api/duplicateCheck";
 
 /** Ensure an array of localized strings always ends with an empty placeholder row */
-function ensureTrailingEmpty(arr: LocalizedString[]): LocalizedString[] {
+function ensureTrailingEmpty<T extends LocalizedString>(arr: T[]): (T | LocalizedString)[] {
   if (arr.length === 0 || arr[arr.length - 1].value.trim() !== "") {
     return [...arr, { value: "", lang: "en" }];
   }
@@ -947,6 +948,7 @@ function PropertyDetailContent({
                         propertyIri={ann.property_iri}
                         value={v.value}
                         lang={v.lang}
+                        datatype={v.datatype}
                         onValueChange={(val) => updateAnnotationValue(ann.property_iri, vi, "value", val)}
                         onLangChange={(lang) => updateAnnotationValue(ann.property_iri, vi, "lang", lang)}
                         onRemove={ann.values.filter((x) => x.value.trim()).length > 0 && vi < ann.values.length - 1 ? () => removeAnnotationValue(ann.property_iri, vi) : undefined}
@@ -1001,6 +1003,7 @@ function PropertyDetailContent({
                         <div className="min-w-0 flex-1 flex items-center gap-2">
                           {v.lang && <LanguageFlag lang={v.lang} />}
                           <span className="text-sm text-slate-700 dark:text-slate-300">{v.value}</span>
+                          {v.datatype && <DatatypeTag datatype={v.datatype} />}
                         </div>
                       </div>
                     );

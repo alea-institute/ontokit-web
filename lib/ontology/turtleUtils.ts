@@ -720,3 +720,25 @@ export function isIriValue(value: string): boolean {
     value.startsWith("urn:")
   );
 }
+
+/** Lexical forms Turtle reads back as the same typed literal when written bare. */
+const BARE_LITERALS: Record<string, RegExp> = {
+  "http://www.w3.org/2001/XMLSchema#boolean": /^(?:true|false)$/,
+  "http://www.w3.org/2001/XMLSchema#integer": /^[+-]?[0-9]+$/,
+  "http://www.w3.org/2001/XMLSchema#decimal": /^[+-]?[0-9]*\.[0-9]+$/,
+};
+
+/**
+ * The Turtle object for an annotation value held by a form: a tagged literal,
+ * a typed literal, an IRI for an untagged value that looks like one, or a
+ * plain literal. A literal has a language or a datatype, never both.
+ */
+export function annotationObject(
+  { value, lang, datatype }: { value: string; lang: string; datatype?: string },
+  rev: Map<string, string>,
+): string {
+  if (!lang && datatype && BARE_LITERALS[datatype]?.test(value)) return value;
+  if (!lang && datatype) return `"${esc(value)}"^^${toTurtle(datatype, rev)}`;
+  if (!lang && isIriValue(value)) return toTurtle(value, rev);
+  return literal(value, lang);
+}
