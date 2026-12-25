@@ -1,7 +1,7 @@
 "use client";
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   pullRequestsApi,
   type Comment,
@@ -42,6 +42,21 @@ import { isSamePerson, personName } from "@/lib/people";
 type TabType = "conversation" | "commits" | "files";
 const GITHUB_SYNC_STALE_MS = 5 * 60 * 1000;
 
+/** A failure the reader can act on, in place of the section it concerns. */
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400"
+    >
+      <p>{message}</p>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 interface PRDetailProps {
   projectId: string;
   prNumber: number;
@@ -67,6 +82,12 @@ export function PRDetail({
   const [diffStats, setDiffStats] = useState<{ additions: number; deletions: number; filesChanged: number } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Problems that leave the pull request itself readable.
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [conversationLoaded, setConversationLoaded] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [commitsError, setCommitsError] = useState<string | null>(null);
+  const [diffError, setDiffError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabType>("conversation");
   const [newComment, setNewComment] = useState("");
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
@@ -77,31 +98,48 @@ export function PRDetail({
   const [githubRetryError, setGitHubRetryError] = useState<string | null>(null);
   const [timedOutGitHubAttempt, setTimedOutGitHubAttempt] = useState<string | null>(null);
 
+  const loadConversation = useCallback(async () => {
+    const [reviewsData, commentsData] = await Promise.all([
+      pullRequestsApi.listReviews(projectId, prNumber, accessToken),
+      pullRequestsApi.listComments(projectId, prNumber, accessToken),
+    ]);
+    setReviews(reviewsData.items);
+    setComments(commentsData.items);
+    setConversationLoaded(true);
+  }, [projectId, prNumber, accessToken]);
+
+  // Set once the pull request is on screen. Later loads, such as the one a
+  // refreshed session starts, must not blank the page: a half-written review or
+  // comment lives below it.
+  const hasLoadedRef = useRef(false);
+
   const loadPR = useCallback(async () => {
     if (!projectId || !prNumber) return;
 
-    setIsLoading(true);
+    if (!hasLoadedRef.current) setIsLoading(true);
     setError(null);
+    setRefreshError(null);
 
     try {
-      const prData = await pullRequestsApi.get(projectId, prNumber, accessToken);
-      setPR(prData);
-
-      // Load reviews and comments
-      const [reviewsData, commentsData] = await Promise.all([
-        pullRequestsApi.listReviews(projectId, prNumber, accessToken),
-        pullRequestsApi.listComments(projectId, prNumber, accessToken),
-      ]);
-      setReviews(reviewsData.items);
-      setComments(commentsData.items);
+      setPR(await pullRequestsApi.get(projectId, prNumber, accessToken));
+      hasLoadedRef.current = true;
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to load pull request";
-      setError(message);
+      const message = getApiErrorMessage(err, "Failed to load pull request");
+      if (hasLoadedRef.current) setRefreshError(message);
+      else setError(message);
+      setIsLoading(false);
+      return;
+    }
+
+    try {
+      await loadConversation();
+    } catch (err) {
+      console.error("Failed to load reviews and comments:", err);
+      setRefreshError("Reviews and comments could not load.");
     } finally {
       setIsLoading(false);
     }
-  }, [projectId, prNumber, accessToken]);
+  }, [projectId, prNumber, accessToken, loadConversation]);
 
   useEffect(() => {
     loadPR();
@@ -175,11 +213,13 @@ export function PRDetail({
     if (!projectId || !prNumber || commits.length > 0) return;
 
     setIsLoadingCommits(true);
+    setCommitsError(null);
     try {
       const commitsData = await pullRequestsApi.getCommits(projectId, prNumber, accessToken);
       setCommits(commitsData.items);
     } catch (err) {
       console.error("Failed to load commits:", err);
+      setCommitsError(getApiErrorMessage(err, "Failed to load commits"));
     } finally {
       setIsLoadingCommits(false);
     }
@@ -190,6 +230,7 @@ export function PRDetail({
     if (!projectId || !prNumber || fileChanges.length > 0) return;
 
     setIsLoadingDiff(true);
+    setDiffError(null);
     try {
       const diffData = await pullRequestsApi.getDiff(projectId, prNumber, accessToken);
       setFileChanges(diffData.files);
@@ -202,6 +243,7 @@ export function PRDetail({
       setExpandedFiles(new Set(diffData.files.map((f) => f.path)));
     } catch (err) {
       console.error("Failed to load diff:", err);
+      setDiffError(getApiErrorMessage(err, "Failed to load file changes"));
     } finally {
       setIsLoadingDiff(false);
     }
@@ -220,6 +262,7 @@ export function PRDetail({
     if (!newComment.trim() || !accessToken) return;
 
     setIsSubmittingComment(true);
+    setCommentError(null);
     try {
       await pullRequestsApi.createComment(
         projectId,
@@ -228,27 +271,25 @@ export function PRDetail({
         accessToken
       );
       setNewComment("");
-      // Reload comments
-      const commentsData = await pullRequestsApi.listComments(
-        projectId,
-        prNumber,
-        accessToken
-      );
-      setComments(commentsData.items);
+      await handleConversationChange();
     } catch (err) {
       console.error("Failed to add comment:", err);
+      setCommentError(getApiErrorMessage(err, "Failed to add comment"));
     } finally {
       setIsSubmittingComment(false);
     }
   };
 
-  const handleCommentsChange = async () => {
-    const commentsData = await pullRequestsApi.listComments(
-      projectId,
-      prNumber,
-      accessToken
-    );
-    setComments(commentsData.items);
+  // The write already succeeded by the time this runs, so a failure here must
+  // not read as a failed write and invite the reader to send it twice.
+  const handleConversationChange = async () => {
+    try {
+      await loadConversation();
+      setRefreshError(null);
+    } catch (err) {
+      console.error("Failed to refresh reviews and comments:", err);
+      setRefreshError("Your change was saved, but reviews and comments could not refresh.");
+    }
   };
 
   const handleGitHubRetry = async () => {
@@ -327,9 +368,10 @@ export function PRDetail({
 
   if (error || !pr) {
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-8 text-center text-red-600 dark:border-red-900 dark:bg-red-900/20 dark:text-red-400">
-        {error || "Pull request not found"}
-      </div>
+      <LoadError
+        message={error || "Pull request not found"}
+        onRetry={() => void loadPR()}
+      />
     );
   }
 
@@ -477,7 +519,12 @@ export function PRDetail({
           accessToken={accessToken}
           userRole={userRole}
           onUpdate={setPR}
+          onReviewSubmitted={() => void handleConversationChange()}
         />
+      )}
+
+      {refreshError && (
+        <LoadError message={refreshError} onRetry={() => void loadPR()} />
       )}
 
       {/* Tabs */}
@@ -490,6 +537,7 @@ export function PRDetail({
                 ? "border-primary-600 text-primary-700 dark:border-primary-400 dark:text-primary-300"
                 : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
             )}
+            aria-pressed={activeTab === "conversation"}
             onClick={() => setActiveTab("conversation")}
           >
             <MessageSquare className="h-4 w-4" />
@@ -507,6 +555,7 @@ export function PRDetail({
                 ? "border-primary-600 text-primary-700 dark:border-primary-400 dark:text-primary-300"
                 : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
             )}
+            aria-pressed={activeTab === "commits"}
             onClick={() => setActiveTab("commits")}
           >
             <GitCommit className="h-4 w-4" />
@@ -524,6 +573,7 @@ export function PRDetail({
                 ? "border-primary-600 text-primary-700 dark:border-primary-400 dark:text-primary-300"
                 : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
             )}
+            aria-pressed={activeTab === "files"}
             onClick={() => setActiveTab("files")}
           >
             <FileCode className="h-4 w-4" />
@@ -608,14 +658,17 @@ export function PRDetail({
               <h3 className="font-medium text-slate-900 dark:text-slate-100">
                 Comments
               </h3>
-              <PRCommentThread
-                projectId={projectId}
-                prNumber={prNumber}
-                comments={comments}
-                accessToken={accessToken || ""}
-                currentUserId={currentUserId}
-                onCommentsChange={handleCommentsChange}
-              />
+              {/* Until the list loads, an empty thread would claim there are no comments. */}
+              {conversationLoaded && (
+                <PRCommentThread
+                  projectId={projectId}
+                  prNumber={prNumber}
+                  comments={comments}
+                  accessToken={accessToken || ""}
+                  currentUserId={currentUserId}
+                  onCommentsChange={() => void handleConversationChange()}
+                />
+              )}
 
               {/* Add comment form */}
               {accessToken && (
@@ -627,6 +680,11 @@ export function PRDetail({
                     rows={3}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden dark:border-slate-600 dark:bg-slate-700"
                   />
+                  {commentError && (
+                    <p role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400">
+                      {commentError}
+                    </p>
+                  )}
                   <div className="mt-2 flex justify-end">
                     <Button
                       size="sm"
@@ -648,6 +706,8 @@ export function PRDetail({
               <div className="flex items-center justify-center py-8">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
               </div>
+            ) : commitsError ? (
+              <LoadError message={commitsError} onRetry={() => void loadCommits()} />
             ) : commits.length === 0 ? (
               <div className="text-center text-sm text-slate-500 py-8">
                 No commits found
@@ -688,6 +748,8 @@ export function PRDetail({
               <div className="flex items-center justify-center py-8">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
               </div>
+            ) : diffError ? (
+              <LoadError message={diffError} onRetry={() => void loadDiff()} />
             ) : fileChanges.length === 0 ? (
               <div className="text-center text-sm text-slate-500 py-8">
                 No file changes found

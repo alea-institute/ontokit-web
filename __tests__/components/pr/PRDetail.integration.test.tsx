@@ -96,9 +96,11 @@ describe("PRDetail real API and child integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Comment" }) as HTMLButtonElement).disabled).toBe(false));
     expect((input as HTMLTextAreaElement).value).toBe("Retry this comment");
+    expect(screen.getByRole("alert").textContent).toContain("Comment denied");
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     expect(await screen.findByText("Retry this comment")).toBeDefined();
     expect((input as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(attempts).toBe(2);
   });
 
@@ -113,11 +115,88 @@ describe("PRDetail real API and child integration", () => {
     };
     mount();
     fireEvent.click(await screen.findByRole("button", { name: endpoint === "commits" ? "Commits" : "Files Changed" }));
-    await screen.findByText(endpoint === "commits" ? "No commits found" : "No file changes found");
+    expect((await screen.findByRole("alert")).textContent).toContain("Temporarily forbidden");
+    // A failed request is not an empty result.
+    expect(screen.queryByText(/^No (commits|file changes) found$/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Conversation" }));
     fireEvent.click(screen.getByRole("button", { name: endpoint === "commits" ? "Commits" : "Files Changed" }));
     expect(await screen.findByText(endpoint === "commits" ? "Recovered commit" : "+Recovered axiom")).toBeDefined();
     expect(attempts).toBe(2);
+  });
+
+  it.each(["commits", "diff"])("retries a rejected %s tab request in place", async (endpoint) => {
+    let attempts = 0;
+    handler = (path) => {
+      if (!path.endsWith(`/${endpoint}`)) return;
+      if (++attempts === 1) return json({ detail: "Temporarily forbidden" }, 403);
+      return endpoint === "commits"
+        ? json({ items: [], total: 0 })
+        : json({ files: [], total_additions: 0, total_deletions: 0, files_changed: 0 });
+    };
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: endpoint === "commits" ? "Commits" : "Files Changed" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(endpoint === "commits" ? "No commits found" : "No file changes found")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the pull request readable when reviews and comments fail, and retries them", async () => {
+    let failing = true;
+    comments = [{ ...comment }];
+    handler = path => path.endsWith("/reviews") && failing ? json({ detail: "Down" }, 403) : undefined;
+    mount();
+    expect((await screen.findByRole("alert")).textContent).toContain("Reviews and comments could not load.");
+    expect(screen.getByRole("heading", { name: "Review ontology" })).toBeDefined();
+    expect(screen.queryByText(/No comments yet/)).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Original comment")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not report a posted comment as failed when only the refresh fails", async () => {
+    let posted = false;
+    handler = (path, init) => {
+      if (!path.endsWith("/comments")) return;
+      if (init.method === "POST") { posted = true; return json({ ...comment, body: "Sent once" }); }
+      if (posted) return json({ detail: "Down" }, 403);
+    };
+    mount();
+    const input = await screen.findByPlaceholderText("Leave a comment...");
+    fireEvent.change(input, { target: { value: "Sent once" } });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Your change was saved");
+    expect((input as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("lists a review as soon as it is submitted", async () => {
+    const reviews: unknown[] = [];
+    handler = (path, init) => {
+      if (!path.endsWith("/reviews")) return;
+      if (init.method === "POST") {
+        const review = { id: "r1", pull_request_id: "pr", reviewer_id: "author", status: "commented", body: "Looks right", created_at: pr.created_at };
+        reviews.push(review);
+        return json(review);
+      }
+      return json({ items: reviews, total: reviews.length });
+    };
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    fireEvent.change(screen.getByPlaceholderText("Leave a comment (optional)"), { target: { value: "Looks right" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Comment" })[0]);
+    expect(await screen.findByRole("heading", { name: "Reviews" })).toBeDefined();
+    expect(screen.getByText("Looks right")).toBeDefined();
+  });
+
+  it("keeps a half-written review when the session token refreshes", async () => {
+    const view = mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    const body = screen.getByPlaceholderText("Leave a comment (optional)") as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: "Half a thought" } });
+    view.rerender(<PRDetail projectId="project" prNumber={7} accessToken="refreshed-token" currentUserId="author" />);
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/7"))).toHaveLength(2));
+    expect(body.isConnected).toBe(true);
+    expect(body.value).toBe("Half a thought");
   });
 
   it("renders mirror retry errors and replaces them with a successful receipt", async () => {

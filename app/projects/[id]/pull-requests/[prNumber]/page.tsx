@@ -22,8 +22,9 @@ export default function PullRequestDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Loading starts true and stays off once the project is here: a refreshed
+    // session must not unmount the pull request and the review being written.
     const fetchProject = async () => {
-      setIsLoading(true);
       setError(null);
 
       try {
@@ -60,7 +61,7 @@ export default function PullRequestDetailPage() {
     );
   }
 
-  if (error || !project) {
+  if (!project) {
     return (
       <>
         <Header />

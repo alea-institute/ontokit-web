@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SessionProvider } from 'next-auth/react';
 import type { Session } from 'next-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,10 +10,13 @@ const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => navigation, useParams: () => ({ id: 'project', prNumber: '7' }), usePathname: () => '/projects/project/pull-requests', useSearchParams: () => new URLSearchParams() }));
 const session: Session = { user: { id: 'author', name: 'Fixture User' }, accessToken: 'token', expires: '2099-01-01T00:00:00Z' };
 const initialPR = { id: 'pr', project_id: 'project', pr_number: 7, title: 'Review ontology', source_branch: 'feature', target_branch: 'main', status: 'open', author_id: 'author', github_sync_status: 'not_configured', created_at: '2026-09-01T12:00:00Z', review_count: 0, approval_count: 0, comment_count: 0, commits_ahead: 0, can_merge: true };
-function mount(options: { detail?: boolean; auth?: Session | null; role?: string; projectStatus?: number; handler?: (url: URL, init: RequestInit) => Response | undefined } = {}) {
+function mount(options: { detail?: boolean; auth?: Session | null; role?: string; projectStatus?: number; refreshed?: Session; handler?: (url: URL, init: RequestInit) => Response | undefined } = {}) {
   let current = { ...initialPR };
   const fetcher = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
-    const url = new URL(String(input)); const path = url.pathname;
+    const url = new URL(String(input), 'http://web.test'); const path = url.pathname;
+    // A network answer takes longer than a render; an instant one would hide a page that blanks while it waits.
+    if (options.refreshed) await new Promise(resolve => setTimeout(resolve, 10));
+    if (path === '/api/auth/session') return jsonResponse(options.refreshed ?? session);
     const override = options.handler?.(url, init); if (override) return override;
     if (path.endsWith('/pr-party/me')) return jsonResponse({ is_reviewer: false });
     if (path.endsWith('/notifications')) return jsonResponse({ items: [], unread_count: 0 });
@@ -29,7 +32,7 @@ function mount(options: { detail?: boolean; auth?: Session | null; role?: string
   });
   vi.stubGlobal('fetch', fetcher);
   const { wrapper: QueryWrapper } = llmHookHarness();
-  render(<SessionProvider session={options.auth === undefined ? session : options.auth} refetchOnWindowFocus={false}><QueryWrapper>{options.detail ? <DetailPage /> : <ListPage />}</QueryWrapper></SessionProvider>);
+  render(<SessionProvider session={options.auth === undefined ? session : options.auth} refetchOnWindowFocus={!!options.refreshed}><QueryWrapper>{options.detail ? <DetailPage /> : <ListPage />}</QueryWrapper></SessionProvider>);
   return fetcher;
 }
 beforeEach(() => sessionStorage.clear());
@@ -139,6 +142,18 @@ describe('pull request detail route passes project permissions and route identit
     expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.getByPlaceholderText('Leave a comment (optional)')).toBeDefined();
+  });
+  it('keeps a half-written review when returning to the tab refreshes the session', async () => {
+    const fetcher = mount({ detail: true, refreshed: { ...session, accessToken: 'refreshed' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    const body = screen.getByPlaceholderText('Leave a comment (optional)') as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: 'Half a thought' } });
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith('/pull-requests/7')
+      && new Headers(init?.headers).get('Authorization') === 'Bearer refreshed')).toBe(true));
+    // Let every load the new token started settle before looking.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+    expect(body.isConnected).toBe(true); expect(body.value).toBe('Half a thought');
   });
   it('renders anonymous detail without authenticated mutation controls', async () => {
     const fetcher = mount({ detail: true, auth: null, role: 'viewer' });
