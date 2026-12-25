@@ -81,7 +81,9 @@ export interface DuplicateDetectionResult {
   checked_at: string;
 }
 
+/** A quality job that has not produced a result: still queued, or ended without one. */
 export interface QualityJobPendingResponse {
   job_id: string;
-  status: "pending";
+  status: "pending" | "queued" | "running" | "failed" | "not_found";
+  error?: string | null;
 }
