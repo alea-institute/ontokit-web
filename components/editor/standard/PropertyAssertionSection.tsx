@@ -292,13 +292,16 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
             )}
           </div>
         ) : (
-          <div className="flex items-start gap-2">
+          <div
+            className="flex items-start gap-2"
+            // A value and its language are added together, once focus leaves both.
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) handleAddData(); }}
+          >
             <input
               type="text"
               value={dataValue}
               onChange={(e) => setDataValue(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
-              onBlur={() => { if (dataValue.trim()) handleAddData(); }}
               placeholder={selectedPropIri ? "Enter value..." : "Select a property first"}
               disabled={!selectedPropIri}
               className="flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500 dark:disabled:bg-slate-800"
@@ -310,6 +313,7 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
               type="text"
               value={dataLang}
               onChange={(e) => setDataLang(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
               className="w-14 shrink-0 rounded-md border border-dashed border-slate-300 bg-white px-2 py-1.5 text-center text-xs focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
               title="Language tag"
               placeholder="lang"
