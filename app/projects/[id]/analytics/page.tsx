@@ -57,9 +57,12 @@ export default function ProjectAnalyticsPage() {
           </Link>
         </div>
 
-        <h1 className="mb-8 text-2xl font-bold text-slate-900 dark:text-white">
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
           Project Analytics
         </h1>
+        <p className="mb-8 mt-1 text-sm text-slate-600 dark:text-slate-400">
+          Counts edits on the project&apos;s default branch.
+        </p>
 
         {/* Activity Chart */}
         <section className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-900">
