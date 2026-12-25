@@ -99,8 +99,15 @@ function DiffView({ diff }: { diff: PRDiffResponse }) {
                 <ChevronRight className="h-4 w-4 text-slate-400" />
               )}
               <Icon className={cn("h-4 w-4", config.color)} />
-              <span className="flex-1 truncate text-sm font-mono text-slate-900 dark:text-white">
-                {file.path}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-mono text-slate-900 dark:text-white">
+                  {file.path}
+                </span>
+                {file.change_type === "renamed" && file.old_path && (
+                  <span className="block break-all text-xs text-slate-500 dark:text-slate-400">
+                    renamed from {file.old_path}
+                  </span>
+                )}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 {file.additions > 0 && (

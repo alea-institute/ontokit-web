@@ -391,6 +391,19 @@ describe("CommitDetailView", () => {
 
   // --- Change type labels ---
 
+  it.each([
+    ["added", "Added"], ["deleted", "Deleted"], ["modified", "Modified"], ["renamed", "Renamed"],
+  ])("reads the change type %s as its letter", async (change_type, label) => {
+    mockGetDiff.mockResolvedValue({
+      ...mockDiffResponse,
+      files_changed: 1,
+      changes: [{ path: "terms.ttl", change_type, old_path: "ontology.ttl", additions: 0, deletions: 0 }],
+    });
+    render(<CommitDetailView {...defaultProps} />);
+    expect(await screen.findByText(label)).toBeDefined();
+    expect(!!screen.queryByText("renamed from ontology.ttl")).toBe(change_type === "renamed");
+  });
+
   it("handles all change type labels including delete and rename", async () => {
     mockGetDiff.mockResolvedValue({
       ...mockDiffResponse,
