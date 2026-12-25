@@ -28,7 +28,9 @@ export function PRCreateModal({
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [sourceBranch, setSourceBranch] = useState(currentBranch);
+  // Until the reader picks, follow the current branch: it can change once the branch list loads.
+  const [selectedSourceBranch, setSourceBranch] = useState<string | null>(null);
+  const sourceBranch = selectedSourceBranch ?? currentBranch;
   const [selectedTargetBranch, setTargetBranch] = useState<string | null>(null);
   const targetBranch = selectedTargetBranch ?? defaultBranch;
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -122,7 +124,7 @@ export function PRCreateModal({
         {/* Form */}
         <form onSubmit={handleSubmit} className="px-6 py-4">
           {error && (
-            <div className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
+            <div role="alert" className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
               {error}
             </div>
           )}

@@ -20,8 +20,8 @@ let lastRequestAt = 0;
 afterAll(async () => {
   await vi.waitFor(() => { if (Date.now() - lastRequestAt < RETRY_CHAIN_MS) throw new Error('settings requests are still retrying'); }, { timeout: 15_000, interval: 100 });
 });
-function mount(options: { role?: string; exemplar?: boolean; superadmin?: boolean; loadStatus?: number; auth?: Session | null; withMember?: boolean; exemplarSource?: string; source?: boolean } = {}) {
-  const initial = { ...project, source_file_path: options.source ? 'ontology.ttl' : null, exemplar_source_url: options.exemplarSource, user_role: options.role ?? 'owner', is_exemplar: options.exemplar ?? false, is_superadmin: options.superadmin ?? false };
+function mount(options: { description?: string | null; role?: string; exemplar?: boolean; superadmin?: boolean; loadStatus?: number; auth?: Session | null; withMember?: boolean; exemplarSource?: string; source?: boolean } = {}) {
+  const initial = { ...project, description: options.description === undefined ? project.description : options.description, source_file_path: options.source ? 'ontology.ttl' : null, exemplar_source_url: options.exemplarSource, user_role: options.role ?? 'owner', is_exemplar: options.exemplar ?? false, is_superadmin: options.superadmin ?? false };
   const member = { id: 'membership', user_id: 'editor', role: 'editor', can_self_merge_structural: false, user: { name: 'Fixture Editor', email: 'editor@example.invalid' } };
   let mutationFailure = false;
   class Socket extends EventTarget { static OPEN = 1; static CONNECTING = 0; readyState = 1; close = vi.fn(); }
@@ -101,6 +101,25 @@ describe('settings route through real project query, form and HTTP client', () =
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(screen.queryByText('Project settings saved successfully')).toBeNull();
     expect(client.getQueryData(projectQueryKeys.detail('project', true))).toMatchObject({ name: 'Renamed ontology' });
+  });
+
+  it('clears a stored description by sending the empty string the API needs', async () => {
+    const { fetcher, client } = mount();
+    fireEvent.change(await screen.findByLabelText('Description'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('Project settings saved successfully')).toBeDefined();
+    const request = fetcher.mock.calls.find(([, init]) => init?.method === 'PATCH')!;
+    expect(JSON.parse(String(request[1]?.body))).toEqual({ name: project.name, description: '', is_public: false });
+    expect(client.getQueryData(projectQueryKeys.detail('project', true))).toMatchObject({ description: '' });
+  });
+
+  it.each([null, ''])('sends no description when none is stored (%j) and none is entered', async description => {
+    const { fetcher } = mount({ description });
+    fireEvent.change(await screen.findByLabelText(/Project Name/), { target: { value: 'Renamed ontology' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('Project settings saved successfully')).toBeDefined();
+    const request = fetcher.mock.calls.find(([, init]) => init?.method === 'PATCH')!;
+    expect(JSON.parse(String(request[1]?.body))).toEqual({ name: 'Renamed ontology', is_public: false });
   });
 
   it.each(['https://example.org/ontology.ttl', 'javascript:alert(1)'])('displays exemplar provenance safely for %s', async source => {

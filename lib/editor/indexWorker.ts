@@ -1,11 +1,10 @@
 // Web Worker for building IRI index from Turtle content
 // This runs in a separate thread to avoid blocking the main UI
 
-export interface IriPosition {
-  line: number;
-  col: number;
-  len: number;
-}
+import { iterateSubjectLines, type IriPosition } from "@/lib/editor/turtleIris";
+import { parseObjectTerm } from "@/lib/ontology/turtleBlockParser";
+
+export type { IriPosition };
 
 export interface IndexWorkerMessage {
   type: 'index';
@@ -36,106 +35,30 @@ export interface IndexWorkerResult {
   };
 }
 
+// An rdfs:label and its whole string, in any quoting that closes on the same line
+const LABEL_LITERAL =
+  /(?:rdfs:label|<http:\/\/www\.w3\.org\/2000\/01\/rdf-schema#label>)\s*("""(?:[^"\\]|\\.|"(?!""))*"""|'''(?:[^'\\]|\\.|'(?!''))*'''|"(?!"")(?:[^"\\]|\\.)*"|'(?!'')(?:[^'\\]|\\.)*')/;
+
 // Build IRI index and label map from content
 // Only indexes IRIs in SUBJECT position (definitions)
 // This ensures we find where entities are defined, not where they're referenced
 function buildIriIndex(content: string): { index: Map<string, IriPosition>; labels: Map<string, string> } {
   const index = new Map<string, IriPosition>();
   const labels = new Map<string, string>();
-  const lines = content.split("\n");
-
-  // Extract @base and prefixes first (single pass)
-  // Support both @base and BASE, @prefix and PREFIX
-  let baseUri: string | null = null;
-  const prefixes = new Map<string, string>();
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    // Match @base or BASE declaration
-    if (!baseUri) {
-      const baseMatch = line.match(/@?base\s+<([^>]+)>/i);
-      if (baseMatch) {
-        baseUri = baseMatch[1];
-      }
-    }
-    // Match @prefix or PREFIX declarations - prefix name can be empty
-    const prefixMatch = line.match(/@?prefix\s+(\w*):\s*<([^>]+)>/i);
-    if (prefixMatch) {
-      prefixes.set(prefixMatch[1], prefixMatch[2]);
-    }
-  }
-
-  // Index IRIs that appear in SUBJECT position and extract rdfs:label values
-  // A subject starts a new triple block - it's NOT a continuation of a previous line
-  // Lines ending with , or ; indicate the next line is a continuation (object or predicate-object)
   let currentSubjectIri: string | null = null;
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    // Skip comments, empty lines, and prefix declarations
-    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("@") || trimmed.toUpperCase().startsWith("PREFIX")) continue;
-
-    // Check if previous non-empty line ends with , or ; (meaning this is a continuation)
-    let isContinuation = false;
-    for (let j = i - 1; j >= 0; j--) {
-      const prevTrimmed = lines[j].trim();
-      if (!prevTrimmed || prevTrimmed.startsWith("#")) continue; // Skip empty/comment lines
-      // If previous line ends with , or ; this is a continuation
-      if (prevTrimmed.endsWith(",") || prevTrimmed.endsWith(";")) {
-        isContinuation = true;
-      }
-      break; // Only check the immediately preceding non-empty line
-    }
-
-    if (!isContinuation) {
-      // This is a subject line — index the IRI
-      currentSubjectIri = null;
-
-      // Match full IRI or relative IRI at start of line: <...>
-      const fullIriMatch = trimmed.match(/^<([^>\s]+)>/);
-      if (fullIriMatch) {
-        let iri = fullIriMatch[1];
-        // Resolve relative IRIs against @base
-        if (baseUri && !iri.match(/^[a-z][a-z0-9+.-]*:/i)) {
-          iri = baseUri + iri;
-        }
-        currentSubjectIri = iri;
-        if (!index.has(iri)) {
-          const col = line.indexOf('<') + 1;
-          index.set(iri, { line: i + 1, col, len: fullIriMatch[0].length });
-        }
-      }
-
-      // Match prefixed name at start of line: prefix:local or :local
-      const prefixedMatch = trimmed.match(/^(\w*):([A-Za-z_][A-Za-z0-9_\-]*)/);
-      if (prefixedMatch) {
-        const prefix = prefixedMatch[1];
-        const localName = prefixedMatch[2];
-        const namespace = prefixes.get(prefix);
-        if (namespace) {
-          const fullIri = namespace + localName;
-          currentSubjectIri = fullIri;
-          if (!index.has(fullIri)) {
-            const prefixedName = `${prefix}:${localName}`;
-            const col = line.indexOf(prefixedName) + 1;
-            index.set(fullIri, {
-              line: i + 1,
-              col,
-              len: prefixedName.length
-            });
-          }
-        }
-      }
+  for (const { text, inLiteral, subject } of iterateSubjectLines(content)) {
+    if (subject !== undefined) {
+      currentSubjectIri = subject?.iri ?? null;
+      if (subject && !index.has(subject.iri)) index.set(subject.iri, subject.position);
     }
 
     // Extract rdfs:label from any line in the current subject block
-    if (currentSubjectIri && !labels.has(currentSubjectIri)) {
-      const labelMatch = trimmed.match(
-        /(?:rdfs:label|<http:\/\/www\.w3\.org\/2000\/01\/rdf-schema#label>)\s+"([^"]*)"(?:@(\w+))?/
-      );
+    const trimmed = text.trim();
+    if (currentSubjectIri && !inLiteral && !trimmed.startsWith("#") && !labels.has(currentSubjectIri)) {
+      const labelMatch = trimmed.match(LABEL_LITERAL);
       if (labelMatch) {
-        labels.set(currentSubjectIri, labelMatch[1]);
+        labels.set(currentSubjectIri, String(parseObjectTerm(labelMatch[1], {}).value));
       }
     }
   }
