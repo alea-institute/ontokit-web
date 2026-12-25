@@ -34,7 +34,7 @@ import { useTreeSearch } from "@/lib/hooks/useTreeSearch";
 import { useFilteredTree } from "@/lib/hooks/useFilteredTree";
 import { Share2, ArrowLeft, Info } from "lucide-react";
 import { DraggableTreeWrapper } from "@/components/editor/shared/DraggableTreeWrapper";
-import { useTreeDragDrop, type DragMode } from "@/lib/hooks/useTreeDragDrop";
+import { useTreeDragDrop, type ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
 import { useToast } from "@/lib/context/ToastContext";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { PendingSuggestionBadge } from "@/components/editor/PendingSuggestionBadge";
@@ -125,7 +125,7 @@ export interface StandardEditorLayoutProps {
   onUpdateIndividual?: (individualIri: string, data: TurtleIndividualUpdateData) => Promise<void>;
 
   // Drag-and-drop reparenting
-  onReparentClass?: (classIri: string, oldParentIris: string[], newParentIris: string[], mode: DragMode) => Promise<void>;
+  onReparentClass?: ReparentHandler;
   reparentOptimistic?: (iri: string, oldParentIri: string | null, newParentIri: string | null) => { previousNodes: ClassTreeNode[] };
   rollbackReparent?: (snapshot: { previousNodes: ClassTreeNode[] }) => void;
 
@@ -251,12 +251,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
   const treeLabelHintsRecord = useMemo(() => Object.fromEntries(treeLabelHints), [treeLabelHints]);
 
   // Drag-and-drop reparenting
-  const handleDndReparent = useCallback(async (
-    classIri: string,
-    oldParentIris: string[],
-    newParentIris: string[],
-    mode: DragMode,
-  ) => {
+  const handleDndReparent = useCallback<ReparentHandler>(async (classIri, oldParentIris, newParentIris, mode, ...restore) => {
     if (!onReparentClass || !reparentOptimistic || !rollbackReparent) return;
 
     // Optimistic tree update
@@ -265,7 +260,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
     const snapshot = reparentOptimistic(classIri, oldTreeParent, newTreeParent);
 
     try {
-      await onReparentClass(classIri, oldParentIris, newParentIris, mode);
+      return await onReparentClass(classIri, oldParentIris, newParentIris, mode, ...restore);
     } catch (err) {
       rollbackReparent(snapshot);
       toast.error(

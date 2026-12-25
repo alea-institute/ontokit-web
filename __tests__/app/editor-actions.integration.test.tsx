@@ -1346,6 +1346,15 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(parents?.sort()).toEqual((mode === "root" ? [] : mode.startsWith("add") ? [oldParent, otherParent, destination] : [otherParent, destination]).sort());
     await screen.findByText('Moved "Person"');
     expect(savedBodies[0]).toMatchObject({ base_revision: "base-commit", commit_message: "Update class Person" });
+
+    // Undo restores every parent, not only the one the tree showed.
+    const original = classParents;
+    classParents = parents as string[];
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    const undone = parseBlockTriples((savedBodies[1] as { content: string }).content, iri)
+      ?.filter(t => t.predicate === "http://www.w3.org/2000/01/rdf-schema#subClassOf").map(t => t.object.value);
+    expect(undone?.sort()).toEqual([...original].sort());
   });
 
   it.each([200, 403])("restores a changed class URL after branch initialization (ancestor HTTP %i)", async status => {

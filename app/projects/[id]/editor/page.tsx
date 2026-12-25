@@ -64,6 +64,7 @@ import { useSuggestionBeacon } from "@/lib/hooks/useSuggestionBeacon";
 import { DeleteImpactAnalysis } from "@/components/editor/DeleteImpactAnalysis";
 import { RemoteSyncIndicator } from "@/components/editor/RemoteSyncIndicator";
 import { ShareButton } from "@/components/editor/ShareButton";
+import type { ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
 import { useAnonymousSuggestion } from "@/lib/hooks/useAnonymousSuggestion";
 import { CreditModal } from "@/components/suggestions/CreditModal";
 import { ProposalSubmittedDialog } from "@/components/editor/ProposalSubmittedDialog";
@@ -1133,12 +1134,7 @@ export default function EditorPage() {
 
   // Handle drag-and-drop reparent class
   // Fetches full class detail, modifies parent_iris, then routes through the appropriate save handler
-  const handleReparentClass = useCallback(async (
-    classIri: string,
-    _oldParentIris: string[],
-    newParentIris: string[],
-    mode: "move" | "add",
-  ) => {
+  const handleReparentClass = useCallback<ReparentHandler>(async (classIri, _oldParentIris, newParentIris, mode, restoreParentIris) => {
     if (!isAnonymousProposalMode && !isSuggestionMode && !canWrite) throw new Error("Not authenticated");
     if (isSuggestionMode && !session?.accessToken) throw new Error("Not authenticated");
 
@@ -1147,7 +1143,9 @@ export default function EditorPage() {
 
     // Build new parent list based on mode
     let updatedParentIris: string[];
-    if (newParentIris.length === 0) {
+    if (restoreParentIris) {
+      updatedParentIris = restoreParentIris;
+    } else if (newParentIris.length === 0) {
       // Dropped on root zone — remove all parents
       updatedParentIris = [];
     } else if (mode === "add") {
@@ -1191,6 +1189,7 @@ export default function EditorPage() {
       ? handleSuggestClassUpdate
       : handleUpdateClass;
     await saveHandler(classIri, payload);
+    return detail.parent_iris;
   }, [session, canWrite, projectId, activeBranch, isAnonymousProposalMode, isSuggestionMode, handleUpdateClass, handleSuggestClassUpdate, handleAnonymousClassUpdate]);
 
   // Handle branch change
