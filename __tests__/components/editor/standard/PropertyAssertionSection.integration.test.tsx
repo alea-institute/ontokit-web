@@ -84,11 +84,13 @@ describe("property assertion editing through real search and parent state", () =
     render(<Editor />);
     fetchBoundary.mockResolvedValueOnce(new Response("denied", { status: 403 }));
     await search("Select property...", "blocked");
-    expect(screen.getByText("No properties found")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe("The search failed, so matches may exist.");
+    expect(screen.queryByText("No properties found")).toBeNull();
     await selectProperty();
     fetchBoundary.mockResolvedValueOnce(new Response("unavailable", { status: 403 }));
     await search("Search entity...", "failed");
-    expect(screen.getByText("No results")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe("The search failed, so matches may exist.");
+    expect(screen.queryByText("No results")).toBeNull();
     expect(screen.getByText("0 saves")).toBeDefined();
     fetchBoundary.mockResolvedValueOnce(response([{ iri: targetIri, label: "Recovered target" }]));
     await search("Search entity...", "recovered");

@@ -37,6 +37,10 @@ interface CommitDetailViewProps {
   className?: string;
 }
 
+/** The server spells a change as git's letter or as a word; this view works with the letter. */
+const CHANGE_LETTERS: Record<string, string> = { added: "A", deleted: "D", modified: "M", renamed: "R" };
+const changeLetter = (type: string) => CHANGE_LETTERS[type] ?? type;
+
 export function CommitDetailView({
   commit,
   projectId,
@@ -291,7 +295,8 @@ export function CommitDetailView({
               {/* File list with expandable diffs */}
               <div className="space-y-2">
                 {diff.changes.map((change) => {
-                  const typeInfo = getChangeTypeLabel(change.change_type);
+                  const changeType = changeLetter(change.change_type);
+                  const typeInfo = getChangeTypeLabel(changeType);
                   const isExpanded = expandedFiles.has(change.path);
                   const toggleExpanded = () => {
                     setExpandedFiles((prev) => {
@@ -327,16 +332,16 @@ export function CommitDetailView({
                           )}
                           <FileCode className={cn(
                             "h-4 w-4 flex-shrink-0",
-                            change.change_type === "A" && "text-green-600",
-                            change.change_type === "D" && "text-red-600",
-                            change.change_type === "M" && "text-amber-600",
-                            change.change_type === "R" && "text-blue-600"
+                            changeType === "A" && "text-green-600",
+                            changeType === "D" && "text-red-600",
+                            changeType === "M" && "text-amber-600",
+                            changeType === "R" && "text-blue-600"
                           )} />
                           <div className="min-w-0 text-left">
                             <span className="block break-all font-mono text-sm text-slate-700 dark:text-slate-300">
                               {change.path}
                             </span>
-                            {change.old_path && change.change_type === "R" && (
+                            {change.old_path && changeType === "R" && (
                               <span className="block break-all text-xs text-slate-500">
                                 renamed from {change.old_path}
                               </span>

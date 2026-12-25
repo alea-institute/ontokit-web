@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Trash2 } from "lucide-react";
 import { getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { projectOntologyApi } from "@/lib/api/client";
 import type { PropertyAssertion } from "@/lib/ontology/entityDetailExtractors";
@@ -112,11 +113,15 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
   const [selectedPropIri, setSelectedPropIri] = useState<string | null>(null);
   const [selectedPropLabel, setSelectedPropLabel] = useState<string>("");
   const [isPropSearching, setIsPropSearching] = useState(false);
+  const [propSearchFailed, setPropSearchFailed] = useState(false);
+  const [propSearchAttempt, setPropSearchAttempt] = useState(0);
   const [isPropFocused, setIsPropFocused] = useState(false);
 
   const [valueQuery, setValueQuery] = useState("");
   const [valueResults, setValueResults] = useState<{ iri: string; label?: string }[]>([]);
   const [isValueSearching, setIsValueSearching] = useState(false);
+  const [valueSearchFailed, setValueSearchFailed] = useState(false);
+  const [valueSearchAttempt, setValueSearchAttempt] = useState(0);
   const [isValueFocused, setIsValueFocused] = useState(false);
 
   const [dataValue, setDataValue] = useState("");
@@ -127,29 +132,45 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
 
   // Search properties
   useEffect(() => {
-    if (!propQuery.trim()) { setPropResults([]); setIsPropSearching(false); return; }
+    if (!propQuery.trim()) { setPropResults([]); setIsPropSearching(false); setPropSearchFailed(false); return; }
+    let cancelled = false;
     setIsPropSearching(true);
     const timer = setTimeout(async () => {
       try {
         const response = await projectOntologyApi.searchEntities(projectId, propQuery.trim(), accessToken, branch, "property");
+        if (cancelled) return;
         setPropResults(response.results);
-      } catch { setPropResults([]); } finally { setIsPropSearching(false); }
+        setPropSearchFailed(false);
+      } catch { if (!cancelled) { setPropResults([]); setPropSearchFailed(true); } } finally { if (!cancelled) setIsPropSearching(false); }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [propQuery, projectId, accessToken, branch]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [propQuery, projectId, accessToken, branch, propSearchAttempt]);
+
+  const retryPropSearch = () => {
+    setPropSearchAttempt((attempt) => attempt + 1);
+    propContainerRef.current?.querySelector("input")?.focus();
+  };
 
   // Search entities for object values
   useEffect(() => {
-    if (assertionType !== "object" || !valueQuery.trim()) { setValueResults([]); setIsValueSearching(false); return; }
+    if (assertionType !== "object" || !valueQuery.trim()) { setValueResults([]); setIsValueSearching(false); setValueSearchFailed(false); return; }
+    let cancelled = false;
     setIsValueSearching(true);
     const timer = setTimeout(async () => {
       try {
         const response = await projectOntologyApi.searchEntities(projectId, valueQuery.trim(), accessToken, branch);
+        if (cancelled) return;
         setValueResults(response.results);
-      } catch { setValueResults([]); } finally { setIsValueSearching(false); }
+        setValueSearchFailed(false);
+      } catch { if (!cancelled) { setValueResults([]); setValueSearchFailed(true); } } finally { if (!cancelled) setIsValueSearching(false); }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [valueQuery, projectId, accessToken, branch, assertionType]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [valueQuery, projectId, accessToken, branch, assertionType, valueSearchAttempt]);
+
+  const retryValueSearch = () => {
+    setValueSearchAttempt((attempt) => attempt + 1);
+    valueContainerRef.current?.querySelector("input")?.focus();
+  };
 
   // Click outside handlers
   useEffect(() => {
@@ -224,6 +245,8 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
                     <span className="font-medium text-slate-700 dark:text-slate-200">{r.label || getLocalName(r.iri)}</span>
                   </button>
                 ))
+              ) : propSearchFailed ? (
+                <SearchFailure onRetry={retryPropSearch} />
               ) : (
                 <p className="py-2 text-center text-xs text-slate-500">No properties found</p>
               )}
@@ -259,6 +282,8 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
                         </div>
                       </button>
                     ))
+                  ) : valueSearchFailed ? (
+                    <SearchFailure onRetry={retryValueSearch} />
                   ) : (
                     <p className="py-4 text-center text-sm text-slate-500">No results</p>
                   )}
