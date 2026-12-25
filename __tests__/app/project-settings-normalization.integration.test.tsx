@@ -212,6 +212,60 @@ describe('settings normalization through the real page, query hooks and HTTP cli
     expect(screen.queryByText(jobStatus === 'failed' ? 'Normalizer rejected source' : 'Normalization job failed')).toBeNull();
   });
 
+  it('reports a failed job beside its button and withdraws the queued message', async () => {
+    await mount(); await queue();
+    expect(screen.getByText(/Normalization job queued - processing/)).toBeDefined();
+    route = url => url.pathname.includes('/normalization/jobs/') ? jsonResponse({ status: 'failed', error: 'Normalizer rejected source' }) : undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const alert = section().getByRole('alert');
+    expect(alert.textContent).toContain('Normalization failed');
+    expect(alert.textContent).toContain('Normalizer rejected source');
+    expect(screen.queryByText(/Normalization job queued/)).toBeNull();
+    route = () => undefined; await queue();
+    expect(section().queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    { result: { status: 'failed', error: 'Parser ran out of memory' }, text: 'Parser ran out of memory' },
+    { result: { error: 'Storage is read-only' }, text: 'Storage is read-only' },
+    { result: { status: 'failed' }, text: 'Normalization job failed' },
+  ])('does not call a job complete when its result says $result', async ({ result, text }) => {
+    await mount(); await queue();
+    route = url => url.pathname.includes('/normalization/jobs/') ? jsonResponse({ status: 'complete', result, error: null }) : undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(section().getByRole('alert').textContent).toContain(text);
+    expect(screen.queryByText('Normalization completed successfully')).toBeNull();
+  });
+
+  it('still reports success when the follow-up status check fails', async () => {
+    await mount(); await queue();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    route = url => url.pathname.includes('/normalization/jobs/') ? jsonResponse({ status: 'complete', result: {}, error: null })
+      : url.pathname.endsWith('/normalization/status') ? jsonResponse({ detail: 'Status unavailable' }, 403) : undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(await screen.findByText('Normalization completed successfully')).toBeDefined();
+    expect(section().queryByRole('alert')).toBeNull();
+  });
+
+  it('stops waiting for a job it can no longer reach', async () => {
+    await mount(); await queue();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    route = url => url.pathname.includes('/normalization/jobs/') ? jsonResponse({ detail: 'Poll unavailable' }, 403) : undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(section().getByRole('alert').textContent).toContain('Lost contact with the normalization job');
+    expect(section().getByRole('button', { name: 'Run Normalization' }).hasAttribute('disabled')).toBe(false);
+    const count = jobCalls().length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(jobCalls()).toHaveLength(count);
+  });
+
+  it('does not call an ontology normalized while its status is unknown', async () => {
+    status = { ...status, needs_normalization: null };
+    await mount('Not checked yet');
+    expect(section().queryByText('Ontology is already normalized')).toBeNull();
+    expect(section().getByRole('button', { name: 'Run Normalization' })).toBeDefined();
+  });
+
   it('renders imported, manual preview and automatic history and closes the history panel', async () => {
     route = url => url.pathname.endsWith('/normalization/history') ? jsonResponse({ items: ['import', 'manual', 'scheduled'].map((trigger_type, i) => ({ id: String(i), trigger_type, is_dry_run: i === 1, created_at: '2026-09-01T12:00:00Z', report, commit_hash: i === 0 ? 'abcdef123456' : null })) }) : undefined;
     await mount(); fireEvent.click(section().getByRole('button', { name: 'History' }));
