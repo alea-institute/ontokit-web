@@ -6,8 +6,8 @@
  * description from the existing statement, or the save deletes it unseen.
  */
 
-import { parseBlockText, parseObjectTerm, resolveTerm, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
-import { literalKey, XSD_BOOLEAN, XSD_STRING, type ParsedStatement } from "@/lib/ontology/turtleStatement";
+import { parseObjectTerm, resolveTerm, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { literalKey, parseStatement, XSD_BOOLEAN, XSD_STRING, type Entry } from "@/lib/ontology/turtleStatement";
 import {
   escapeRegex,
   iriTurtleForms,
@@ -52,52 +52,48 @@ export function isTrue(object: ParsedObject): boolean {
 }
 
 /**
- * The data without a `deprecated` the statement already agrees with, however
+ * The data without a `deprecated` the source already agrees with, however
  * it spells it, so a save leaves that spelling alone.
  */
-export function withoutSettledFlag<T extends { deprecated?: boolean }>(data: T, { entries }: ParsedStatement): T {
+export function withoutSettledFlag<T extends { deprecated?: boolean }>(data: T, entries: Entry[]): T {
   const deprecated = entries.some(({ predicateIri, objects }) =>
     predicateIri === OWL_DEPRECATED_IRI && objects.some(({ object }) => isTrue(object)));
   return data.deprecated === deprecated ? { ...data, deprecated: undefined } : data;
 }
 
 /**
- * The predicate-object pairs of a statement that the form does not speak for:
+ * The predicate-object pairs of an entity that the form does not speak for:
  * every object for which `isHeld` is false. A save has to leave them in place.
  */
 export function carriedEntries(
-  { entries }: ParsedStatement,
+  entries: Entry[],
   isHeld: (predicateIri: string, object: ParsedObject) => boolean,
 ): string[] {
   return entries.flatMap(({ predicate, predicateIri, objects }) =>
     objects.filter(({ object }) => !isHeld(predicateIri, object)).map(({ token }) => `${predicate.text} ${token.text}`));
 }
 
-function literalTriples(block: string, declarations: ParsedDeclarations): Set<string> {
-  const keys = new Set<string>();
-  for (const { predicate, object } of parseBlockText(block, declarations) ?? []) {
-    const key = literalKey(object);
-    if (key !== null) keys.add(`${predicate} ${key}`);
-  }
-  return keys;
+function literalTriples(entries: Entry[]): Set<string> {
+  return new Set(entries.flatMap(({ predicateIri, objects }) =>
+    objects.filter(({ object }) => literalKey(object) !== null).map(({ key }) => `${predicateIri} ${key}`)));
 }
 
 /**
  * Drop the `owl:Axiom` provenance of literals a save deleted.
  *
- * An axiom goes only when it annotates a literal that `subjectIri` had in
- * `oldBlock` and lacks in `newBlock`. Terms compare by meaning, so an axiom
+ * An axiom goes only when it annotates a literal that `subjectIri` had among
+ * its `existing` entries and lacks in `newBlock`. Terms compare by meaning, so an axiom
  * may quote a literal differently from the block. An axiom that shares a line
  * with other content stays rather than risk erasing that content.
  */
 export function pruneOrphanedAxioms(
   source: string,
   subjectIri: string,
-  { oldBlock, newBlock }: { oldBlock: string; newBlock: string },
+  { existing, newBlock }: { existing: Entry[]; newBlock: string },
   declarations: ParsedDeclarations,
 ): string {
-  const kept = literalTriples(newBlock, declarations);
-  const deleted = new Set([...literalTriples(oldBlock, declarations)].filter((triple) => !kept.has(triple)));
+  const kept = literalTriples(parseStatement(newBlock, declarations).entries);
+  const deleted = new Set([...literalTriples(existing)].filter((triple) => !kept.has(triple)));
   if (deleted.size === 0) return source;
 
   const { prefixes, base } = declarations;

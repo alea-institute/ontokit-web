@@ -10,7 +10,6 @@ import {
   parseDeclarations,
   reverseMap,
   toTurtle,
-  findEntityStatement,
   literal,
   isIriValue,
   annotationObject,
@@ -19,9 +18,9 @@ import {
   OWL_DEPRECATED_IRI,
 } from "@/lib/ontology/turtleUtils";
 import { carriedEntries, isNamedIri, isPlainText, pruneOrphanedAxioms, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
-import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
-import { patchStatement } from "@/lib/ontology/turtleBlockPatch";
-import { parseStatement, type Entry } from "@/lib/ontology/turtleStatement";
+import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
+import { entriesOf, parseStatements, type Entry } from "@/lib/ontology/turtleStatement";
 
 const XSD_BOOLEAN_IRI = "http://www.w3.org/2001/XMLSchema#boolean";
 const RDFS_LABEL_IRI = "http://www.w3.org/2000/01/rdf-schema#label";
@@ -179,8 +178,8 @@ function genBlock(
 /**
  * Update a class definition in Turtle source text.
  *
- * Finds the class's statement by IRI (handling full IRIs, prefixed names, and
- * relative IRIs via @base) and changes the triples the data changes. All other
+ * Finds every statement about the class (handling full IRIs, prefixed names,
+ * and relative IRIs via @base) and changes the triples the data changes. All other
  * text keeps its bytes, comments and layout included.
  *
  * @throws Error if the class block cannot be found in the source
@@ -191,28 +190,29 @@ export function updateClassInTurtle(
   data: TurtleClassUpdateData,
 ): string {
   const declarations = parseDeclarations(source);
-  const statement = findEntityStatement(source, classIri, declarations);
-  if (!statement) {
+  const statements = statementsAbout(source, classIri);
+  if (statements.length === 0) {
     throw new Error(
       `Could not find class "${classIri}" in ontology source. ` +
         `The class may have been added via the form and not yet committed to the source file.`,
     );
   }
 
-  const existing = parseStatement(statement.text, declarations);
+  const parsed = parseStatements(statements, declarations);
+  const existing = entriesOf(parsed);
   const settled = withoutSettledFlag(data, existing);
   const newBlock = genBlock(
     classIri,
     settled,
     reverseMap(declarations.prefixes),
-    existing.entries,
+    existing,
     carriedEntries(existing, heldByForm(settled)),
   );
 
   return pruneOrphanedAxioms(
-    patchStatement(source, statement, newBlock, declarations),
+    patchStatements(source, parsed, newBlock, declarations),
     classIri,
-    { oldBlock: statement.text, newBlock },
+    { existing, newBlock },
     declarations,
   );
 }

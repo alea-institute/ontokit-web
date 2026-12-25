@@ -7,7 +7,7 @@ import {
   type ParsedObject,
   type TurtleToken,
 } from "@/lib/ontology/turtleBlockParser";
-import { RDF_TYPE_IRI, type ParsedDeclarations } from "@/lib/ontology/turtleUtils";
+import { RDF_TYPE_IRI, type ParsedDeclarations, type TurtleStatement } from "@/lib/ontology/turtleUtils";
 
 export const XSD_BOOLEAN = "http://www.w3.org/2001/XMLSchema#boolean";
 export const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
@@ -44,8 +44,19 @@ export interface Entry {
 }
 
 export interface ParsedStatement {
+  statement: Pick<TurtleStatement, "start" | "end" | "text">;
   entries: Entry[];
   terminated: boolean;
+}
+
+/** Read each statement about an entity. @throws Error if one is not well formed */
+export function parseStatements(statements: TurtleStatement[], declarations: ParsedDeclarations): ParsedStatement[] {
+  return statements.map((statement) => ({ ...parseStatement(statement.text, declarations), statement }));
+}
+
+/** Everything the statements say, as one list. */
+export function entriesOf(statements: ParsedStatement[]): Entry[] {
+  return statements.flatMap(({ entries }) => entries);
 }
 
 /**
@@ -54,7 +65,10 @@ export interface ParsedStatement {
  * @throws Error if it is not well formed. Reading on would attribute the next
  *   statement's terms to this subject, and a save would then overwrite them.
  */
-export function parseStatement(text: string, { prefixes, base }: ParsedDeclarations): ParsedStatement {
+export function parseStatement(
+  text: string,
+  { prefixes, base }: ParsedDeclarations,
+): Pick<ParsedStatement, "entries" | "terminated"> {
   const [subject, ...tokens] = tokenizeTurtle(text);
   const entries: Entry[] = [];
   let entry: Entry | null = null;
