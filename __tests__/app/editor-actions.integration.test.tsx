@@ -2036,6 +2036,22 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+
+  it.each(["suggester", "owner"])("keeps every toolbar control named for a %s when a phone hides its text", async role => {
+    projectResponse = { ...projectResponse, user_role: role };
+    mount();
+    await screen.findByText("Person");
+    // The phone rule behind Tailwind's `hidden sm:inline`, which this DOM would not otherwise apply.
+    const phone = document.createElement("style");
+    phone.textContent = ".hidden { display: none }";
+    document.head.append(phone);
+    try {
+      const names = role === "owner" ? ["Health", "History", "PRs"] : ["Health", "History", "PRs", "My Suggestions"];
+      for (const name of names) expect.soft(screen.queryAllByRole("button", { name: new RegExp(`^${name}`) }), name).toHaveLength(1);
+    } finally {
+      phone.remove();
+    }
+  });
 });
 
 it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {
