@@ -21,6 +21,7 @@ import { ViewerEditorSwitcher } from "@/components/editor/ViewerEditorSwitcher";
 import { readSelectionFromSearchParams } from "@/lib/utils/selectionUrl";
 import { DeveloperEditorLayout } from "@/components/editor/developer/DeveloperEditorLayout";
 import { StandardEditorLayout } from "@/components/editor/standard/StandardEditorLayout";
+import { UnsavedSourceBar } from "@/components/editor/standard/UnsavedSourceBar";
 import { BranchSelector, RevisionHistoryPanel, HistoryButton } from "@/components/revision";
 import { HealthCheckPanel } from "@/components/editor/HealthCheckPanel";
 import { useQueryClient } from "@tanstack/react-query";
@@ -89,6 +90,7 @@ import {
  * gate the bare-key suggestion shortcuts so they only fire — and only consume
  * the event — when the user is actually reviewing a suggestion (H-1).
  */
+const SAVE_CANCELLED = "Save cancelled";
 const ENTITY_IRI_IN_USE = "An entity with this IRI already exists. Change the label or the IRI.";
 const INVALID_ENTITY_IRI = "This IRI is not valid. Enter a full address with no spaces, such as https://example.org/Name.";
 
@@ -500,6 +502,8 @@ export default function EditorPage() {
     }
     setSourceIriIndex(new Map());
     loadRootClasses();
+    // An open entity may be one that this save just wrote.
+    setDetailRefreshKey((key) => key + 1);
     iriPatternDetectedRef.current = false;
     queryClient.invalidateQueries({ queryKey: branchQueryKeys.list(projectId, session?.accessToken) });
 
@@ -509,10 +513,24 @@ export default function EditorPage() {
     setPendingSave(null);
   }, [projectId, session, canWrite, pendingSave, loadRootClasses, queryClient, setSourceIriIndex, saveDirectSource, checkDraftRevision, sourceDraftScope]);
 
+  // Standard mode has no Source panel, so its bar saves what Source would.
+  const unsavedBarRef = useRef<HTMLDivElement>(null);
+  const handleSaveUnsaved = async () => {
+    if (!sourceDraft) return;
+    try {
+      await handleSaveSource(sourceDraft.content, sourceDraft.baseRevision);
+    } catch (error) {
+      // A conflict has its own banner, and the author knows about a cancel.
+      const known = error instanceof SourceRevisionConflictError
+        || (error instanceof Error && error.message === SAVE_CANCELLED);
+      if (!known) toast.error("Changes not saved", error instanceof Error ? error.message : undefined);
+    }
+  };
+
   const handleCommitDialogClose = useCallback((open: boolean) => {
     setCommitDialogOpen(open);
     if (!open && pendingSave) {
-      pendingSaveRejectRef.current?.(new Error("Save cancelled"));
+      pendingSaveRejectRef.current?.(new Error(SAVE_CANCELLED));
       pendingSaveResolveRef.current = null;
       pendingSaveRejectRef.current = null;
       setPendingSave(null);
@@ -1927,6 +1945,14 @@ export default function EditorPage() {
               </div>
             ) : (
               <StandardEditorLayout
+                notice={canEdit && canWrite && !isSuggestionMode && !reviewActive && (
+                  <UnsavedSourceBar
+                    ref={unsavedBarRef}
+                    draft={sourceDraft}
+                    onlyAdded={sourceDraft?.content === sourceContent}
+                    onSave={handleSaveUnsaved}
+                  />
+                )}
                 projectId={projectId}
                 accessToken={session?.accessToken}
                 userId={session?.user?.id}
@@ -2038,7 +2064,11 @@ export default function EditorPage() {
         open={commitDialogOpen}
         onOpenChange={handleCommitDialogClose}
         onConfirm={handleCommitConfirm}
-        returnFocus={() => sourceEditorRef.current?.focus?.()}
+        returnFocus={() => {
+          const bar = unsavedBarRef.current;
+          if (bar) (bar.querySelector("button") ?? bar).focus();
+          else sourceEditorRef.current?.focus?.();
+        }}
         defaultMessage="Update ontology"
       />
 
