@@ -369,20 +369,6 @@ describe("Project viewer route through real providers and API", () => {
     expect(boundary.signIn).not.toHaveBeenCalled();
   });
 
-  // Disabled-mode anonymous roles must not expose settings or import actions.
-  it("offers a tokenless owner no settings links in disabled mode", async () => {
-    vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "disabled");
-    const view = mount();
-    await screen.findByRole("heading", { name: "No Ontology File" });
-    expect(screen.queryByTitle("Project settings")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Go to Settings" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Import a new project" })).toBeNull();
-    view.unmount(); client.clear();
-    projectResponse = { ...projectResponse, source_file_path: "ontology.ttl" };
-    mount(); await screen.findByText("Person");
-    expect(screen.queryByTitle("Project settings")).toBeNull();
-  });
-
   it.each([
     ["standard", "Properties"], ["standard", "Individuals"],
     ["developer", "Properties"], ["developer", "Individuals"],
@@ -403,5 +389,19 @@ describe("Project viewer route through real providers and API", () => {
     expect(screen.queryByText("First reader's entry")).toBeNull();
     expect(await screen.findByText("Search unavailable")).toBeDefined();
     expect(screen.queryByText("First reader's entry")).toBeNull();
+  });
+
+  // Disabled-mode anonymous roles must not expose settings or import actions.
+  it("offers a tokenless owner no settings links in disabled mode", async () => {
+    vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "disabled");
+    const view = mount();
+    await screen.findByRole("heading", { name: "No Ontology File" });
+    expect(screen.queryByTitle("Project settings")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Go to Settings" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Import a new project" })).toBeNull();
+    view.unmount(); client.clear();
+    projectResponse = { ...projectResponse, source_file_path: "ontology.ttl" };
+    mount(); await screen.findByText("Person");
+    expect(screen.queryByTitle("Project settings")).toBeNull();
   });
 });
