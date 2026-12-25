@@ -13,7 +13,8 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
   },
 }));
 
-vi.mock("@/lib/utils", () => ({
+vi.mock("@/lib/utils", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/utils")>(),
   getLocalName: (iri: string) => {
     const hash = iri.lastIndexOf("#");
     return hash >= 0 ? iri.substring(hash + 1) : iri.substring(iri.lastIndexOf("/") + 1);
@@ -60,6 +61,7 @@ vi.mock("@/components/editor/shared/EntityTree", () => ({
   ),
 }));
 
+import { ApiError } from "@/lib/api/client";
 import { PropertyTree } from "@/components/editor/standard/PropertyTree";
 
 // ── Tests ──────────────────────────────────────────────────────────
@@ -109,6 +111,16 @@ describe("PropertyTree", () => {
     await waitFor(() => {
       expect(screen.getByText("Server error")).toBeDefined();
     });
+  });
+
+  it("gives the server's reason in plain words and loads again on request", async () => {
+    mockSearchEntities.mockRejectedValueOnce(new ApiError(403, "Forbidden", '{"detail":"The index is locked"}'));
+    mockSearchEntities.mockResolvedValueOnce({ results: [] });
+    render(<PropertyTree {...defaultProps} />);
+    expect((await screen.findByRole("alert")).textContent).toBe("The index is locked");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No properties found in this ontology")).toBeDefined();
+    expect(mockSearchEntities).toHaveBeenCalledTimes(2);
   });
 
   it("shows generic error for non-Error rejections", async () => {
