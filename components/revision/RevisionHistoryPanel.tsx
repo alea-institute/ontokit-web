@@ -1,7 +1,8 @@
 "use client";
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getApiErrorMessage, isAccessRefused } from "@/lib/api/client";
 import { revisionsApi, type RevisionCommit } from "@/lib/api/revisions";
 import { calendarDaysAgo, cn } from "@/lib/utils";
 import {
@@ -45,28 +46,45 @@ export function RevisionHistoryPanel({
   const [selectedCommit, setSelectedCommit] = useState<RevisionCommit | null>(null);
   const { defaultBranch } = useBranch();
 
+  // Whose history is on screen. A renewed session asks for the same one again, so
+  // that load runs behind it and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
+  const requestRef = useRef(0);
+
   const loadHistory = useCallback(async () => {
     if (!projectId) return;
 
-    setIsLoading(true);
-    setError(null);
+    const request = ++requestRef.current;
+    const asked = JSON.stringify([projectId, !!accessToken]);
+    const isBehind = shownRef.current === asked;
+    if (!isBehind) {
+      shownRef.current = null;
+      setIsLoading(true);
+      setError(null);
+    }
 
     try {
       const response = await revisionsApi.getHistory(projectId, accessToken);
+      if (request !== requestRef.current) return;
+      shownRef.current = asked;
       setCommits(response.commits);
       setRefs(response.refs);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to load history";
-      setError(message);
+      if (request !== requestRef.current || (isBehind && !isAccessRefused(err))) return;
+      shownRef.current = null;
+      setError(getApiErrorMessage(err, "Failed to load history"));
     } finally {
-      setIsLoading(false);
+      if (request === requestRef.current) setIsLoading(false);
     }
   }, [projectId, accessToken]);
 
   useEffect(() => {
     if (isOpen) {
       loadHistory();
+    } else {
+      // Opening it again is a request for the current history, not the last one shown.
+      requestRef.current++;
+      shownRef.current = null;
     }
   }, [isOpen, loadHistory]);
 
@@ -156,12 +174,16 @@ export function RevisionHistoryPanel({
         ) : (
           <div className="h-full overflow-y-auto">
             {isLoading ? (
-              <div className="flex items-center justify-center py-8">
+              <div role="status" className="flex items-center justify-center py-8">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
+                <span className="sr-only">Loading history</span>
               </div>
             ) : error ? (
-              <div className="px-4 py-8 text-center text-sm text-red-500">
-                {error}
+              <div role="alert" className="px-4 py-8 text-center text-sm text-red-600 dark:text-red-400">
+                <p className="break-words">{error}</p>
+                <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadHistory()}>
+                  Try again
+                </Button>
               </div>
             ) : commits.length === 0 ? (
               <div className="px-4 py-8 text-center text-sm text-slate-500">
