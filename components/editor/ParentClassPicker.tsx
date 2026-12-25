@@ -227,7 +227,7 @@ export function ParentClassPicker({
                   <span className="text-[9px] font-bold text-owl-class">C</span>
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-slate-900 dark:text-white">
+                  <p className={cn("truncate font-medium", subclasses.has(result.iri) ? "text-slate-500 dark:text-slate-400" : "text-slate-900 dark:text-white")}>
                     {result.label || getLocalName(result.iri)}
                   </p>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">
