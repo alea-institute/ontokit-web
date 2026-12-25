@@ -1666,24 +1666,6 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
   });
 
-  it("keeps an earlier suggestion when its class is moved", async () => {
-    const destination = "https://example.test/Destination";
-    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }];
-    projectResponse = { ...projectResponse, user_role: "suggester" };
-    installTreeGeometry({ [iri]: 100, [destination]: 125 });
-    await editAndSave(await openSuggestionForm("class"), "Suggested label");
-    await waitFor(() => expect(suggestionBodies).toHaveLength(1));
-
-    const row = await screen.findByRole("treeitem", { name: /Suggested label/ }); row.focus();
-    fireEvent.keyDown(row, { key: " ", code: "Space" });
-    await screen.findByText("Drop here to make root class");
-    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
-    fireEvent.keyDown(document, { key: " ", code: "Space" });
-    await waitFor(() => expect(suggestionBodies).toHaveLength(2));
-    expect(parseBlockTriples(suggestionBodies[1].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
-    expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
-  });
-
   describe("while an earlier save is still running", () => {
     const siblingIri = "https://example.test/Sibling";
     const twoClasses = () => {
@@ -1744,6 +1726,24 @@ describe('editor route real tree actions and keyboard orchestration', () => {
       expect(content).toContain('"First edit"@en');
       expect(content).not.toContain("ex:Sibling");
     });
+  });
+
+  it("keeps an earlier suggestion when its class is moved", async () => {
+    const destination = "https://example.test/Destination";
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }];
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    await editAndSave(await openSuggestionForm("class"), "Suggested label");
+    await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+
+    const row = await screen.findByRole("treeitem", { name: /Suggested label/ }); row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await waitFor(() => expect(suggestionBodies).toHaveLength(2));
+    expect(parseBlockTriples(suggestionBodies[1].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
+    expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
   });
 
   it("discards an active suggestion session when switching the editor branch", async () => {
