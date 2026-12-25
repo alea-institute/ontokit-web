@@ -30,6 +30,7 @@ import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
 import { RelationshipSection, type RelationshipGroup, type RelationshipTarget } from "@/components/editor/standard/RelationshipSection";
+import { findRemovedAssertions } from "@/lib/ontology/turtleIndividualUpdater";
 import { PropertyAssertionSection } from "@/components/editor/standard/PropertyAssertionSection";
 import { LABEL_IRI, COMMENT_IRI, DEFINITION_IRI, SEE_ALSO_IRI, getAnnotationPropertyInfo } from "@/lib/ontology/annotationProperties";
 import { AutoSaveAffordanceBar } from "@/components/editor/AutoSaveAffordanceBar";
@@ -142,6 +143,7 @@ function IndividualDetailContent({
 
 
   const editInitializedRef = useRef(false);
+  const loadedFormRef = useRef<object | null>(null);
   const toast = useToast();
 
   const buildDraftEntry = useCallback((): IndividualDraftEntry | null => {
@@ -158,6 +160,7 @@ function IndividualDetailContent({
       annotations: editAnnotations,
       relationships: editRelationships,
       deprecated: detail?.deprecated ?? false,
+      base: loadedFormRef.current ?? undefined,
       updatedAt: Date.now(),
     };
   }, [editLabels, editComments, editDefinitions, editTypeIris, editSameAsIris, editDifferentFromIris, editObjectAssertions, editDataAssertions, editAnnotations, editRelationships, detail]);
@@ -206,6 +209,10 @@ function IndividualDetailContent({
         differentFromIris: draft.differentFromIris,
         objectPropertyAssertions: draft.objectPropertyAssertions,
         dataPropertyAssertions: draft.dataPropertyAssertions,
+        removedAssertions: detail ? [
+          ...findRemovedAssertions(detail.objectPropertyAssertions, draft.objectPropertyAssertions),
+          ...findRemovedAssertions(detail.dataPropertyAssertions, draft.dataPropertyAssertions),
+        ] : [],
         annotations: [...cleanAnnotations, ...relationshipAnnotations],
         deprecated: draft.deprecated,
         seeAlsoIris: draft.relationships
@@ -281,6 +288,7 @@ function IndividualDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    loadedRef: loadedFormRef,
     form: {
       labels: editLabels, comments: editComments, definitions: editDefinitions,
       typeIris: editTypeIris, sameAsIris: editSameAsIris, differentFromIris: editDifferentFromIris,
@@ -355,6 +363,7 @@ function IndividualDetailContent({
       setEditDataAssertions(d.dataPropertyAssertions);
       setEditAnnotations(d.annotations);
       setEditRelationships(d.relationships);
+      loadedFormRef.current = d.base ?? null;
       editInitializedRef.current = true;
       setIsEditing(true);
       clearRestoredDraft();
@@ -531,7 +540,7 @@ function IndividualDetailContent({
               <div className="space-y-2">
                 {editLabels.map((label, index) => (
                   <div key={index} className="flex items-center gap-2">
-                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" aria-label={`Label ${labelRowName(editLabels, index)}`} className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
+                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" aria-label={`Label ${labelRowName(editLabels, index)}`} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
                     <LanguagePicker ariaLabel={`Label language ${labelRowName(editLabels, index)}`} value={label.lang} onChange={(code) => { updateLabel(index, "lang", code); triggerSave(); }} />
                     {editLabels.length > 1 ? (
                       <button onClick={() => removeLabel(index)} className="rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20" title="Remove" aria-label={`Remove label ${labelRowName(editLabels, index)}`}><Trash2 className="h-3.5 w-3.5" /></button>

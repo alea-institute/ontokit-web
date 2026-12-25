@@ -120,7 +120,10 @@ export function BranchSelector({
   const closeMenu = () => {
     setIsOpen(false);
     setRefocusCreate(false);
-    triggerRef.current?.focus();
+    // A switch or create can finish after the person has moved on; their focus is theirs to keep.
+    const focused = document.activeElement;
+    const isFree = !focused || focused === document.body;
+    if (isFree || triggerRef.current?.parentElement?.contains(focused)) triggerRef.current?.focus();
   };
 
   const cancelCreate = () => {

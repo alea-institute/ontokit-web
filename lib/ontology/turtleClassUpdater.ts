@@ -20,7 +20,7 @@ import {
 import { carriedEntries, isNamedIri, isPlainText, pruneOrphanedAxioms, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
 import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
-import { entriesOf, parseStatements, type Entry } from "@/lib/ontology/turtleStatement";
+import { blockText, entriesOf, hasType, parseStatements, type Entry } from "@/lib/ontology/turtleStatement";
 
 const XSD_BOOLEAN_IRI = "http://www.w3.org/2001/XMLSchema#boolean";
 const RDFS_LABEL_IRI = "http://www.w3.org/2000/01/rdf-schema#label";
@@ -133,7 +133,7 @@ function genBlock(
     }
   };
 
-  po.push(`a ${toTurtle(OWL_CLASS_IRI, rev)}`);
+  if (hasType(existing, OWL_CLASS_IRI)) po.push(`a ${toTurtle(OWL_CLASS_IRI, rev)}`);
 
   if (data.deprecated) {
     po.push(`${toTurtle(OWL_DEPRECATED_IRI, rev)} true`);
@@ -162,15 +162,7 @@ function genBlock(
 
   po.push(...carriedPredicateObjects);
 
-  if (po.length <= 1) {
-    return `${subject} ${po[0]} .`;
-  }
-
-  const lines = [`${subject} ${po[0]} ;`];
-  for (let i = 1; i < po.length; i++) {
-    lines.push(`    ${po[i]}${i === po.length - 1 ? " ." : " ;"}`);
-  }
-  return lines.join("\n");
+  return blockText(subject, po);
 }
 
 // ── Public API ────────────────────────────────────────────────────────
