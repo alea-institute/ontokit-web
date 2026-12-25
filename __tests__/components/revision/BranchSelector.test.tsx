@@ -736,6 +736,43 @@ describe("formatSyncTime", () => {
       expect(screen.getByRole("listbox", { name: "Branches" })).toBeDefined();
     });
 
+    it.each(["switch", "create"])("leaves focus where the person is typing when a slow %s finishes", async (kind) => {
+      let finish = () => {};
+      const slow = () => new Promise<never>((resolve) => { finish = () => resolve({ name: "feature/new" } as never); });
+      const user = userEvent.setup();
+      render(<><BranchSelector canCreateBranch /><input aria-label="Definition" /></>);
+      await user.click(trigger());
+      if (kind === "switch") {
+        mockSwitchBranch.mockImplementationOnce(slow);
+        await user.click(screen.getByRole("option", { name: /feature\/test/ }));
+      } else {
+        mockCreateBranch.mockImplementationOnce(slow);
+        await user.click(screen.getByRole("button", { name: "Create new branch" }));
+        await user.keyboard("feature/new{Enter}");
+      }
+      const field = screen.getByRole("textbox", { name: "Definition" });
+      field.focus();
+      await user.keyboard("A le");
+      await act(async () => { finish(); });
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(document.activeElement).toBe(field);
+      await user.keyboard("ase");
+      expect((field as HTMLInputElement).value).toBe("A lease");
+    });
+
+    it("returns to the trigger when closing the menu left focus on nothing", async () => {
+      let finish = () => {};
+      mockSwitchBranch.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+      const user = userEvent.setup();
+      render(<BranchSelector />);
+      await user.click(trigger());
+      await user.click(screen.getByRole("option", { name: /feature\/test/ }));
+      (document.activeElement as HTMLElement).blur();
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => { finish(); });
+      expect(document.activeElement).toBe(trigger());
+    });
+
     it("returns to the trigger after a switch and announces a failed one", async () => {
       mockSwitchBranch.mockRejectedValueOnce(new Error("Branch is busy"));
       const user = userEvent.setup();

@@ -130,14 +130,14 @@ describe("HealthCheckPanel", () => {
       project_id: "p1",
       branch: "main",
       issues: [],
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
       duration_ms: 0,
     });
     mockCreateLintWebSocket.mockReturnValue({ close: vi.fn() } as unknown as WebSocket);
     mockQualityApi.getLatestDuplicates.mockResolvedValue({
       clusters: [],
       threshold: 0.85,
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
     });
   });
 
@@ -637,7 +637,7 @@ describe("HealthCheckPanel", () => {
             message: "Orphan class detected",
           },
         ],
-        checked_at: "",
+        checked_at: "2026-10-20T12:00:00Z",
         duration_ms: 100,
       });
       setup();
@@ -684,7 +684,7 @@ describe("HealthCheckPanel", () => {
           message: "Missing label via WS",
         },
       ],
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
       duration_ms: 80,
     });
 
@@ -858,7 +858,7 @@ describe("HealthCheckPanel", () => {
               message: "Pending then complete",
             },
           ],
-          checked_at: "",
+          checked_at: "2026-10-20T12:00:00Z",
           duration_ms: 50,
         });
       });
@@ -901,7 +901,7 @@ describe("HealthCheckPanel", () => {
           message: "Cached consistency issue",
         },
       ],
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
       duration_ms: 50,
     });
     setup();
@@ -926,7 +926,7 @@ describe("HealthCheckPanel", () => {
         },
       ],
       threshold: 0.85,
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
     });
     setup();
     await waitFor(() => {
@@ -987,7 +987,7 @@ describe("HealthCheckPanel", () => {
           },
         ],
         threshold: 0.85,
-        checked_at: "",
+        checked_at: "2026-10-20T12:00:00Z",
       };
       mockQualityApi.triggerDuplicateDetection.mockResolvedValue({ job_id: "dup-j1" });
       mockQualityApi.getDuplicateJobResult.mockResolvedValue(duplicateResult);
@@ -1038,7 +1038,7 @@ describe("HealthCheckPanel", () => {
         },
       ],
       threshold: 0.85,
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
     };
     mockQualityApi.triggerDuplicateDetection.mockResolvedValue({ job_id: "dup-ws1" });
     mockQualityApi.getLatestDuplicates.mockResolvedValue(duplicateResult);
@@ -1164,7 +1164,7 @@ describe("HealthCheckPanel", () => {
         },
       ],
       threshold: 0.85,
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
     };
     mockQualityApi.getLatestDuplicates.mockResolvedValue(cachedResult);
     setup();
@@ -1192,7 +1192,7 @@ describe("HealthCheckPanel", () => {
         },
       ],
       threshold: 0.85,
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
     };
     mockQualityApi.getLatestDuplicates.mockResolvedValue(cachedResult);
     setup({ onNavigateToClass: onNav });
@@ -1221,7 +1221,7 @@ describe("HealthCheckPanel", () => {
           message: "Orphan detected",
         },
       ],
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
       duration_ms: 50,
     });
     setup({ onNavigateToClass: onNav });
@@ -1257,7 +1257,7 @@ describe("HealthCheckPanel", () => {
         },
       ],
       threshold: 0.85,
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
     };
     mockQualityApi.getLatestDuplicates.mockResolvedValue(duplicateResult);
 
@@ -1348,7 +1348,7 @@ describe("HealthCheckPanel", () => {
           message: "Cycle found",
         },
       ],
-      checked_at: "",
+      checked_at: "2026-10-20T12:00:00Z",
       duration_ms: 200,
     });
 
@@ -1716,7 +1716,7 @@ describe("HealthCheckPanel", () => {
       );
       mockQualityApi.triggerConsistencyCheck.mockResolvedValue({ job_id: "cons-to" });
       mockQualityApi.getConsistencyIssues.mockResolvedValue({
-        project_id: "p1", branch: "main", issues: [], checked_at: "", duration_ms: 0,
+        project_id: "p1", branch: "main", issues: [], checked_at: "2026-10-20T12:00:00Z", duration_ms: 0,
       });
 
       setup();
@@ -1896,7 +1896,7 @@ describe("HealthCheckPanel", () => {
       );
       mockQualityApi.triggerConsistencyCheck.mockResolvedValue({ job_id: "cons-twice" });
       mockQualityApi.getConsistencyIssues.mockResolvedValue({
-        project_id: "p1", branch: "main", issues: [], checked_at: "", duration_ms: 0,
+        project_id: "p1", branch: "main", issues: [], checked_at: "2026-10-20T12:00:00Z", duration_ms: 0,
       });
 
       setup();
@@ -1946,7 +1946,7 @@ describe("HealthCheckPanel", () => {
       );
       mockQualityApi.triggerDuplicateDetection.mockResolvedValue({ job_id: "dup-twice" });
       mockQualityApi.getLatestDuplicates.mockResolvedValue({
-        clusters: [], threshold: 0.85, checked_at: "",
+        clusters: [], threshold: 0.85, checked_at: "2026-10-20T12:00:00Z",
       });
 
       setup();

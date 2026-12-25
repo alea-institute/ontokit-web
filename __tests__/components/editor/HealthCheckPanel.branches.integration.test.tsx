@@ -37,8 +37,8 @@ beforeEach(() => {
     if (url.pathname.endsWith("/lint/issues")) return json({ items: ["error", "warning", "info"].filter(type => !url.searchParams.has("issue_type") || url.searchParams.get("issue_type") === type).map(makeIssue) });
     if (url.pathname.endsWith("/lint/config")) return json({ lint_level: null, effective_rules: [] });
     if (url.pathname.endsWith("/lint/levels")) return json({ levels: [] });
-    if (url.pathname.endsWith("/quality/issues")) return json({ issues: [] });
-    if (url.pathname.endsWith("/quality/duplicates/latest")) return json({ clusters: [] });
+    if (url.pathname.endsWith("/quality/issues")) return json({ issues: [], checked_at: "2026-10-20T12:00:00Z" });
+    if (url.pathname.endsWith("/quality/duplicates/latest")) return json({ clusters: [], checked_at: "2026-10-20T12:00:00Z" });
     if (init?.method === "DELETE") return json({});
     if (init?.method === "POST") return json({ job_id: "job-1" });
     throw new Error(`Unhandled test request: ${url}`);
@@ -92,7 +92,7 @@ describe("health panel filters and asynchronous branch boundaries", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(request.mock.calls.some(([url]) => new URL(url).pathname.endsWith(jobPath))).toBe(true);
     view.rerender(<HealthCheckPanel {...props} branch="current" />);
-    route = url => url.pathname.endsWith(jobPath) ? json(tab === 'Consistency' ? { issues: [] } : { clusters: [] }) : undefined;
+    route = url => url.pathname.endsWith(jobPath) ? json(tab === 'Consistency' ? { issues: [], checked_at: "2026-10-20T12:00:00Z" } : { clusters: [], checked_at: "2026-10-20T12:00:00Z" }) : undefined;
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: run })));
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });

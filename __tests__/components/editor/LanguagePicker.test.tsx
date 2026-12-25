@@ -263,4 +263,30 @@ describe("LanguagePicker", () => {
 
     expect(screen.queryByText(/Use custom code/)).toBeNull();
   });
+
+  it.each([
+    { typed: "german", stored: "de" },
+    { typed: "sga", stored: "sga" },
+  ])("stores $stored when someone types $typed and presses Enter", async ({ typed, stored }) => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<LanguagePicker value="en" onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Language tag: en" }));
+    await user.type(screen.getByPlaceholderText("Search languages..."), typed);
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(stored);
+  });
+
+  it("offers a custom code only for text that can be a language tag", async () => {
+    const user = userEvent.setup();
+    render(<LanguagePicker value="en" onChange={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Language tag: en" }));
+    const input = screen.getByPlaceholderText("Search languages...");
+    for (const [typed, offered] of [["klingonish", false], ["old irish", false], ["grc-x-koine", true], ["x-house", true]] as const) {
+      await user.clear(input); await user.type(input, typed);
+      expect(screen.queryByText(/Use custom code/) !== null, typed).toBe(offered);
+    }
+    await user.clear(input); await user.type(input, "klingonish");
+    expect(screen.getByText("No matching languages")).toBeDefined();
+  });
 });
