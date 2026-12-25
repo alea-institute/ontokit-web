@@ -6,6 +6,8 @@ import userEvent from "@testing-library/user-event";
 import SuggestionReviewPage from "@/app/projects/[id]/suggestions/review/page";
 import type { SuggestionSessionSummary } from "@/lib/api/suggestions";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
+import { ToastProvider } from "@/lib/context/ToastContext";
+import { ToastContainer } from "@/components/ui/toast-container";
 
 const auth = vi.hoisted(() => ({ token: "review-token" as string | undefined, userId: "reviewer-one" }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: auth.token ? { accessToken: auth.token, user: { id: auth.userId } } : null, status: "authenticated" }) }));
@@ -26,9 +28,14 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let client: QueryClient;
 let diffResponse: (url: URL) => Response | Promise<Response>;
 
+let onReviewPage: boolean;
+function App() {
+  return <QueryClientProvider client={client}><ToastProvider>{onReviewPage ? <SuggestionReviewPage /> : <p>Another page</p>}<ToastContainer /></ToastProvider></QueryClientProvider>;
+}
 function mount() {
+  onReviewPage = true;
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
+  return render(<App />);
 }
 async function ready() {
   await screen.findByRole("heading", { name: "Review Suggestions" });
@@ -333,7 +340,7 @@ describe("Suggestion review page through real project hook, API client and revie
     fireEvent.click(await screen.findByRole("button", { name: /Ada.*Update Ada/ }));
     const panel = screen.getByRole("tabpanel");
     auth.token = "refreshed-token";
-    view.rerender(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
+    view.rerender(<App />);
     expect(panel.isConnected).toBe(true);
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes("/pending"))).toHaveLength(2));
     expect(panel.isConnected).toBe(true);
@@ -384,7 +391,7 @@ describe("a suggestion whose pull request was already decided", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
     expect(await screen.findByText("Please keep the lease term.")).toBeDefined();
     const rerender = async () => {
-      view.rerender(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
+      view.rerender(<App />);
       await ready(); await screen.findByRole("button", { name: /Bea.*1 change/ });
     };
     auth.token = "renewed-token"; await rerender();
@@ -535,4 +542,81 @@ it("renders the current session diff when an old session response arrives last",
   await act(async () => { release(json({ files_changed: 1, total_additions: 0, total_deletions: 0, files: [{ path: "obsolete.ttl", change_type: "modified", additions: 0, deletions: 0 }] })); });
   expect(screen.queryByText("obsolete.ttl")).toBeNull();
   expect(screen.getByText("current.ttl")).toBeDefined();
+});
+
+describe("a decision that the server answers after the reviewer has left", () => {
+  let answer: () => Promise<void>;
+  beforeEach(() => {
+    let open!: () => void;
+    actionGate = new Promise<void>(resolve => { open = resolve; });
+    answer = () => act(async () => { open(); });
+  });
+  const leave = (view: ReturnType<typeof mount>) => {
+    onReviewPage = false;
+    view.rerender(<App />);
+    expect(screen.getByText("Another page")).toBeDefined();
+  };
+
+  it.each(["Approve", "Dismiss"])("says that %s did not go through", async action => {
+    actionStatus = 409;
+    const view = mount(); await ready();
+    fireEvent.click(screen.getByRole("button", { name: /Ada.*1 change/ }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    leave(view);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const requests = fetchMock.mock.calls.length;
+    await answer();
+    expect((await screen.findByRole("alert")).textContent).toContain("The suggestion from Ada was not changed.Review conflict");
+    expect(fetchMock.mock.calls.length).toBe(requests);
+  });
+
+  it.each([["Reject", "Reason for rejection"], ["Request Changes", "Feedback"]])("hands back the words of a failed %s", async (action, label) => {
+    actionStatus = 403;
+    const view = mount(); await ready();
+    fireEvent.click(screen.getByRole("button", { name: /Ada.*1 change/ }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(new RegExp(label)), { target: { value: "Cite the statute" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    leave(view);
+    await answer();
+    expect((await screen.findByRole("alert")).textContent).toContain("Your message was not sent: Cite the statute");
+  });
+
+  it.each([
+    [() => json({ succeeded: ["Ada"], failed: [{ session_id: "Bea", reason: "Merge conflict" }] }), "1 of 2 suggestions were not changed.Merge conflict"],
+    [() => json({ detail: "Bulk review is off" }, 403), "The selected suggestions were not changed."],
+  ])("says what a bulk action left undone (%#)", async (result, text) => {
+    bulk = async () => { await actionGate; return result(); };
+    const view = mount(); await ready();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select suggestion from Ada" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    leave(view);
+    await answer();
+    expect((await screen.findByRole("alert")).textContent).toContain(text);
+  });
+
+  it("says nothing of a decision that went through", async () => {
+    const view = mount(); await ready();
+    fireEvent.click(screen.getByRole("button", { name: /Ada.*1 change/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    leave(view);
+    await answer();
+    await act(async () => {});
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("tells the next person to sign in nothing of it", async () => {
+    actionStatus = 409;
+    const view = mount(); await ready();
+    fireEvent.click(screen.getByRole("button", { name: /Ada.*1 change/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    auth.token = "other-token"; auth.userId = "reviewer-two";
+    view.rerender(<App />);
+    await answer();
+    await ready();
+    expect(screen.queryByText(/was not changed/)).toBeNull();
+  });
 });

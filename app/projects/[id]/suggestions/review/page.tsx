@@ -41,6 +41,7 @@ import { RejectSuggestionDialog } from "@/components/suggestions/RejectSuggestio
 import { RequestChangesDialog } from "@/components/suggestions/RequestChangesDialog";
 import { ApiError, getApiErrorMessage } from "@/lib/api/client";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
+import { useToast } from "@/lib/context/ToastContext";
 import { PatchLines } from "@/components/revision/PatchLines";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
@@ -131,6 +132,8 @@ const MAX_BULK_SELECTION = 100;
 const submitterLabel = (s: SuggestionSessionSummary) =>
   s.submitter?.name || s.submitter?.email || (s.is_anonymous ? "Anonymous" : "Unknown user");
 
+const notChanged = (s: SuggestionSessionSummary) => `The suggestion from ${submitterLabel(s)} was not changed.`;
+
 /** The server refused because the request no longer fits the state of the suggestion. */
 const isStateRefusal = (err: unknown) => err instanceof ApiError && (err.status === 400 || err.status === 409);
 
@@ -138,10 +141,17 @@ export default function SuggestionReviewPage() {
   const { data: session } = useSession();
   // A renewed token keeps the reviewer's place; a new session starts over.
   const reviewer = session?.accessToken ? session.user?.id ?? "signed-in" : "anonymous";
-  return <ReviewQueue key={reviewer} />;
+  // Set once the page itself is gone, not when a new session starts its queue over.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => { leftRef.current = true; };
+  }, []);
+  return <ReviewQueue key={reviewer} leftRef={leftRef} />;
 }
 
-function ReviewQueue() {
+function ReviewQueue({ leftRef }: { leftRef: React.RefObject<boolean> }) {
+  const { addToast } = useToast();
   const { data: session, status } = useSession();
   const params = useParams();
   const projectId = params.id as string;
@@ -333,7 +343,7 @@ function ReviewQueue() {
   const showRefusal = useCallback((target: SuggestionSessionSummary, queue: QueueFilter, message: string) => {
     setActionError(queue === visibleQueueRef.current
       ? { sessionId: target.session_id, message }
-      : { message: `The suggestion from ${submitterLabel(target)} was not changed. ${message}` });
+      : { message: `${notChanged(target)} ${message}` });
   }, []);
 
   // A refusal may mean the suggestion was decided elsewhere. The refreshed queue
@@ -353,6 +363,19 @@ function ReviewQueue() {
     return true;
   }, [readDecisionQueue, markReviewed, closeSuggestion]);
 
+  // A failure that arrives after the reviewer has left has no row to appear in. It
+  // stays up until dismissed: they went on believing that the decision was made.
+  const reportAfterLeaving = useCallback((title: string, reason: string, unsent?: string) => {
+    if (!leftRef.current) return false;
+    addToast({
+      type: "error",
+      title,
+      description: [reason, unsent && `Your message was not sent: ${unsent}`].filter(Boolean).join(" "),
+      duration: 0,
+    });
+    return true;
+  }, [addToast, leftRef]);
+
   const handleBulkReview = useCallback(
     async (action: BulkReviewAction) => {
       if (!session?.accessToken || selectedIds.size === 0) return;
@@ -369,6 +392,10 @@ function ReviewQueue() {
         // Partial success: what worked leaves the selection, what failed stays
         // selected next to its reason, so a retry is one click and the
         // reviewer never wonders which items are still pending.
+        if (result.failed.length > 0 && reportAfterLeaving(
+          `${result.failed.length} of ${selectedIds.size} suggestions were not changed.`,
+          [...new Set(result.failed.map((failure) => failure.reason))].join(" "),
+        )) return;
         const failures: Record<string, string> = {};
         for (const failure of result.failed) failures[failure.session_id] = failure.reason;
         setBulkFailures(failures);
@@ -390,14 +417,14 @@ function ReviewQueue() {
           });
         }
       } catch (err) {
-        setActionError({
-          message: err instanceof Error ? err.message : "Failed to review suggestions",
-        });
+        const message = err instanceof Error ? err.message : "Failed to review suggestions";
+        if (reportAfterLeaving("The selected suggestions were not changed.", message)) return;
+        setActionError({ message });
       } finally {
         setIsBulkBusy(false);
       }
     },
-    [projectId, session?.accessToken, selectedIds, fetchSessions],
+    [projectId, session?.accessToken, selectedIds, fetchSessions, reportAfterLeaving],
   );
 
   const handleSelectSession = (s: SuggestionSessionSummary) => {
@@ -428,6 +455,7 @@ function ReviewQueue() {
       closeSuggestion(sessionId);
       if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
+      if (reportAfterLeaving(notChanged(target), getApiErrorMessage(err, ""))) return;
       if (await wasAlreadyDecided(target, queue, err)) return;
       showRefusal(target, queue, err instanceof Error ? err.message : "Failed to approve suggestion");
     } finally {
@@ -452,6 +480,7 @@ function ReviewQueue() {
       closeSuggestion(sessionId);
       if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
+      if (reportAfterLeaving(notChanged(target), getApiErrorMessage(err, ""), reason)) return;
       if (!(await wasAlreadyDecided(target, queue, err, reason))) throw err;
     } finally {
       setActionInProgress(false);
@@ -473,6 +502,7 @@ function ReviewQueue() {
       closeSuggestion(sessionId);
       if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
+      if (reportAfterLeaving(notChanged(target), getApiErrorMessage(err, ""))) return;
       if (await wasAlreadyDecided(target, queue, err)) return;
       showRefusal(target, queue, err instanceof Error ? err.message : "Failed to dismiss suggestion");
     } finally {
@@ -495,6 +525,7 @@ function ReviewQueue() {
       closeSuggestion(sessionId);
       if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
+      if (reportAfterLeaving(notChanged(target), getApiErrorMessage(err, ""), feedback)) return;
       if (!(await wasAlreadyDecided(target, queue, err, feedback))) throw err;
     } finally {
       setActionInProgress(false);
