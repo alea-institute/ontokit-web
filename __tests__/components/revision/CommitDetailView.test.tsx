@@ -374,6 +374,21 @@ describe("CommitDetailView", () => {
     expect(delLine.className).toContain("bg-red-50");
   });
 
+  it("tints a changed line whose own text starts with -- or ++", async () => {
+    mockGetDiff.mockResolvedValueOnce({
+      ...mockDiffResponse,
+      files_changed: 1,
+      changes: [{
+        path: "ontology.ttl", change_type: "M", additions: 1, deletions: 1,
+        patch: "--- a/ontology.ttl\n+++ b/ontology.ttl\n@@ -1 +1 @@\n--- old rule\n+++ new rule",
+      }],
+    });
+    render(<CommitDetailView {...defaultProps} />);
+    expect((await screen.findByText("--- old rule")).className).toContain("bg-red-50");
+    expect(screen.getByText("+++ new rule").className).toContain("bg-green-50");
+    expect(screen.getByText("--- a/ontology.ttl").className).not.toContain("bg-red-50");
+  });
+
   // --- Change type labels ---
 
   it("handles all change type labels including delete and rename", async () => {

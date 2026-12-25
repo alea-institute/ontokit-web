@@ -71,7 +71,7 @@ function mount(options: { member?: boolean; conflict?: boolean; public?: boolean
   return { fetcher, confirm, client, fail: (value: typeof failure) => { failure = value; } };
 }
 async function section(name = 'Team Members') { return within((await screen.findByRole('heading', { name })).closest('section')!); }
-async function memberMenu() { const ui = await section(); await ui.findByText('Target Admin'); fireEvent.click(ui.getByRole('button', { name: '' })); return ui; }
+async function memberMenu() { const ui = await section(); await ui.findByText('Target Admin'); fireEvent.click(ui.getByRole('button', { name: 'Actions for Target Admin' })); return ui; }
 async function selectMember() {
   const ui = await section(); fireEvent.click(ui.getByRole('button', { name: 'Add Member' }));
   fireEvent.change(ui.getByPlaceholderText('Search by name, username, or email...'), { target: { value: 'Target' } });
@@ -150,6 +150,28 @@ describe('settings membership and join decisions through real UI and HTTP', () =
     expect(h.client.getQueryData(projectQueryKeys.detail('project', true))).toMatchObject({ member_count: 0 });
   });
 
+  it.each([
+    [{ member: true }, 'Remove member', 'Remove Target Admin from "Ontology"?'],
+    [{ self: true }, 'Leave project', 'Leave "Ontology"? Only an owner or admin can add you back.'],
+  ])('asks before a membership ends and sends nothing when declined (%j)', async (options, action, question) => {
+    const h = mount(options); h.confirm.mockReturnValue(false); const ui = await memberMenu();
+    fireEvent.click(ui.getByRole('button', { name: action }));
+    expect(h.confirm).toHaveBeenCalledExactlyOnceWith(question);
+    expect(h.fetcher.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    expect(ui.getByText('Target Admin')).toBeDefined();
+  });
+
+  it('closes the member menu with Escape and returns focus to its button', async () => {
+    mount({ member: true }); const ui = await memberMenu();
+    const trigger = ui.getByRole('button', { name: 'Actions for Target Admin' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const remove = ui.getByRole('button', { name: 'Remove member' }); remove.focus();
+    fireEvent.keyDown(remove, { key: 'Escape' });
+    expect(ui.queryByRole('button', { name: 'Remove member' })).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('redirects after an administrator removes their own membership', async () => {
     const h = mount({ self: true }); const ui = await memberMenu();
     fireEvent.click(ui.getByRole('button', { name: 'Leave project' }));
@@ -184,6 +206,23 @@ describe('settings membership and join decisions through real UI and HTTP', () =
     fireEvent.click(ui.getByRole('button', { name: 'Transfer Ownership' })); await screen.findByText('Transfer refused');
     expect(h.client.getQueryData(projectQueryKeys.detail('project', true))).toMatchObject({ owner_id: 'owner' });
     expect(screen.getByRole('heading', { name: 'Pull Request Settings' })).toBeDefined();
+  });
+
+  it('announces a refused action in a message that stays in view and can be dismissed', async () => {
+    const h = mount({ member: true }); h.fail('remove'); const ui = await memberMenu();
+    fireEvent.click(ui.getByRole('button', { name: 'Remove member' }));
+    const alert = (await screen.findByText('Remove refused')).closest<HTMLElement>('[role="alert"]')!;
+    // The settings page is many screens long; the message must follow the reader.
+    expect(alert.parentElement?.className).toContain('sticky');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss message' }));
+    expect(screen.queryByText('Remove refused')).toBeNull();
+  });
+
+  it('announces a completed action', async () => {
+    mount({ member: true }); const ui = await memberMenu();
+    fireEvent.click(ui.getByRole('button', { name: 'Transfer Ownership' }));
+    const message = await screen.findByText('Ownership transferred successfully');
+    expect(message.closest('[role="status"]')).not.toBeNull();
   });
 
   it.each(['email', 'missing'] as const)('identifies a join request with a %s profile and declines the correct request', async requestProfile => {

@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Header } from "@/components/layout/header";
@@ -34,7 +34,7 @@ describe("header with real account menu and capability queries", () => {
   it("closes the account menu on Settings while reviewer navigation loads independently", async () => {
     mount();
     expect(screen.queryByRole("link", { name: "Review" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     const settings = screen.getByRole("link", { name: "Settings" });
     expect(settings.getAttribute("href")).toBe("/settings");
     fireEvent.click(settings);
@@ -43,12 +43,44 @@ describe("header with real account menu and capability queries", () => {
     const review = await screen.findByRole("link", { name: "Review" });
     expect(review.getAttribute("href")).toBe("/pr-party");
     expect(review.className).toContain("bg-blue-100");
-    fireEvent.click(screen.getByRole("button", { name: "A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     expect(screen.getByRole("link", { name: "Settings" })).toBeDefined();
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     const [, init] = fetchBoundary.mock.calls.find(([url]) => String(url).includes("/pr-party/me"))!;
     expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer header-token");
+  });
+
+  it("reaches every page from a menu button at phone width, and Escape closes it", async () => {
+    mount();
+    await act(async () => { resolveCapabilities(json({ is_reviewer: true })); });
+    await screen.findByRole("link", { name: "Review" });
+    const trigger = screen.getByRole("button", { name: "Menu" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    expect(within(menu).getAllByRole("link").map(link => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Projects", "/"], ["Review", "/pr-party"], ["Info", "/info"], ["Documentation", "/docs"], ["API Reference", "/api-docs"],
+    ]);
+    const current = within(menu).getByRole("link", { name: "Review" });
+    expect(current.getAttribute("aria-current")).toBe("true");
+    current.focus();
+    fireEvent.keyDown(current, { key: "Escape" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    fireEvent.click(within(document.getElementById(trigger.getAttribute("aria-controls")!)!).getByRole("link", { name: "Info" }));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it.each(["Account menu", "Notifications"])("closes %s with Escape and returns focus to its button", async name => {
+    mount();
+    const trigger = screen.getByRole("button", { name });
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("keeps ordinary account controls available when reviewer capabilities fail", async () => {
@@ -59,7 +91,7 @@ describe("header with real account menu and capability queries", () => {
     expect(screen.getByRole("link", { name: "Projects" })).toBeDefined();
     expect(screen.getByRole("group", { name: "Theme" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Notifications" })).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     expect(screen.getByRole("link", { name: "Settings" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
   });

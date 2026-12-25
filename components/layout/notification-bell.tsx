@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -17,6 +17,7 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import { useNotifications, NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
+import { useDismissableMenu } from "@/lib/hooks/useDismissableMenu";
 import type { NotificationType } from "@/lib/api/notifications";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
@@ -127,21 +128,10 @@ export function NotificationBell() {
     markAllAsRead,
   } = useNotifications();
 
-  const [isOpen, setIsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { isOpen, setIsOpen, containerRef, triggerRef } = useDismissableMenu();
   const panelId = useId();
+  const unreadId = useId();
   const router = useRouter();
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
 
   const handleNotificationClick = async (id: string, url: string, isRead: boolean) => {
     setIsOpen(false);
@@ -156,19 +146,22 @@ export function NotificationBell() {
   const totalCount = notifications.length;
 
   return (
-    <div className="relative" ref={menuRef}>
+    <div className="relative" ref={containerRef}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         className="relative rounded-full p-1.5 text-slate-500 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors"
         aria-label="Notifications"
+        aria-describedby={unreadCount > 0 ? unreadId : undefined}
       >
         <Bell className="h-5 w-5" aria-hidden="true" />
         {unreadCount > 0 && (
           <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white">
             {unreadCount > 99 ? "99+" : unreadCount}
+            <span id={unreadId} className="sr-only">{`${unreadCount} unread`}</span>
           </span>
         )}
       </button>
