@@ -15,6 +15,7 @@ import { PRCommentThread } from "./PRCommentThread";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage, isAccessRefused } from "@/lib/api/client";
 import type { ProjectRole } from "@/lib/api/projects";
+import { PatchLines } from "@/components/revision/PatchLines";
 import { cn } from "@/lib/utils";
 import {
   GitPullRequest,
@@ -913,30 +914,7 @@ function PRDetailForReader({
                         {isExpanded && file.patch && (
                           <div className="border-t border-slate-200 dark:border-slate-700 overflow-x-auto">
                             <pre className="text-xs leading-relaxed">
-                              {file.patch.split("\n").map((line, idx) => {
-                                let bgClass = "";
-                                let textClass = "text-slate-700 dark:text-slate-300";
-
-                                if (line.startsWith("+") && !line.startsWith("+++")) {
-                                  bgClass = "bg-green-50 dark:bg-green-900/20";
-                                  textClass = "text-green-800 dark:text-green-300";
-                                } else if (line.startsWith("-") && !line.startsWith("---")) {
-                                  bgClass = "bg-red-50 dark:bg-red-900/20";
-                                  textClass = "text-red-800 dark:text-red-300";
-                                } else if (line.startsWith("@@")) {
-                                  bgClass = "bg-blue-50 dark:bg-blue-900/20";
-                                  textClass = "text-blue-700 dark:text-blue-300";
-                                }
-
-                                return (
-                                  <div
-                                    key={idx}
-                                    className={cn("px-4 py-0.5 font-mono whitespace-pre", bgClass, textClass)}
-                                  >
-                                    {line || " "}
-                                  </div>
-                                );
-                              })}
+                              <PatchLines patch={file.patch} />
                             </pre>
                           </div>
                         )}
