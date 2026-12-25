@@ -10,9 +10,14 @@ const KIND_CLASSES: Record<PatchLineKind, string> = {
 
 /** The lines of a unified diff, tinted by whether each was added or removed. */
 export function PatchLines({ patch }: { patch: string }) {
-  return classifyPatch(patch).map(({ text, kind }, idx) => (
-    <div key={idx} className={cn("px-4 py-0.5 font-mono whitespace-pre", KIND_CLASSES[kind])}>
-      {text || " "}
+  // Every line is as wide as the longest one, so its tint holds while the diff scrolls sideways.
+  return (
+    <div className="w-max min-w-full">
+      {classifyPatch(patch).map(({ text, kind }, idx) => (
+        <div key={idx} className={cn("px-4 py-0.5 font-mono whitespace-pre", KIND_CLASSES[kind])}>
+          {text || " "}
+        </div>
+      ))}
     </div>
-  ));
+  );
 }

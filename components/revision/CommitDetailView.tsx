@@ -313,9 +313,9 @@ export function CommitDetailView({
                       {/* File header */}
                       <button
                         onClick={toggleExpanded}
-                        className="flex w-full items-center justify-between px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-700/50"
+                        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-700/50"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
                           {change.patch ? (
                             isExpanded ? (
                               <ChevronDown className="h-4 w-4 flex-shrink-0 text-slate-400" />
@@ -333,25 +333,26 @@ export function CommitDetailView({
                             change.change_type === "R" && "text-blue-600"
                           )} />
                           <div className="min-w-0 text-left">
-                            <span className="font-mono text-sm truncate block text-slate-700 dark:text-slate-300">
+                            <span className="block break-all font-mono text-sm text-slate-700 dark:text-slate-300">
                               {change.path}
                             </span>
                             {change.old_path && change.change_type === "R" && (
-                              <span className="text-xs text-slate-500">
+                              <span className="block break-all text-xs text-slate-500">
                                 renamed from {change.old_path}
                               </span>
                             )}
                           </div>
+                        </div>
+                        {/* On a phone this row sits under the name, in line with it. */}
+                        <div className="flex flex-auto items-center gap-2 pl-12 text-xs sm:pl-0">
                           <span
                             className={cn(
-                              "flex-shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium",
+                              "mr-auto flex-shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium",
                               typeInfo.className
                             )}
                           >
                             {typeInfo.label}
                           </span>
-                        </div>
-                        <div className="flex items-center gap-2 text-xs">
                           {change.additions > 0 && (
                             <span className="text-green-600">+{change.additions}</span>
                           )}

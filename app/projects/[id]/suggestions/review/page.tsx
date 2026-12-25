@@ -98,7 +98,7 @@ function DiffView({ diff }: { diff: PRDiffResponse }) {
                 <ChevronRight className="h-4 w-4 text-slate-400" />
               )}
               <Icon className={cn("h-4 w-4", config.color)} />
-              <span className="flex-1 truncate text-sm font-mono text-slate-900 dark:text-white">
+              <span className="min-w-0 flex-1 break-all text-left font-mono text-sm text-slate-900 dark:text-white">
                 {file.path}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
