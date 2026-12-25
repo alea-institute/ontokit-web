@@ -5,7 +5,7 @@ import {
   PROV_NAMESPACE,
 } from "@/lib/ontology/turtleSnippetGenerator";
 import { parseBlockTriples } from "@/lib/ontology/turtleBlockParser";
-import { iterateStatements } from "@/lib/ontology/turtleUtils";
+import { iterateStatements, parseDeclarations } from "@/lib/ontology/turtleUtils";
 
 describe("generateTurtleSnippet", () => {
   // ── Entity types ─────────────────────────────────────────────────
@@ -473,4 +473,36 @@ describe("accepted provenance through dev persistence", () => {
       }
     },
   );
+});
+
+describe("a snippet for a file with prefixes of its own", () => {
+  const OWL = "http://www.w3.org/2002/07/owl#";
+  const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
+  const NS = "http://example.org/";
+
+  it.each([
+    ["declares no prefixes", `<${NS}Old> a <${OWL}Class> .\n`],
+    ["names them differently", `@prefix o: <${OWL}> .\n@prefix r: <${RDFS}> .\n@prefix : <${NS}> .\n:Old a o:Class .\n`],
+    ["uses owl: and rdfs: for something else", `@prefix owl: <urn:birds:> .\n@prefix rdfs: <urn:other:> .\nowl:Barn a owl:Species .\n`],
+  ])("holds when the file %s", (_, source) => {
+    const entity = { label: "New", definition: "Text", source, provenance: { model: "m", promptTemplate: "p" } };
+    const child = source + generateTurtleSnippet({ ...entity, iri: `${NS}New`, entityType: "class", parentIri: `${NS}Old` });
+    expect(parseBlockTriples(child, `${NS}New`)).toEqual(expect.arrayContaining([
+      { predicate: "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", object: { type: "iri", value: `${OWL}Class` } },
+      { predicate: `${RDFS}label`, object: { type: "literal", value: "New", lang: "en" } },
+      { predicate: `${RDFS}subClassOf`, object: { type: "iri", value: `${NS}Old` } },
+    ]));
+    // Every prefix the snippet uses is declared, inside the provenance too.
+    const { prefixes } = parseDeclarations(child);
+    const used = [...child.slice(source.length).replace(/<[^>]*>|"[^"]*"/g, "").matchAll(/([\w-]*):\w/g)].map((m) => m[1]);
+    expect(used.filter((prefix) => !(prefix in prefixes))).toEqual([]);
+  });
+
+  it("writes an individual's type and a property's parent the same way", () => {
+    const source = `@prefix owl: <urn:birds:> .\n@prefix r: <${RDFS}> .\n<${NS}p> a <${OWL}ObjectProperty> .\n`;
+    expect(generateTurtleSnippet({ iri: `${NS}q`, label: "q", entityType: "objectProperty", parentIri: `${NS}p`, source }))
+      .toBe(`\n<${NS}q> a <${OWL}ObjectProperty> ;\n    r:label "q"@en ;\n    r:subPropertyOf <${NS}p> .\n`);
+    expect(generateTurtleSnippet({ iri: `${NS}i`, label: "i", entityType: "individual", parentIri: `${NS}C`, source }))
+      .toBe(`\n<${NS}i> a <${OWL}NamedIndividual> ;\n    r:label "i"@en ;\n    a <${NS}C> .\n`);
+  });
 });

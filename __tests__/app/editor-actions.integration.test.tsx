@@ -966,6 +966,18 @@ describe('editor route real tree actions and keyboard orchestration', () => {
       await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
     });
 
+    it("is valid Turtle in a file that declares no owl: or rdfs:", async () => {
+      const owlClass = "http://www.w3.org/2002/07/owl#Class";
+      sourceContent = `<https://example.test/Old> a <${owlClass}> .\n`;
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toContain("NewEntity"));
+      expect(parseBlockTriples(source.value, "https://example.test/NewEntity")).toContainEqual({
+        predicate: "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", object: { type: "iri", value: owlClass },
+      });
+    });
+
     it("leaves with Revert", async () => {
       mount(); await screen.findByText("Person");
       await addClass("New entity", "NewEntity");
