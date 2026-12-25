@@ -29,7 +29,11 @@ export interface ParsedDeclarations {
   base?: string;
   /** A prefix or the base that changes meaning after a statement has used the first one. */
   redeclared?: string;
+  /** With `redeclared`: what was in force from each offset on, in source order. */
+  scopes?: DeclarationScope[];
 }
+
+interface DeclarationScope { from: number; prefixes: PrefixMap; base?: string }
 
 export interface BlockRange {
   startLine: number;
@@ -333,6 +337,7 @@ export function parseDeclarations(source: string): ParsedDeclarations {
   let redeclared: string | undefined;
   let lastEnd = 0;
   let hasStatement = false;
+  let scopes: DeclarationScope[] | undefined;
 
   // Directives sit at the top of nearly every file. Stop after the last text
   // that looks like one, so a hover in a large ontology stays cheap.
@@ -353,12 +358,21 @@ export function parseDeclarations(source: string): ParsedDeclarations {
     const earlier = directive.prefix === undefined ? base : prefixes[directive.prefix];
     if (hasStatement && earlier && earlier !== iri) {
       redeclared ??= directive.prefix === undefined ? "base address" : `prefix "${directive.prefix}:"`;
+      scopes ??= [{ from: 0, prefixes: { ...prefixes }, base }];
     }
     if (directive.prefix === undefined) base = iri;
     else prefixes[directive.prefix] = iri;
+    scopes?.push({ from: directive.end, prefixes: { ...prefixes }, base });
   }
 
-  return { prefixes, base, redeclared };
+  return { prefixes, base, redeclared, scopes };
+}
+
+/** The declarations in force at `offset`: the last ones, unless a name changes meaning partway through. */
+export function declarationsAt(declarations: ParsedDeclarations, offset: number): ParsedDeclarations {
+  const scope = declarations.scopes?.filter(({ from }) => from <= offset).at(-1);
+  // A prefix used above its only declaration keeps that one meaning, as in any other file.
+  return scope ? { prefixes: { ...declarations.prefixes, ...scope.prefixes }, base: scope.base } : declarations;
 }
 
 /**
