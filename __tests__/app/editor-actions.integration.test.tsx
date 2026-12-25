@@ -927,6 +927,68 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+  describe("an entity added while Source is closed", () => {
+    async function addClass(label: string, name: string) {
+      fireEvent.keyDown(document, { key: "n", ctrlKey: true });
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Label"), { target: { value: label } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+      fireEvent.change(within(dialog).getByLabelText("IRI"), { target: { value: `https://example.test/${name}` } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    const openSource = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Source" }));
+      return await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
+    };
+    const saveButton = () => screen.getByRole("button", { name: "Save" });
+
+    it.each([false, true])("is unsaved work that Save commits (source loaded first: %s)", async loaded => {
+      mount(); await screen.findByText("Person");
+      if (loaded) {
+        await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });
+        await waitFor(() => expect(requests.some(r => r.path.endsWith("/revisions/file"))).toBe(true));
+      }
+      await addClass("First new", "NewEntity");
+      await addClass("Second new", "Child");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toContain('"Second new"'));
+      expect(screen.getByText("Unsaved changes")).toBeDefined();
+      fireEvent.click(saveButton());
+      const dialog = await screen.findByRole("dialog", { name: "Save Changes" });
+      fireEvent.change(within(dialog).getByPlaceholderText("Describe your changes..."), { target: { value: "Add two" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save & Commit" }));
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      const { content, base_revision } = savedBodies[0] as { content: string; base_revision: string };
+      expect(base_revision).toBe("base-commit");
+      expect(content.startsWith(originalSource)).toBe(true);
+      for (const name of ["NewEntity", "Child"]) expect(parseBlockTriples(content, `https://example.test/${name}`)).toHaveLength(2);
+      await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    });
+
+    it("leaves with Revert", async () => {
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toContain('"New entity"'));
+      fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+      await waitFor(() => expect(source.value).toBe(originalSource));
+      expect(screen.queryByText("Unsaved changes")).toBeNull();
+    });
+
+    it("is saved with the next form edit, which leaves nothing unsaved", async () => {
+      const label = await openEntityForm("property");
+      await addClass("New entity", "NewEntity");
+      await editAndSave(label, "Changed entity");
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      expect((savedBodies[0] as { content: string }).content).toContain('"New entity"');
+      await screen.findByText('Updated "Changed entity"');
+      const source = await openSource();
+      expect(source.value).toBe((savedBodies[0] as { content: string }).content);
+      expect(screen.queryByText("Unsaved changes")).toBeNull();
+    });
+  });
+
   it("reports a source-load failure without adding an optimistic class or overwriting source", async () => {
     sourceStatus = 403; mount(); await screen.findByText("Person");
     fireEvent.keyDown(document, { key: "n", ctrlKey: true });
@@ -2174,6 +2236,18 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(source.value).toContain(original);
     expect(parseBlockTriples(source.value, namespace + expected)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "New concept", lang: "en" } });
     expect(savedBodies).toEqual([]);
+  });
+
+  it.each(["", "ex"])("adds an entity to a namespace declared relative to the base (prefix %j)", async prefix => {
+    sourceContent = `@base <https://vocabulary.test/custom> .\n@prefix ${prefix}: <#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n${prefix}:Existing a owl:Class .\n`;
+    mount(); await screen.findByText("Person");
+    await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });
+    fireEvent.keyDown(document, { key: "n", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Add Entity" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+    await within(dialog).findByText("Derived from label");
+    fireEvent.change(within(dialog).getByLabelText("Label"), { target: { value: "New concept" } });
+    expect((within(dialog).getByLabelText("IRI") as HTMLInputElement).value).toBe("https://vocabulary.test/custom#NewConcept");
   });
 
 

@@ -11,6 +11,7 @@ import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { NoOntologyFileEmptyState } from "@/components/projects/NoOntologyFileEmptyState";
 import { ModeSwitcher } from "@/components/editor/ModeSwitcher";
+import { ClassCount } from "@/components/editor/ClassCount";
 import { ViewerEditorSwitcher } from "@/components/editor/ViewerEditorSwitcher";
 import { SuggestEditButton } from "@/components/editor/SuggestEditButton";
 import { readSelectionFromSearchParams } from "@/lib/utils/selectionUrl";
@@ -285,7 +286,7 @@ function ViewerContent({
   return (
     <>
       <Header />
-      <main id="main-content" className="min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900">
+      <main id="main-content" className="min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900 md:flex md:h-[calc(100vh-4rem-1px)] md:min-h-0 md:flex-col md:overflow-hidden">
         {/* Viewer Header — one row on desktop; on phones the project title gets
             its own row and the actions wrap beneath it so nothing is cut off. */}
         <div className="border-b border-slate-200 bg-white px-4 py-3 max-md:px-3 max-md:py-2 dark:border-slate-700 dark:bg-slate-800">
@@ -308,7 +309,7 @@ function ViewerContent({
               >
                 {project?.name}
               </h1>
-              <span className="text-sm text-slate-500 max-md:shrink-0 max-md:text-xs dark:text-slate-400">{totalClasses} classes</span>
+              <ClassCount total={totalClasses} className="text-sm text-slate-500 max-md:shrink-0 max-md:text-xs dark:text-slate-400" />
               {canSuggest && <ViewerEditorSwitcher projectId={projectId} className="max-md:shrink-0" />}
               {/* Stays visible on phones so a stored Developer preference is never a dead end. */}
               <ModeSwitcher />
@@ -390,7 +391,8 @@ function ViewerContent({
         {/* Main Viewer Layout — mode-dependent, fully read-only */}
         {/* Phones: the page itself scrolls (no fixed-height panes), so the
             sticky "Back to classes" bar and the native scroll both work. */}
-        <div className="relative flex h-[calc(100vh-4rem-3.5rem)] max-md:h-auto max-md:min-h-[calc(100dvh-4rem)]">
+        {/* The panes take what the header rows leave, however those wrap. */}
+        <div className="relative flex max-md:h-auto max-md:min-h-[calc(100dvh-4rem)] md:min-h-0 md:flex-1">
           <div className="flex-1 flex min-w-0 overflow-hidden max-md:overflow-visible">
             {editorMode === "developer" ? (
               <div className="flex min-w-0 flex-1 flex-col">
