@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 /**
  * A field's meaning, without the parts that never reach a save: blank rows,
@@ -26,6 +26,11 @@ interface UseFormRefreshOptions<D, F extends object> {
   /** The entity as last loaded. */
   detail: D | null;
   isEditing: boolean;
+  /**
+   * The form as last loaded, which the author's edits build on. A panel that
+   * restores a draft sets this to the draft's own base.
+   */
+  loadedRef: RefObject<object | null>;
   /** The form's fields as they stand now. */
   form: F;
   toForm: (detail: D) => F;
@@ -39,9 +44,8 @@ interface UseFormRefreshOptions<D, F extends object> {
  * writes the whole form, so a field left stale would undo that change.
  * Fields the author has changed keep the author's value.
  */
-export function useFormRefresh<D, F extends object>({ detail, isEditing, ...rest }: UseFormRefreshOptions<D, F>) {
+export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedRef, ...rest }: UseFormRefreshOptions<D, F>) {
   const latest = useRef(rest);
-  const loadedRef = useRef<F | null>(null);
 
   // Runs before the effect below, which needs this render's fields.
   useEffect(() => { latest.current = rest; });
@@ -52,7 +56,7 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, ...rest
     }
     if (!detail) return;
     const { form, toForm, apply } = latest.current;
-    const previous = loadedRef.current;
+    const previous = loadedRef.current as F | null;
     const next = toForm(detail);
     loadedRef.current = next;
     if (!previous) return;
@@ -62,5 +66,5 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, ...rest
       if (!same(previous[key], next[key]) && same(form[key], previous[key])) changes[key] = next[key];
     }
     if (Object.keys(changes).length > 0) apply(changes);
-  }, [detail, isEditing]);
+  }, [detail, isEditing, loadedRef]);
 }
