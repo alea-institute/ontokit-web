@@ -61,7 +61,7 @@ export function useAutoSave({
   saveMode = "commit",
   onSuggestSave,
 }: UseAutoSaveOptions): UseAutoSaveReturn {
-  const { setDraft, clearDraft, getDraft } = useDraftStore();
+  const { setDraft, clearDraft, getDraft, ownerId } = useDraftStore();
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const onFirstAutoSaveRef = useRef(onFirstAutoSave);
@@ -92,7 +92,7 @@ export function useAutoSave({
     detailScopeRef.current = scopeKey;
   }, [classDetail, scopeKey]);
 
-  // Check for restored draft on class change
+  // Check for restored draft on class change, and once the session says whose drafts these are
   useEffect(() => {
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     setRestoredDraft(null);
@@ -106,7 +106,7 @@ export function useAutoSave({
     if (draft && (!draft.entityType || draft.entityType === "class")) {
       setRestoredDraft(draft as DraftEntry);
     }
-  }, [classIri, branch, projectId, getDraft]);
+  }, [classIri, branch, projectId, getDraft, ownerId]);
 
   const clearRestoredDraft = useCallback(() => {
     setRestoredDraft(null);
