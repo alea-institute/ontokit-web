@@ -71,7 +71,7 @@ describe("health panel filters and asynchronous branch boundaries", () => {
     route = url => url.pathname.endsWith(path) && url.searchParams.get('branch') === 'review' ? json(result) : undefined;
     const view = render(<HealthCheckPanel {...props} />);
     await screen.findByText('error finding');
-    fireEvent.click(screen.getByRole('button', { name: tab }));
+    fireEvent.click(screen.getByRole('tab', { name: tab }));
     await screen.findByText('Obsolete branch finding');
     view.rerender(<HealthCheckPanel {...props} branch="current" />);
     await waitFor(() => expect(request.mock.calls.some(([url]) => new URL(url).pathname.endsWith(path) && new URL(url).searchParams.get('branch') === 'current')).toBe(true));
@@ -84,7 +84,7 @@ describe("health panel filters and asynchronous branch boundaries", () => {
     route = url => url.pathname.endsWith(jobPath) ? pending.promise : undefined;
     const view = render(<HealthCheckPanel {...props} />);
     await qualitySocket();
-    fireEvent.click(screen.getByRole('button', { name: tab }));
+    fireEvent.click(screen.getByRole('tab', { name: tab }));
     await screen.findByText(tab === 'Consistency' ? 'No consistency issues' : 'No duplicates detected');
     vi.useFakeTimers();
     const run = tab === 'Consistency' ? 'Run Check' : 'Find Duplicates';
@@ -112,7 +112,7 @@ describe("health panel filters and asynchronous branch boundaries", () => {
     const navigate = vi.fn();
     render(<HealthCheckPanel {...props} onNavigateToClass={navigate} />);
     await screen.findByText("error finding");
-    fireEvent.click(screen.getByRole("button", { name: "Duplicates" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Duplicates" }));
     expect(await screen.findByText("96% similar")).toBeDefined();
     for (const [index, label] of [/Person class/, /hasName/, /Alice/].entries()) {
       fireEvent.click(screen.getByRole("button", { name: label }));
@@ -175,11 +175,11 @@ describe("health panel filters and asynchronous branch boundaries", () => {
     route = url => url.pathname.endsWith(path) && ++calls === 1 ? pending.promise : undefined;
     render(<HealthCheckPanel {...props} />);
     await screen.findByText("error finding");
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await waitFor(() => expect(calls).toBe(1));
-    fireEvent.click(screen.getByRole("button", { name: "Lint" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Lint" }));
     await act(async () => { pending.resolve(json(result)); });
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await waitFor(() => expect(calls).toBe(2));
     expect(await screen.findByText(empty)).toBeTruthy();
     expect(screen.queryByText("Obsolete branch finding")).toBeNull();
@@ -188,7 +188,7 @@ describe("health panel filters and asynchronous branch boundaries", () => {
   it.each(qualityCases.flatMap(item => [false, true].map(fails => ({ ...item, fails }))))("discards old-branch $tab completion (failure: $fails) when the branch changes in flight", async ({ tab, path, event, empty, result, fails }) => {
     const view = render(<HealthCheckPanel {...props} />);
     const ws = await qualitySocket();
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await waitFor(() => expect(request.mock.calls.some(([url]) => new URL(url).pathname.endsWith(path))).toBe(true));
     await screen.findByText(empty);
     const pending = deferred();
@@ -217,7 +217,7 @@ describe("health panel filters and asynchronous branch boundaries", () => {
     route = url => url.pathname.endsWith(jobPath) ? pending.promise : undefined;
     const view = render(<HealthCheckPanel {...props} />);
     await qualitySocket(); // Keep the socket disconnected to exercise the HTTP fallback.
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await waitFor(() => expect(request.mock.calls.some(([url]) => new URL(url).pathname.endsWith(tab === "Consistency" ? "/quality/issues" : "/quality/duplicates/latest"))).toBe(true));
     vi.useFakeTimers();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: run })); });

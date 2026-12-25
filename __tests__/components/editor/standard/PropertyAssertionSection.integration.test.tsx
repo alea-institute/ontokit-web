@@ -84,16 +84,34 @@ describe("property assertion editing through real search and parent state", () =
     render(<Editor />);
     fetchBoundary.mockResolvedValueOnce(new Response("denied", { status: 403 }));
     await search("Select property...", "blocked");
-    expect(screen.getByText("No properties found")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe("The search failed, so matches may exist.");
+    expect(screen.queryByText("No properties found")).toBeNull();
     await selectProperty();
     fetchBoundary.mockResolvedValueOnce(new Response("unavailable", { status: 403 }));
     await search("Search entity...", "failed");
-    expect(screen.getByText("No results")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe("The search failed, so matches may exist.");
+    expect(screen.queryByText("No results")).toBeNull();
     expect(screen.getByText("0 saves")).toBeDefined();
     fetchBoundary.mockResolvedValueOnce(response([{ iri: targetIri, label: "Recovered target" }]));
     await search("Search entity...", "recovered");
     fireEvent.click(screen.getByRole("button", { name: /Recovered target/ }));
     expect(screen.getByLabelText("Assertions").textContent).toBe(JSON.stringify([{ propertyIri, targetIri }]));
+    expect(screen.getByText("1 saves")).toBeDefined();
+  });
+
+  it.each(["Enter", "leaving"])("adds a typed value under the language typed after it, on %s", async method => {
+    render(<Editor type="data" />);
+    await selectProperty();
+    const input = screen.getByPlaceholderText("Enter value...");
+    const language = screen.getByTitle("Language tag");
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "Miete" } });
+    act(() => language.focus());
+    expect(screen.getByLabelText("Assertions").textContent).toBe("[]");
+    fireEvent.change(language, { target: { value: "de" } });
+    if (method === "Enter") fireEvent.keyDown(language, { key: "Enter" });
+    else act(() => language.blur());
+    expect(screen.getByLabelText("Assertions").textContent).toBe(JSON.stringify([{ propertyIri, value: "Miete", lang: "de" }]));
     expect(screen.getByText("1 saves")).toBeDefined();
   });
 });

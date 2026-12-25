@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Search, X, Brain } from "lucide-react";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
 import { embeddingsApi } from "@/lib/api/embeddings";
 
@@ -46,6 +47,8 @@ export function EntitySearchCombobox({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResultWithScore[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [searchMode, setSearchMode] = useState<"text" | "semantic">("text");
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -69,8 +72,10 @@ export function EntitySearchCombobox({
     if (!query.trim()) {
       setResults([]);
       setIsSearching(false);
+      setSearchFailed(false);
       return;
     }
+    let cancelled = false;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
@@ -86,6 +91,8 @@ export function EntitySearchCombobox({
               20,
               0.3
             );
+            if (cancelled) return;
+            setSearchFailed(false);
             setResults(
               response.results
                 .filter((r) => !excludeSet.has(r.iri))
@@ -110,15 +117,24 @@ export function EntitySearchCombobox({
           branch,
           entityTypes,
         );
+        if (cancelled) return;
         setResults(response.results.filter((r) => !excludeSet.has(r.iri)));
+        setSearchFailed(false);
       } catch {
+        if (cancelled) return;
         setResults([]);
+        setSearchFailed(true);
       } finally {
-        setIsSearching(false);
+        if (!cancelled) setIsSearching(false);
       }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [query, projectId, accessToken, branch, entityTypes, excludeIris, searchMode]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, projectId, accessToken, branch, entityTypes, excludeIris, searchMode, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    inputRef.current?.focus();
+  };
 
   const handleSelect = useCallback(
     (result: EntitySearchResult) => {
@@ -207,6 +223,8 @@ export function EntitySearchCombobox({
               );
             })}
           </div>
+        ) : searchFailed ? (
+          <SearchFailure onRetry={retrySearch} />
         ) : query.trim() ? (
           <p className="py-4 text-center text-sm text-slate-500 dark:text-slate-400">
             No results found

@@ -187,6 +187,7 @@ describe("LintConfigSection", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Failed to load lint rules")).toBeDefined();
+      expect(screen.getByText("Failed to load lint rules").closest('[role="alert"]')).not.toBeNull();
     });
   });
 

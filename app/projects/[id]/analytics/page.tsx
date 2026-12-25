@@ -80,16 +80,17 @@ export default function ProjectAnalyticsPage() {
               <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
             </div>
           ) : activity ? (
-            <div className="flex h-40 items-end gap-1">
+            <div data-testid="activity-chart" className="flex h-40 items-end gap-1">
               {activity.daily_counts.map((day) => (
                 <div
                   key={day.date}
-                  className="group relative flex flex-1 flex-col items-center"
+                  className="group relative flex h-full flex-1 flex-col items-center justify-end"
                 >
                   <div
+                    data-testid="activity-bar"
                     className="w-full rounded-t bg-primary-500 transition-colors hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500"
                     style={{
-                      height: `${Math.max((day.count / maxDailyCount) * 100, 2)}%`,
+                      height: `${(day.count / maxDailyCount) * 100}%`,
                       minHeight: day.count > 0 ? 4 : 1,
                     }}
                   />

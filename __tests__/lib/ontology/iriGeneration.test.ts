@@ -3,6 +3,8 @@ import {
   uuidToBase62,
   labelToLocalName,
   detectIriPattern,
+  numericAfter,
+  numericLocalName,
   detectPatternFromIriIndex,
   generateEntityIri,
 } from "@/lib/ontology/iriGeneration";
@@ -110,6 +112,26 @@ describe("detectIriPattern", () => {
     const result = detectIriPattern(names);
     expect(result.pattern).toBe("numeric");
     expect(result.nextNumeric).toBe(21);
+  });
+
+  it.each([
+    [["GO_0000008", "GO_0000009", "GO_0000010"], "GO_0000011"],
+    [["Class_001", "Class_002", "Person"], "Class_003"],
+    [["Item_9", "Item_10"], "Item_11"],
+    [["C-099", "C-100"], "C-101"],
+    [["9", "42"], "43"],
+    // The commonest stem wins, and the number clears every stem.
+    [["Term1", "Term2", "Prop7"], "Term8"],
+    [["Term0999"], "Term1000"],
+  ])("continues the names %j with %s", (names, expected) => {
+    const { nextNumeric, numericFormat } = detectIriPattern(names);
+    expect(numericLocalName(nextNumeric!, numericFormat)).toBe(expected);
+  });
+
+  it("moves past a number once an entity uses it", () => {
+    expect(numericAfter("http://example.org/ont#Class_007", 7)).toBe(8);
+    expect(numericAfter("http://example.org/ont#Class_003", 7)).toBe(7);
+    expect(numericAfter("http://example.org/ont#Person", 7)).toBe(7);
   });
 
   it("detects named pattern when mostly human-readable", () => {
