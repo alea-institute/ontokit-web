@@ -147,7 +147,7 @@ export function PRCommentThread({
 
             {/* Actions */}
             {isOwn && !isEditing && (
-              <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+              <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
                 <button
                   onClick={() => {
                     setEditingId(comment.id);
@@ -174,6 +174,7 @@ export function PRCommentThread({
             <div className="space-y-2">
               <textarea
                 value={editBody}
+                aria-label="Edit comment"
                 onChange={(e) => setEditBody(e.target.value)}
                 rows={3}
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden dark:border-slate-600 dark:bg-slate-700"

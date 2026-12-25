@@ -30,6 +30,8 @@ interface PRActionsProps {
   accessToken: string;
   userRole?: string;
   onUpdate: (pr: PullRequest) => void;
+  /** Called once the server has accepted a review, so the list can show it. */
+  onReviewSubmitted?: () => void;
   className?: string;
 }
 
@@ -39,6 +41,7 @@ export function PRActions({
   accessToken,
   userRole,
   onUpdate,
+  onReviewSubmitted,
   className,
 }: PRActionsProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -82,12 +85,14 @@ export function PRActions({
       accessToken
     );
 
-    // Refresh PR data
-    const updatedPR = await pullRequestsApi.get(
-      projectId,
-      pr.pr_number,
-      accessToken
-    );
+    // The merge is done. If the refresh fails, say so from what we know: an
+    // error here would offer to merge a second time.
+    let updatedPR: PullRequest = { ...pr, status: "merged", can_merge: false };
+    try {
+      updatedPR = await pullRequestsApi.get(projectId, pr.pr_number, accessToken);
+    } catch (err) {
+      console.error("Failed to refresh the merged pull request:", err);
+    }
     onUpdate(updatedPR);
 
     // Track if we didn't delete the branch
@@ -135,17 +140,18 @@ export function PRActions({
         },
         accessToken
       );
-
-      // Refresh PR data
-      const updatedPR = await pullRequestsApi.get(
-        projectId,
-        pr.pr_number,
-        accessToken
-      );
-      onUpdate(updatedPR);
-
       setShowReviewForm(false);
       setReviewBody("");
+      onReviewSubmitted?.();
+
+      // Refresh PR data. The review is already in, so a failure here must not
+      // look like a failed review.
+      try {
+        onUpdate(await pullRequestsApi.get(projectId, pr.pr_number, accessToken));
+      } catch (err) {
+        console.error("Failed to refresh the reviewed pull request:", err);
+        setError("Your review was submitted. Reload the page to see the latest status.");
+      }
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to submit review";
@@ -165,7 +171,7 @@ export function PRActions({
           </p>
 
           <div className="flex flex-wrap gap-2">
-            <Link href={`/projects/${projectId}/editor?branch=${pr.target_branch}`}>
+            <Link href={`/projects/${projectId}/editor?branch=${encodeURIComponent(pr.target_branch)}`}>
               <Button size="sm" className="gap-1">
                 <ExternalLink className="h-4 w-4" />
                 Continue to Editor
@@ -224,7 +230,7 @@ export function PRActions({
     return (
       <div className={cn("space-y-4", className)}>
         {error && (
-          <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
+          <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
             {error}
           </div>
         )}
@@ -265,7 +271,7 @@ export function PRActions({
   return (
     <div className={cn("space-y-4", className)}>
       {error && (
-        <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
+        <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
           {error}
         </div>
       )}
