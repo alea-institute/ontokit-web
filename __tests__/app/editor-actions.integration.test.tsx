@@ -1077,12 +1077,21 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     if (failure === "save") {
       await screen.findByText("Change not saved");
       expect(screen.queryByText('Proposed update to "Anonymous label"')).toBeNull();
+      // The edit stays in the local draft, so a retry can still send it.
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(Object.values(useDraftStore.getState().drafts)[0]?.labels[0].value).toBe("Anonymous label");
+      anonymousFailure = null;
+      fireEvent.click(retry);
+      await screen.findByText('Proposed update to "Anonymous label"');
+      expect(suggestionBodies).toHaveLength(2);
+      expect(suggestionBodies[1].content).toBe(suggestionBodies[0].content);
+      expect(Object.values(useDraftStore.getState().drafts)).toHaveLength(0);
     } else {
       await screen.findByText('Proposed update to "Anonymous label"');
       expect(screen.getByRole("button", { name: /Submit Proposal/ })).toBeDefined();
     }
     expect(savedBodies).toEqual([]);
-    expect(suggestionBodies).toHaveLength(1);
+    expect(suggestionBodies).toHaveLength(failure === "save" ? 2 : 1);
     expect(parseBlockTriples(suggestionBodies[0].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "Anonymous label", lang: "en" } });
     expect(requests.find(r => r.path.endsWith("/anonymous-session/save"))).toMatchObject({ method: "PUT", authorization: null, anonymousToken: "fixture-anonymous-token" });
   });
