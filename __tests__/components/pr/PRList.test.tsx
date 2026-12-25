@@ -396,9 +396,11 @@ describe("PRList", () => {
       await act(async () => { open.resolve(makeListResponse([makePR({ id: "o", title: "Open PR" })], 7)); });
       expect(container.querySelector(".animate-spin")).not.toBeNull();
       expect(screen.queryByTestId("pr-item-o")).toBeNull();
+      expect(screen.queryByText(/^\d+ pull requests?$/)).toBeNull();
 
       await act(async () => { merged.resolve(makeListResponse([], 0)); });
       expect(container.querySelector(".animate-spin")).toBeNull();
+      expect(screen.getByText("0 pull requests")).toBeDefined();
     });
   });
 });

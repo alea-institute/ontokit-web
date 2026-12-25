@@ -110,8 +110,8 @@ export function PRList({
           ))}
         </div>
 
-        {/* A failed load leaves the last tab's total behind, so say nothing. */}
-        {!error && (
+        {/* Until this tab's answer arrives, the total is the last tab's or none, so say nothing. */}
+        {!error && !isLoading && (
           <span className="text-sm text-slate-500">
             {total} pull request{total !== 1 ? "s" : ""}
           </span>
