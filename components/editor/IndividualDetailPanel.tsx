@@ -20,7 +20,9 @@ import {
   Database,
 } from "lucide-react";
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
+import { labelRowName } from "@/lib/editor/labelRowName";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
@@ -529,10 +531,10 @@ function IndividualDetailContent({
               <div className="space-y-2">
                 {editLabels.map((label, index) => (
                   <div key={index} className="flex items-center gap-2">
-                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
-                    <LanguagePicker value={label.lang} onChange={(code) => { updateLabel(index, "lang", code); triggerSave(); }} />
+                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" aria-label={`Label ${labelRowName(editLabels, index)}`} className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
+                    <LanguagePicker ariaLabel={`Label language ${labelRowName(editLabels, index)}`} value={label.lang} onChange={(code) => { updateLabel(index, "lang", code); triggerSave(); }} />
                     {editLabels.length > 1 ? (
-                      <button onClick={() => removeLabel(index)} className="rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"><Trash2 className="h-3.5 w-3.5" /></button>
+                      <button onClick={() => removeLabel(index)} className="rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20" title="Remove" aria-label={`Remove label ${labelRowName(editLabels, index)}`}><Trash2 className="h-3.5 w-3.5" /></button>
                     ) : <div className="rounded-sm p-1"><div className="h-3.5 w-3.5" /></div>}
                   </div>
                 ))}
@@ -604,6 +606,7 @@ function IndividualDetailContent({
             <Section title="Type(s)" icon={<Layers className="h-4 w-4" />}>
               {isEditing ? (
                 <IriList
+                  label="Type(s)"
                   iris={editTypeIris}
                   onRemove={(iri) => { setEditTypeIris((p) => p.filter((i) => i !== iri)); requestAnimationFrame(() => triggerSave()); }}
                   onAdd={(iri) => { setEditTypeIris((p) => [...p, iri]); requestAnimationFrame(() => triggerSave()); }}
@@ -624,6 +627,7 @@ function IndividualDetailContent({
             <Section title="Same As" icon={<Equal className="h-4 w-4" />}>
               {isEditing ? (
                 <IriList
+                  label="Same As"
                   iris={editSameAsIris}
                   onRemove={(iri) => { setEditSameAsIris((p) => p.filter((i) => i !== iri)); requestAnimationFrame(() => triggerSave()); }}
                   onAdd={(iri) => { setEditSameAsIris((p) => [...p, iri]); requestAnimationFrame(() => triggerSave()); }}
@@ -644,6 +648,7 @@ function IndividualDetailContent({
             <Section title="Different From" icon={<Ban className="h-4 w-4" />}>
               {isEditing ? (
                 <IriList
+                  label="Different From"
                   iris={editDifferentFromIris}
                   onRemove={(iri) => { setEditDifferentFromIris((p) => p.filter((i) => i !== iri)); requestAnimationFrame(() => triggerSave()); }}
                   onAdd={(iri) => { setEditDifferentFromIris((p) => [...p, iri]); requestAnimationFrame(() => triggerSave()); }}
@@ -886,7 +891,9 @@ function IriLinks({ iris, onNavigate, resolvedLabels }: { iris: string[]; onNavi
   );
 }
 
-function IriList({ iris, onRemove, onAdd, onNavigate, projectId, accessToken, branch, entityFilter, placeholder, resolvedLabels }: {
+function IriList({ label, iris, onRemove, onAdd, onNavigate, projectId, accessToken, branch, entityFilter, placeholder, resolvedLabels }: {
+  /** The section's heading, which names the controls. */
+  label: string;
   iris: string[]; onRemove: (iri: string) => void; onAdd: (iri: string) => void; onNavigate?: (iri: string) => void;
   projectId: string; accessToken?: string; branch?: string; entityFilter?: string; placeholder?: string;
   resolvedLabels?: Record<string, string>;
@@ -894,22 +901,31 @@ function IriList({ iris, onRemove, onAdd, onNavigate, projectId, accessToken, br
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ iri: string; label?: string }[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!query.trim()) { setResults([]); setIsSearching(false); return; }
+    if (!query.trim()) { setResults([]); setIsSearching(false); setSearchFailed(false); return; }
     let cancelled = false;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
         const { projectOntologyApi } = await import("@/lib/api/client");
         const response = await projectOntologyApi.searchEntities(projectId, query.trim(), accessToken, branch, entityFilter);
-        if (!cancelled) setResults(response.results.filter((r: { iri: string }) => !iris.includes(r.iri)));
-      } catch { if (!cancelled) setResults([]); } finally { if (!cancelled) setIsSearching(false); }
+        if (cancelled) return;
+        setResults(response.results.filter((r: { iri: string }) => !iris.includes(r.iri)));
+        setSearchFailed(false);
+      } catch { if (!cancelled) { setResults([]); setSearchFailed(true); } } finally { if (!cancelled) setIsSearching(false); }
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, projectId, accessToken, branch, entityFilter, iris]);
+  }, [query, projectId, accessToken, branch, entityFilter, iris, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    containerRef.current?.querySelector("input")?.focus();
+  };
 
   useEffect(() => {
     if (!isFocused) return;
@@ -923,11 +939,11 @@ function IriList({ iris, onRemove, onAdd, onNavigate, projectId, accessToken, br
       {iris.map((iri) => (
         <div key={iri} className="flex items-center gap-2">
           <button onClick={() => onNavigate?.(iri)} className="flex-1 truncate text-sm text-primary-600 hover:underline dark:text-primary-400" title={iri}>{resolvedLabels?.[iri] || getLocalName(iri)}</button>
-          <button onClick={() => onRemove(iri)} className="shrink-0 rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20" title="Remove"><Trash2 className="h-3.5 w-3.5" /></button>
+          <button onClick={() => onRemove(iri)} className="shrink-0 rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20" title="Remove" aria-label={`Remove ${resolvedLabels?.[iri] || getLocalName(iri)} from ${label}`}><Trash2 className="h-3.5 w-3.5" /></button>
         </div>
       ))}
       <div ref={containerRef} className="relative">
-        <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} onFocus={() => setIsFocused(true)} placeholder={placeholder || "Search to add..."}
+        <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} onFocus={() => setIsFocused(true)} placeholder={placeholder || "Search to add..."} aria-label={`Add to ${label}`}
           className="w-full rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500" />
         {isFocused && query.trim() && (
           <div className="absolute left-0 top-full z-50 mt-1 w-full rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-600 dark:bg-slate-700">
@@ -937,7 +953,8 @@ function IriList({ iris, onRemove, onAdd, onNavigate, projectId, accessToken, br
                 <button key={r.iri} onClick={() => { onAdd(r.iri); setQuery(""); setResults([]); }} className="flex w-full items-center px-3 py-2 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-600">
                   <div className="min-w-0 flex-1"><p className="truncate font-medium text-slate-900 dark:text-white">{r.label || getLocalName(r.iri)}</p><p className="truncate text-xs text-slate-500">{r.iri}</p></div>
                 </button>
-              ))}</div> : <p className="py-4 text-center text-sm text-slate-500">No results</p>}
+              ))}</div> : searchFailed ? <SearchFailure onRetry={retrySearch} />
+              : <p className="py-4 text-center text-sm text-slate-500">No results</p>}
             </div>
           </div>
         )}

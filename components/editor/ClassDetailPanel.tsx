@@ -34,6 +34,7 @@ import {
 import { projectOntologyApi, type OWLClassDetail, type ClassUpdatePayload, type AnnotationUpdate } from "@/lib/api/client";
 import type { LocalizedString } from "@/lib/api/client";
 import { lintApi, type LintIssue } from "@/lib/api/lint";
+import { labelRowName } from "@/lib/editor/labelRowName";
 import { cn, getLocalName, getPreferredLabel } from "@/lib/utils";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
@@ -1236,9 +1237,7 @@ function ClassDetailContent({
             <Section title="Primary Label" tooltip="rdfs:label" icon={<Tag className="h-4 w-4" />}>
               <div className="space-y-2">
                 {editLabels.map((label, index) => {
-                  const language = label.lang || "no language";
-                  const repeated = editLabels.some((other, otherIndex) => otherIndex !== index && (other.lang || "no language") === language);
-                  const rowName = `(${language})${repeated ? `, row ${index + 1}` : ""}`;
+                  const rowName = labelRowName(editLabels, index);
                   return (
                     <div key={index} className="flex items-center gap-2">
                       <label htmlFor={`${labelId}-${index}`} className="sr-only">Primary label {rowName}</label>

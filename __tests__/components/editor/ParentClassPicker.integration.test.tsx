@@ -47,7 +47,11 @@ describe("parent selection through search, ranking and Turtle persistence", () =
   it("recovers from a failed search on the next query", async () => {
     route = url => url.searchParams.get("q") === "denied" ? json({ detail: "Denied" }, 403) : undefined;
     const view = mount(); search("denied");
-    await screen.findByText("No classes found");
+    await screen.findByText("The search failed, so matches may exist.");
+    expect(screen.queryByText("No classes found")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search again" }));
+    expect(document.activeElement).toBe(screen.getByPlaceholderText("Search for a class..."));
+    await screen.findByText("The search failed, so matches may exist.");
     expect(view.select).not.toHaveBeenCalled();
     search("parent");
     expect(await screen.findByRole("button", { name: /91%/ })).toBeDefined();
