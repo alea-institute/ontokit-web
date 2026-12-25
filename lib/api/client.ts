@@ -715,10 +715,20 @@ export { analyticsApi } from "./analytics";
 export { remoteSyncApi } from "./remoteSync";
 export { llmApi } from "./llm";
 
+/**
+ * An annotation value the property and individual forms hold. They read and
+ * write Turtle source directly, so `datatype` never reaches a JSON endpoint;
+ * the class detail endpoint does not report one.
+ */
+export interface AnnotationValue extends LocalizedString {
+  /** Datatype IRI of a typed literal. Absent for plain, tagged and IRI values. */
+  datatype?: string;
+}
+
 // Annotation update — a single annotation property with its values
 export interface AnnotationUpdate {
   property_iri: string;
-  values: LocalizedString[];
+  values: AnnotationValue[];
 }
 
 // Class update payload for structured editing

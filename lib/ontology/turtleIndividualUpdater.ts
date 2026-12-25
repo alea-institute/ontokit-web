@@ -22,6 +22,7 @@ import {
   findBlock,
   literal,
   isIriValue,
+  annotationObject,
   esc,
   iriTurtleForms,
   parseExistingTurtleBlock,
@@ -147,11 +148,7 @@ function genIndividualBlock(
       const prop = toTurtle(ann.property_iri, rev);
       for (const v of ann.values) {
         if (!v.value.trim()) continue;
-        if (!v.lang && isIriValue(v.value)) {
-          po.push(`${prop} ${toTurtle(v.value, rev)}`);
-        } else {
-          po.push(`${prop} ${literal(v.value, v.lang)}`);
-        }
+        po.push(`${prop} ${annotationObject(v, rev)}`);
       }
     }
   }
@@ -261,12 +258,22 @@ function retainedLiteralTargets(
   addLocalized(LABEL_IRI, data.labels);
   addLocalized(COMMENT_IRI, data.comments);
   addLocalized(DEFINITION_IRI, data.definitions);
+  // An axiom may spell the datatype differently from the regenerated block.
+  const addTyped = (propertyIri: string, value: string, datatype: string) => {
+    for (const form of forms(datatype)) {
+      retained.push({ propertyForms: forms(propertyIri), target: `"${esc(value)}"^^${form}` });
+    }
+  };
   for (const annotation of data.annotations ?? []) {
-    addLocalized(annotation.property_iri, annotation.values);
+    addLocalized(annotation.property_iri, annotation.values.filter((v) => v.lang || !v.datatype));
+    for (const v of annotation.values) {
+      if (!v.lang && v.datatype) addTyped(annotation.property_iri, v.value, v.datatype);
+    }
   }
   for (const a of data.dataPropertyAssertions) {
     if (!a.value) continue;
-    retained.push({ propertyForms: forms(a.propertyIri), target: dataAssertionObject(a.value, a, rev) });
+    if (!a.lang && a.datatype) addTyped(a.propertyIri, a.value, a.datatype);
+    else retained.push({ propertyForms: forms(a.propertyIri), target: dataAssertionObject(a.value, a, rev) });
   }
   return retained;
 }

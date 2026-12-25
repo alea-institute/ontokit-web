@@ -18,7 +18,7 @@ import {
   toTurtle,
   findBlock,
   literal,
-  isIriValue,
+  annotationObject,
   iriTurtleForms,
   parseExistingTurtleBlock,
 } from "@/lib/ontology/turtleUtils";
@@ -148,11 +148,7 @@ function genPropertyBlock(
       const prop = toTurtle(ann.property_iri, rev);
       for (const v of ann.values) {
         if (!v.value.trim()) continue;
-        if (!v.lang && isIriValue(v.value)) {
-          po.push(`${prop} ${toTurtle(v.value, rev)}`);
-        } else {
-          po.push(`${prop} ${literal(v.value, v.lang)}`);
-        }
+        po.push(`${prop} ${annotationObject(v, rev)}`);
       }
     }
   }
