@@ -866,6 +866,25 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     await screen.findByText('Deleted "Person"');
   });
 
+  it.each([200, 403])("drops the unsaved edit of a deleted class, and keeps it when the class stays (HTTP %i)", async status => {
+    referenceTotal = 0; saveStatus = status;
+    mount(); fireEvent.click(await screen.findByText("Person"));
+    const label = await screen.findByPlaceholderText("Label text") as HTMLInputElement;
+    await waitFor(() => expect(label.value).toBe("Person"));
+    fireEvent.change(label, { target: { value: "Unsaved person" } }); fireEvent.blur(label);
+    const drafts = () => Object.values(useDraftStore.getState().drafts).map(draft => draft.labels[0].value);
+    await waitFor(() => expect(drafts()).toEqual(["Unsaved person"]));
+    fireEvent.contextMenu(screen.getAllByText("Person")[0]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const button = within(await screen.findByRole("dialog", { name: "Delete Class" })).getByRole("button", { name: "Delete" });
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(button);
+    await screen.findByText(status === 200 ? 'Deleted "Person"' : "Failed to delete class");
+    await waitFor(() => expect(drafts()).toEqual(status === 200 ? [] : ["Unsaved person"]));
+    // The form that closed on the class writes nothing of its own.
+    expect(savedBodies.map(body => (body as { commit_message: string }).commit_message)).toEqual(["Delete class Person"]);
+  });
+
   it('cancels deletion without removing the class or sending a request', async () => {
     mount(); fireEvent.contextMenu(await screen.findByText('Person')); fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Class' });
