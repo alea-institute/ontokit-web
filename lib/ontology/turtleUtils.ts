@@ -284,9 +284,12 @@ export function reverseMap(prefixes: PrefixMap): Map<string, string> {
   return rev;
 }
 
+/** Characters no Turtle IRI reference may hold (IRIREF, production 18). */
+const UNSAFE_IRI_CHARACTER = /[\u0000-\u0020<>"{}|^`\\]/u;
+
 /** Reject characters that can escape or corrupt a Turtle IRI reference. */
 export function assertSafeTurtleIri(iri: string): void {
-  if (!iri || /[\u0000-\u0020<>"{}|^`\\]/u.test(iri)) {
+  if (!iri || UNSAFE_IRI_CHARACTER.test(iri)) {
     throw new Error("Invalid IRI: unsafe characters are not allowed");
   }
 }
@@ -713,12 +716,12 @@ export function literal(value: string, lang: string): string {
   return lang ? `"${escaped}"@${lang}` : `"${escaped}"`;
 }
 
+/**
+ * Whether text is a web address or URN, and so stands for the thing it names.
+ * A sentence that opens with an address, "https://example.org (archived)", is text.
+ */
 export function isIriValue(value: string): boolean {
-  return (
-    value.startsWith("http://") ||
-    value.startsWith("https://") ||
-    value.startsWith("urn:")
-  );
+  return /^(?:https?:\/\/|urn:)/.test(value) && !UNSAFE_IRI_CHARACTER.test(value);
 }
 
 /** Lexical forms Turtle reads back as the same typed literal when written bare. */
