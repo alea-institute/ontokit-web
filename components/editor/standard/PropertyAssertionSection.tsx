@@ -234,7 +234,7 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd, 
   }, [selectedPropIri, dataValue, dataLang, datatype, onAdd]);
 
   return (
-    <div className="flex gap-2 max-md:flex-col">
+    <div className="col-span-full flex gap-2 max-md:flex-col">
       {/* Property selector */}
       <div ref={propContainerRef} className="relative w-40 shrink-0 max-md:w-full">
         {selectedPropIri ? (
