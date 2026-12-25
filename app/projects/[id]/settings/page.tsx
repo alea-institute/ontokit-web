@@ -1715,7 +1715,7 @@ export default function ProjectSettingsPage() {
                   Add a new member
                 </h3>
                 {addMemberError && (
-                  <div className="mb-3 rounded-sm bg-red-50 p-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">
+                  <div role="alert" className="mb-3 rounded-sm bg-red-50 p-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">
                     {addMemberError}
                   </div>
                 )}
@@ -1740,6 +1740,7 @@ export default function ProjectSettingsPage() {
                         "dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
                       )}
                       disabled={isAddingMember}
+                      aria-label="Role"
                     >
                       {isOwner && <option value="admin">Admin</option>}
                       <option value="editor">Editor</option>
@@ -1917,6 +1918,7 @@ export default function ProjectSettingsPage() {
                           size="sm"
                           onClick={handleRemoveGitHub}
                           className="text-red-600 hover:text-red-700"
+                          aria-label={`Disconnect ${githubIntegration.repo_owner}/${githubIntegration.repo_name}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>

@@ -120,7 +120,7 @@ describe('repository connections through settings, the actual output picker and 
     const ui = await section();
     expect(await ui.findByText('Legacy — reconnect to enable sync')).toBeDefined();
     expect(ui.getByText('Sync disabled')).toBeDefined();
-    fireEvent.click(ui.getByRole('button', { name: '' }));
+    fireEvent.click(ui.getByRole('button', { name: 'Disconnect example/ontology' }));
     await screen.findByText('GitHub integration removed');
     await setup(h);
     fireEvent.click(await ui.findByRole('button', { name: /example\/ontology/ }));
@@ -136,7 +136,7 @@ describe('repository connections through settings, the actual output picker and 
 
   it('honors removal cancellation and retains the connection on error before retrying', async () => {
     const h = mount({ connected: true }); const ui = await section(); await ui.findByText('example/ontology');
-    const remove = ui.getByRole('button', { name: '' }); h.confirm.mockReturnValue(false); fireEvent.click(remove);
+    const remove = ui.getByRole('button', { name: 'Disconnect example/ontology' }); h.confirm.mockReturnValue(false); fireEvent.click(remove);
     expect(h.fetcher.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
     h.confirm.mockReturnValue(true); h.fail('remove'); fireEvent.click(remove); await screen.findByText('Remove refused');
     expect(ui.getByText('example/ontology')).toBeDefined(); h.fail(null); fireEvent.click(remove);
