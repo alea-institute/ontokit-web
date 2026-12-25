@@ -80,6 +80,7 @@ describe('remote tracking settings through the real page, hook and HTTP client',
     const { fail } = mount(); fail('save'); const scope = await form(); fill(scope);
     fireEvent.click(scope.getByRole('button', { name: 'Enable Tracking' }));
     expect(await scope.findByText('Save refused')).toBeDefined();
+    expect(scope.getByText('Save refused').closest('[role="alert"]')).not.toBeNull();
     expect((scope.getByPlaceholderText('e.g. FOLIO') as HTMLInputElement).value).toBe(' ontology ');
     fail(null); fireEvent.click(scope.getByRole('button', { name: 'Enable Tracking' }));
     expect(await scope.findByText('external/ontology')).toBeDefined(); expect(scope.queryByText('Save refused')).toBeNull();
@@ -153,6 +154,7 @@ describe('remote tracking settings through the real page, hook and HTTP client',
   it('recovers a rejected check and polls the real job endpoint until refreshed status arrives', async () => {
     const { fail, fetcher } = mount({ config }); const scope = await section(); fail('check');
     fireEvent.click(await scope.findByRole('button', { name: 'Check Now' })); expect(await scope.findByText('Check refused')).toBeDefined();
+    expect(scope.getByText('Check refused').closest('[role="alert"]')).not.toBeNull();
     fail(null); fireEvent.click(scope.getByRole('button', { name: 'Check Now' }));
     expect(await scope.findByRole('button', { name: 'Checking...' })).toBeDefined();
     await waitFor(() => expect(scope.getByText('Up to date')).toBeDefined(), { timeout: 4000 });
