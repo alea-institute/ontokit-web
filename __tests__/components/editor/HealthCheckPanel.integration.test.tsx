@@ -68,7 +68,7 @@ describe("health panel real API and socket integration", () => {
     act(() => first.open());
     await screen.findByText("Missing label");
     if (kind === "quality") {
-      fireEvent.click(screen.getByRole("button", { name: "Consistency" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Consistency" }));
       await screen.findByText("No consistency issues");
     }
     vi.useFakeTimers();
@@ -99,7 +99,7 @@ describe("health panel real API and socket integration", () => {
   ])("recovers a missed $tab terminal event after a connected job starts", async ({ tab, button, path, value }) => {
     render(<HealthCheckPanel {...props} />);
     const ws = await socket("quality"); act(() => ws.open());
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await screen.findByText(tab === "Consistency" ? "No consistency issues" : "No duplicates detected");
     route = url => url.pathname.endsWith(path) ? response(value) : undefined;
     vi.useFakeTimers();
@@ -180,7 +180,7 @@ describe("health panel real API and socket integration", () => {
     render(<HealthCheckPanel {...props} />);
     const ws = await socket("quality");
     act(() => ws.onopen?.());
-    fireEvent.click(screen.getByRole("button", { name: "Consistency" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Consistency" }));
     await screen.findByText("No consistency issues");
     act(() => ws.send({ type: "consistency_failed", project_id: props.projectId, branch: "review" }));
     expect(screen.getByText("Consistency check failed")).toBeTruthy();
@@ -190,7 +190,7 @@ describe("health panel real API and socket integration", () => {
     act(() => ws.send({ type: "consistency_complete", project_id: props.projectId, branch: "review" }));
     expect(await screen.findByText("Cycle found")).toBeTruthy();
     expect(screen.queryByText("Consistency check failed")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Duplicates" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Duplicates" }));
     act(() => ws.send({ type: "duplicates_failed", project_id: props.projectId, branch: "review" }));
     expect(screen.getByText("Duplicate detection failed")).toBeTruthy();
   });
@@ -202,7 +202,7 @@ describe("health panel real API and socket integration", () => {
     render(<HealthCheckPanel {...props} />);
     const ws = await socket("quality");
     act(() => ws.onopen?.());
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await screen.findByRole("button", { name: idle });
     const started = { type: `${kind}_started`, project_id: props.projectId, branch: "review" };
     vi.useFakeTimers();
@@ -235,7 +235,7 @@ describe("health panel real API and socket integration", () => {
     render(<HealthCheckPanel {...props} />);
     const ws = await socket("quality");
     act(() => ws.onopen?.());
-    fireEvent.click(screen.getByRole("button", { name: "Consistency" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Consistency" }));
     // Finish the animation-frame cache load before advancing the polling clock.
     await waitFor(() => expect(request.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith("/quality/issues"))).toBe(true));
     await screen.findByText("No consistency issues");

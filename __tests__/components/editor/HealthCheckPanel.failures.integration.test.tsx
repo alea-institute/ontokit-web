@@ -52,7 +52,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resto
 
 async function openTab(tab: string, settled: string | RegExp) {
   const view = render(<HealthCheckPanel {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: tab }));
+  fireEvent.click(screen.getByRole("tab", { name: tab }));
   await screen.findByText(settled);
   return view;
 }
