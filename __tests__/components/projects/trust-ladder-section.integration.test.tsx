@@ -103,7 +103,7 @@ describe("trust ladder settings through the real API and query cache", () => {
     const quiet = await screen.findByLabelText("Quiet period (days)") as HTMLInputElement;
     fireEvent.change(quiet, { target: { value: "14" } });
     save();
-    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save the trust settings.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save the trust settings. Quiet period refused");
     expect(quiet.value).toBe("14");
     expect(screen.queryByText("Saved")).toBeNull();
     rejected = false;

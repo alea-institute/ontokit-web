@@ -2262,20 +2262,6 @@ export default function ProjectSettingsPage() {
 
 type WebhookStatus = "unknown" | "checking" | "configured" | "created" | "manual_required" | "no_scope" | "no_token" | "error";
 
-function extractErrorDetail(err: unknown): string {
-  if (err instanceof ApiError) {
-    try {
-      const parsed = JSON.parse(err.rawBody);
-      if (parsed?.detail) return String(parsed.detail);
-      return err.rawBody;
-    } catch {
-      return err.message || "An unexpected error occurred.";
-    }
-  }
-  if (err instanceof Error) return err.message;
-  return String(err) || "An unexpected error occurred.";
-}
-
 function WebhookConfigPanel({
   projectId,
   githubIntegration,
@@ -2345,7 +2331,7 @@ function WebhookConfigPanel({
       }
     } catch (err) {
       setWebhookStatus("error");
-      setWebhookMessage(extractErrorDetail(err));
+      setWebhookMessage(getApiErrorMessage(err, "An unexpected error occurred."));
     }
   };
 
@@ -2389,13 +2375,13 @@ function WebhookConfigPanel({
             }
           } catch (err) {
             setWebhookStatus("error");
-            setWebhookMessage(extractErrorDetail(err));
+            setWebhookMessage(getApiErrorMessage(err, "An unexpected error occurred."));
           }
         }, 100);
         return;
       }
     } catch (err) {
-      setError(extractErrorDetail(err));
+      setError(getApiErrorMessage(err, "An unexpected error occurred."));
       // Show manual setup only when attempting to enable webhooks
       if (!githubIntegration.webhooks_enabled) {
         setShowManualFallback(true);
