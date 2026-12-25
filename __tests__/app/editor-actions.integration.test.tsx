@@ -61,6 +61,7 @@ let generationBodies: unknown[];
 let generatedDefinition: string | undefined;
 let generatedModel: string | undefined;
 let extraTreeNodes: object[];
+let destinationParents: string[] | null;
 let nestPerson: boolean;
 let classParents: string[];
 let classAnnotations: object[];
@@ -180,7 +181,7 @@ beforeEach(() => {
   boundary.syncMonacoValue = null;
   boundary.search = new URLSearchParams(); ancestorStatus = 200; revisionStatus = 200; lintStatus = null; lintIssues = []; extraBranches = []; featureSource = null;
   sessionStorage.removeItem("ontokit:branch:route-project");
-  llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; nestPerson = false; classParents = [];
+  llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; destinationParents = []; nestPerson = false; classParents = [];
   generationStatus = 200;
   classAnnotations = [];
   generatedDefinition = undefined; generatedModel = "fixture-model"; generatedLabel = "Generated child";
@@ -248,6 +249,8 @@ beforeEach(() => {
       return json({ iri, labels: [{ value: suggested || 'Person', lang: 'en' }], comments: [], parent_iris: classParents, parent_labels: {}, annotations: classAnnotations, deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     }
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/OldParent"))) return json({ parent_iris: [] });
+    if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Destination"))) return destinationParents ? json({ parent_iris: destinationParents }) : json({ detail: "Not in this ontology" }, 404);
+    if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Hidden"))) return json({ parent_iris: [iri] });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Sibling"))) return json({ iri: "https://example.test/Sibling", labels: [{ value: "Sibling", lang: "en" }], comments: [], parent_iris: [], parent_labels: {}, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Generated"))) return json({ iri: "https://example.test/Generated", labels: [{ value: "Generated child", lang: "en" }], comments: [], parent_iris: [iri], parent_labels: { [iri]: "Person" }, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Child"))) return json({ detail: "Not persisted yet" }, 404);
@@ -1331,6 +1334,26 @@ describe('editor route real tree actions and keyboard orchestration', () => {
       expect(screen.getByRole("treeitem", { name: /Person/ }).classList.contains("tree-item-root")).toBe(true);
       expect(sourceContent).toBe(originalSource);
     }
+  });
+
+  it.each([
+    ["refuses to move a class below a descendant the tree does not show", ["https://example.test/Hidden"], 0],
+    ["moves a class below one from another ontology", null, 1],
+  ] as const)("%s", async (_name, parents, saves) => {
+    const destination = "https://example.test/Destination";
+    destinationParents = parents && [...parents];
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }];
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    mount();
+    const row = await screen.findByRole("treeitem", { name: /Person/ });
+    row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await screen.findByText(saves ? 'Moved "Person"' : "A class cannot move below itself. Choose a class outside its own subclasses.");
+    expect(savedBodies).toHaveLength(saves);
+    expect(screen.getByRole("treeitem", { name: /Person/ }).classList.contains("tree-item-root")).toBe(!saves);
   });
 
   it.each(["move", "add", "add-existing", "root", "changed-parent"] as const)("reconciles authoritative parents through a real nested keyboard drag (%s)", async mode => {
