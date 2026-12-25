@@ -319,13 +319,15 @@ export default function ProjectSettingsPage() {
     enabled: !!canManage && !!session?.accessToken,
     retry: false,
   });
-  useEffect(() => {
-    if (prSettingsQuery.data) {
-      setPrSettings(prSettingsQuery.data);
-      setGithubIntegration(prSettingsQuery.data.github_integration || null);
-      setPrApprovalRequired(prSettingsQuery.data.pr_approval_required);
-    }
-  }, [prSettingsQuery.data]);
+  // Copied while rendering, not in an effect: the section appears with the answer, so an effect
+  // would first show it with the defaults, "0" approvals and no GitHub connection.
+  const [appliedPrSettings, setAppliedPrSettings] = useState<PRSettings | undefined>(undefined);
+  if (prSettingsQuery.data && prSettingsQuery.data !== appliedPrSettings) {
+    setAppliedPrSettings(prSettingsQuery.data);
+    setPrSettings(prSettingsQuery.data);
+    setGithubIntegration(prSettingsQuery.data.github_integration || null);
+    setPrApprovalRequired(prSettingsQuery.data.pr_approval_required);
+  }
 
   const joinRequestsQuery = useQuery({
     queryKey: ["joinRequests", projectId],
