@@ -194,8 +194,11 @@ export interface CodeLine {
 }
 
 const DIRECTIVE_LINE = /^\s*(?:@|(?:prefix|base)\s)/i;
-/** Tokens whose content must not be read as punctuation, or the start of one that never closes. */
-const OPAQUE_TOKEN = /"""|'''|"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|<[^<>\s]*>|\\.|#.*$/g;
+/**
+ * Tokens whose content must not be read as punctuation, or the start of one that never closes.
+ * The comment branch has no `$`: `.` stops before the `\r` of a CRLF line, where `$` never matches.
+ */
+const OPAQUE_TOKEN = /"""|'''|"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|<[^<>\s]*>|\\.|#.*/g;
 
 /** Offset just past the `quote.repeat(3)` closing a long literal, or -1 if this line leaves it open. */
 function longLiteralEnd(text: string, from: number, quote: string): number {
