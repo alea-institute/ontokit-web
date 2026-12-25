@@ -618,4 +618,55 @@ describe("formatSyncTime", () => {
       await waitFor(() => expect(mockSwitchBranch).toHaveBeenCalledWith("feature/test", { persist: false }));
     });
   });
+
+  describe("by keyboard", () => {
+    const trigger = () => screen.getByRole("button", { name: /^main/ });
+
+    it.each(["{Enter}", " "])("asks before deleting when %s lands on the delete button, and switches nothing", async (key) => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      const user = userEvent.setup();
+      render(<BranchSelector />);
+      await user.click(trigger());
+      screen.getByRole("button", { name: "Delete branch feature/test" }).focus();
+      await user.keyboard(key);
+      expect(confirm).toHaveBeenCalledOnce();
+      await waitFor(() => expect(mockDeleteBranch).toHaveBeenCalledExactlyOnceWith("feature/test"));
+      expect(mockSwitchBranch).not.toHaveBeenCalled();
+      confirm.mockRestore();
+    });
+
+    it("says whether the menu is open, and Escape closes it and returns to the trigger", async () => {
+      const user = userEvent.setup();
+      render(<BranchSelector canCreateBranch />);
+      expect(trigger().getAttribute("aria-expanded")).toBe("false");
+      await user.click(trigger());
+      expect(trigger().getAttribute("aria-expanded")).toBe("true");
+      await user.tab();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(document.activeElement).toBe(trigger());
+    });
+
+    it("Escape in the new-branch box leaves the menu open, on the button that opened the box", async () => {
+      const user = userEvent.setup();
+      render(<BranchSelector canCreateBranch />);
+      await user.click(trigger());
+      await user.click(screen.getByRole("button", { name: "Create new branch" }));
+      await user.type(screen.getByRole("textbox", { name: "New branch name" }), "draft{Escape}");
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Create new branch" }));
+      expect(screen.getByRole("listbox", { name: "Branches" })).toBeDefined();
+    });
+
+    it("returns to the trigger after a switch and announces a failed one", async () => {
+      mockSwitchBranch.mockRejectedValueOnce(new Error("Branch is busy"));
+      const user = userEvent.setup();
+      render(<BranchSelector />);
+      await user.click(trigger());
+      screen.getByRole("option", { name: /feature\/test/ }).focus();
+      await user.keyboard("{Enter}");
+      expect((await screen.findByRole("alert")).textContent).toBe("Branch is busy");
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    });
+  });
 });
