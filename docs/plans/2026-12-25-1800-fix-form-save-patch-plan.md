@@ -13,7 +13,7 @@ execution: code
 
 - **Objective** Saving a class, property, or individual form changes the triples the author changed. Every other byte of the file stays.
 - **Means** Compare the form's description of the entity with the statement in the source, and edit the objects that differ (KTD1).
-- **Delivery** One branch, stacked on #177, whose writer it changes.
+- **Delivery** One branch from `dev`, after #177, whose class writer it changes.
 
 ## Product Contract
 

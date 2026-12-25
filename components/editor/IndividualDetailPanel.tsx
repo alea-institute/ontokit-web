@@ -24,6 +24,7 @@ import { cn, getLocalName } from "@/lib/utils";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
+import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
 import { RelationshipSection, type RelationshipGroup, type RelationshipTarget } from "@/components/editor/standard/RelationshipSection";
@@ -38,7 +39,8 @@ import {
   type ParsedIndividualDetail,
   type PropertyAssertion,
 } from "@/lib/ontology/entityDetailExtractors";
-import { type IndividualDraftEntry } from "@/lib/stores/draftStore";
+import { draftKey, useDraftStore, type IndividualDraftEntry } from "@/lib/stores/draftStore";
+import { useFormRefresh } from "@/lib/hooks/useFormRefresh";
 import { useIriLabels } from "@/lib/hooks/useIriLabels";
 
 function ensureTrailingEmpty<T extends LocalizedString>(arr: T[]): (T | LocalizedString)[] {
@@ -182,9 +184,7 @@ function IndividualDetailContent({
       const draft = buildDraftEntry();
       if (!draft) return;
 
-      const cleanAnnotations = draft.annotations
-        .map((a) => ({ ...a, values: a.values.filter((v) => v.value.trim()) }))
-        .filter((a) => a.values.length > 0);
+      const cleanAnnotations = annotationsToSave(draft.annotations, detail?.annotations);
 
       const relationshipAnnotations: AnnotationUpdate[] = draft.relationships
         // Built-in relationships are written only through their dedicated arrays.
@@ -223,16 +223,7 @@ function IndividualDetailContent({
     validate,
   });
 
-  const initEditState = useCallback((d: ParsedIndividualDetail) => {
-    setEditLabels(ensureTrailingEmpty(d.labels.map((l) => ({ ...l }))));
-    setEditComments(ensureTrailingEmpty(d.comments.map((c) => ({ ...c }))));
-    setEditDefinitions(ensureTrailingEmpty(d.definitions.map((def) => ({ ...def }))));
-    setEditTypeIris([...d.typeIris]);
-    setEditSameAsIris([...d.sameAsIris]);
-    setEditDifferentFromIris([...d.differentFromIris]);
-    setEditObjectAssertions(d.objectPropertyAssertions.map((a) => ({ ...a })));
-    setEditDataAssertions(d.dataPropertyAssertions.map((a) => ({ ...a })));
-
+  const toForm = useCallback((d: ParsedIndividualDetail) => {
     const relationships: RelationshipGroup[] = [];
     if (d.seeAlsoIris.length > 0) {
       relationships.push({
@@ -251,13 +242,57 @@ function IndividualDetailContent({
     if (relationships.length === 0) {
       relationships.push({ property_iri: SEE_ALSO_IRI, property_label: "See Also", targets: [] });
     }
-    setEditRelationships(relationships);
 
     const regularAnnotations = d.annotations
       .filter((a) => a.property_iri !== DEFINITION_IRI)
       .map((a) => ({ ...a, values: ensureTrailingEmpty(a.values.map((v) => ({ ...v }))) }));
-    setEditAnnotations(regularAnnotations);
+
+    return {
+      labels: ensureTrailingEmpty(d.labels.map((l) => ({ ...l }))),
+      comments: ensureTrailingEmpty(d.comments.map((c) => ({ ...c }))),
+      definitions: ensureTrailingEmpty(d.definitions.map((def) => ({ ...def }))),
+      typeIris: [...d.typeIris],
+      sameAsIris: [...d.sameAsIris],
+      differentFromIris: [...d.differentFromIris],
+      objectAssertions: d.objectPropertyAssertions.map((a) => ({ ...a })),
+      dataAssertions: d.dataPropertyAssertions.map((a) => ({ ...a })),
+      relationships,
+      annotations: regularAnnotations,
+    };
   }, []);
+
+  const applyForm = useCallback((fields: Partial<ReturnType<typeof toForm>>) => {
+    if (fields.labels !== undefined) setEditLabels(fields.labels);
+    if (fields.comments !== undefined) setEditComments(fields.comments);
+    if (fields.definitions !== undefined) setEditDefinitions(fields.definitions);
+    if (fields.typeIris !== undefined) setEditTypeIris(fields.typeIris);
+    if (fields.sameAsIris !== undefined) setEditSameAsIris(fields.sameAsIris);
+    if (fields.differentFromIris !== undefined) setEditDifferentFromIris(fields.differentFromIris);
+    if (fields.objectAssertions !== undefined) setEditObjectAssertions(fields.objectAssertions);
+    if (fields.dataAssertions !== undefined) setEditDataAssertions(fields.dataAssertions);
+    if (fields.relationships !== undefined) setEditRelationships(fields.relationships);
+    if (fields.annotations !== undefined) setEditAnnotations(fields.annotations);
+  }, []);
+  const initEditState = useCallback((d: ParsedIndividualDetail) => applyForm(toForm(d)), [applyForm, toForm]);
+
+  // Take in changes made outside this form, and keep a waiting draft in step.
+  useFormRefresh({
+    detail,
+    isEditing,
+    form: {
+      labels: editLabels, comments: editComments, definitions: editDefinitions,
+      typeIris: editTypeIris, sameAsIris: editSameAsIris, differentFromIris: editDifferentFromIris,
+      objectAssertions: editObjectAssertions, dataAssertions: editDataAssertions,
+      relationships: editRelationships, annotations: editAnnotations,
+    },
+    toForm,
+    apply: (fields) => {
+      applyForm(fields);
+      if (individualIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", individualIri))) {
+        requestAnimationFrame(() => triggerSave());
+      }
+    },
+  });
 
   // Flush any pending draft to git when this panel unmounts. The flush
   // closure captures props that can change between mount and unmount, so
