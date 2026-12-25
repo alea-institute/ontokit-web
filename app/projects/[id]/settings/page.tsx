@@ -51,6 +51,7 @@ import {
 } from "@/lib/api/userSettings";
 import {
   normalizationApi,
+  type JobStatusResponse,
   type NormalizationStatusResponse,
   type NormalizationRunResponse,
 } from "@/lib/api/normalization";
@@ -99,6 +100,21 @@ const NormalizationDiffViewer = dynamic(
     ),
   }
 );
+
+/** At one poll every 2 seconds, about 30 seconds without an answer. */
+const MAX_MISSED_NORMALIZATION_POLLS = 15;
+const NORMALIZATION_LOST_CONTACT = "Lost contact with the normalization job";
+
+/**
+ * Why a normalization job failed, or null if it has not. A failed run may end as
+ * `failed`, or as `complete` with the failure recorded in its result.
+ */
+function normalizationJobFailure({ status, error, result }: JobStatusResponse): string | null {
+  const recorded = typeof result?.error === "string" && result.error ? result.error : null;
+  const failed = status === "failed" || status === "not_found"
+    || (status === "complete" && (result?.status === "failed" || !!recorded));
+  return failed ? error || recorded || "Normalization job failed" : null;
+}
 
 export default function ProjectSettingsPage() {
   const { data: session, status } = useSession();
@@ -179,6 +195,7 @@ export default function ProjectSettingsPage() {
   // Background job state
   const [normalizationJobId, setNormalizationJobId] = useState<string | null>(null);
   const [normalizationJobStatus, setNormalizationJobStatus] = useState<string | null>(null);
+  const [normalizationFailure, setNormalizationFailure] = useState<{ title: string; reason: string } | null>(null);
   const normalizationPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Ontology index status via React Query
@@ -759,6 +776,8 @@ export default function ProjectSettingsPage() {
     try {
       const status = await normalizationApi.getStatus(project.id, session.accessToken);
       setNormalizationStatus(status);
+      // The notice sent the reader here; a failed job's reason stays until the next run.
+      setNormalizationFailure((failure) => failure?.title === NORMALIZATION_LOST_CONTACT ? null : failure);
       queryClient.invalidateQueries({ queryKey: normalizationQueryKeys.status(projectId, session.accessToken) });
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to check normalization status");
@@ -772,6 +791,7 @@ export default function ProjectSettingsPage() {
 
     setIsRunningNormalization(true);
     setLocalError(null);
+    setNormalizationFailure(null);
 
     try {
       if (dryRun) {
@@ -821,44 +841,57 @@ export default function ProjectSettingsPage() {
         setNormalizationJobStatus("queued");
         setSuccessMessage("Normalization job queued - processing in background...");
 
+        const finish = () => {
+          clearInterval(normalizationPollRef.current!);
+          normalizationPollRef.current = null;
+          setNormalizationJobId(null);
+          setNormalizationJobStatus(null);
+          setIsRunningNormalization(false);
+          // The "queued" message is out of date however the job ended.
+          setSuccessMessage(null);
+        };
+
         // Poll for completion (ref-based so useEffect cleanup can cancel, token from ref to avoid stale closure)
-        normalizationPollRef.current = setInterval(async () => {
+        let missedPolls = 0;
+        const poll = setInterval(async () => {
+          const token = accessTokenRef.current;
+          let jobStatus: JobStatusResponse;
           try {
-            const token = accessTokenRef.current;
-            const jobStatus = await normalizationApi.getJobStatus(
-              project.id,
-              queueResult.job_id,
-              token
-            );
-
-            setNormalizationJobStatus(jobStatus.status);
-
-            if (jobStatus.status === "complete") {
-              clearInterval(normalizationPollRef.current!);
-              normalizationPollRef.current = null;
-              setNormalizationJobId(null);
-              setNormalizationJobStatus(null);
-              setIsRunningNormalization(false);
-
-              // Refresh status
-              const newStatus = await normalizationApi.getStatus(project.id, token);
-              setNormalizationStatus(newStatus);
-              queryClient.invalidateQueries({ queryKey: normalizationQueryKeys.status(projectId, token) });
-              setSuccessMessage("Normalization completed successfully");
-              setTimeout(() => setSuccessMessage(null), 3000);
-            } else if (jobStatus.status === "failed" || jobStatus.status === "not_found") {
-              clearInterval(normalizationPollRef.current!);
-              normalizationPollRef.current = null;
-              setNormalizationJobId(null);
-              setNormalizationJobStatus(null);
-              setIsRunningNormalization(false);
-              setLocalError(jobStatus.error || "Normalization job failed");
-            }
+            jobStatus = await normalizationApi.getJobStatus(project.id, queueResult.job_id, token);
           } catch (pollErr) {
-            // Continue polling on error
             console.error("Error polling job status:", pollErr);
+            missedPolls += 1;
+            if (missedPolls >= MAX_MISSED_NORMALIZATION_POLLS && normalizationPollRef.current === poll) {
+              finish();
+              setNormalizationFailure({
+                title: NORMALIZATION_LOST_CONTACT,
+                reason: "It may still finish. Use Check Status to see.",
+              });
+            }
+            return;
+          }
+          // A slow answer can arrive after a later one has already ended the job.
+          if (normalizationPollRef.current !== poll) return;
+          missedPolls = 0;
+          setNormalizationJobStatus(jobStatus.status);
+
+          const failure = normalizationJobFailure(jobStatus);
+          if (failure) {
+            finish();
+            setNormalizationFailure({ title: "Normalization failed", reason: failure });
+          } else if (jobStatus.status === "complete") {
+            finish();
+            setSuccessMessage("Normalization completed successfully");
+            setTimeout(() => setSuccessMessage(null), 3000);
+            try {
+              setNormalizationStatus(await normalizationApi.getStatus(project.id, token));
+              queryClient.invalidateQueries({ queryKey: normalizationQueryKeys.status(projectId, token) });
+            } catch (statusErr) {
+              console.error("Error refreshing normalization status:", statusErr);
+            }
           }
         }, 2000); // Poll every 2 seconds
+        normalizationPollRef.current = poll;
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to run normalization");
@@ -1249,6 +1282,16 @@ export default function ProjectSettingsPage() {
                 to clean up the source file.
               </p>
 
+              {normalizationFailure && (
+                <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+                  <div className="flex items-center gap-2">
+                    <XCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                    <p className="text-sm font-medium text-red-700 dark:text-red-300">{normalizationFailure.title}</p>
+                  </div>
+                  <p className="mt-1 break-words text-xs text-red-600 dark:text-red-400">{normalizationFailure.reason}</p>
+                </div>
+              )}
+
               {/* Status indicator */}
               {normalizationStatus && (
                 <div className="mb-4">
@@ -1269,6 +1312,10 @@ export default function ProjectSettingsPage() {
                       <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
                         The ontology source file can be optimized for better formatting and smaller diffs.
                       </p>
+                    </div>
+                  ) : normalizationStatus.needs_normalization === null ? (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-700/50">
+                      <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Not checked yet</p>
                     </div>
                   ) : (
                     <div className="rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-800 dark:bg-green-900/20">
@@ -1394,14 +1441,14 @@ export default function ProjectSettingsPage() {
                       ) : (
                         <>
                           <Play className="mr-2 h-4 w-4" />
-                          {normalizationStatus?.needs_normalization
-                            ? "Run Normalization"
-                            : "Re-normalize"}
+                          {normalizationStatus?.needs_normalization === false
+                            ? "Re-normalize"
+                            : "Run Normalization"}
                         </>
                       )}
                     </Button>
                   </div>
-                  {!normalizationStatus?.needs_normalization && !normalizationJobId && (
+                  {normalizationStatus?.needs_normalization === false && !normalizationJobId && (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       Re-normalizing will apply canonical blank node identifiers for more stable diffs.
                     </p>
