@@ -341,6 +341,59 @@ describe("Suggestion review page through real project hook, API client and revie
 
 });
 
+describe("a suggestion whose pull request was already decided", () => {
+  const refuse = (decided: string[], status = 400) => {
+    const answer = fetchMock.getMockImplementation() as (input: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+      if (init?.method !== "POST" || input.includes("/bulk-review")) return answer(input, init);
+      items = items.filter(item => !decided.includes(item.session_id));
+      return json({ detail: "Pull request is already merged" }, status);
+    });
+  };
+  const open = (id: string) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`${id}.*1 change`) }));
+
+  it.each(["Approve", "Dismiss"])("%s refreshes the queue and says the suggestion was decided", async action => {
+    refuse(["Ada"]); mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const notice = await screen.findByText("Someone already decided the suggestion from Ada.");
+    expect(notice.closest('[role="alert"]')!.textContent).toContain("Pull request is already merged");
+    expect(screen.queryByRole("button", { name: /Ada.*1 change/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Bea.*1 change/ })).toBeDefined();
+    // The next suggestion starts without the last one's news.
+    open("Bea");
+    expect(screen.queryByText(/Someone already decided/)).toBeNull();
+  });
+
+  it.each([["Reject", "Reason for rejection"], ["Request Changes", "Feedback"]])("%s closes its dialog and hands the unsent words back", async (action, label) => {
+    refuse(["Ada"]); mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(label), { target: { value: "Please keep the lease term." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const notice = screen.getByText("Someone already decided the suggestion from Ada.").closest('[role="alert"]')!;
+    expect(notice.textContent).toContain("Your message was not sent:");
+    expect(notice.textContent).toContain("Please keep the lease term.");
+  });
+
+  it("keeps the reviewer's place when the refreshed queue still lists the suggestion", async () => {
+    refuse([]); mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Pull request is already merged");
+    expect(screen.getByRole("button", { name: /Ada.*1 change/ })).toBeDefined();
+    expect(screen.queryByText(/Someone already decided/)).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/pending"))).toHaveLength(2);
+  });
+
+  it("counts the bulk items that left the queue before the action reached them", async () => {
+    bulk = () => { items = []; return json({ succeeded: ["Bea"], failed: [{ session_id: "Ada", reason: "Pull request is already merged" }] }); };
+    mount(); await ready();
+    for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: /^Accept/ }));
+    expect(await screen.findByText("1 suggestion was already decided, so your action did not change it.")).toBeDefined();
+  });
+});
+
 it("uses one tab stop and manual keyboard activation before loading Files", async () => {
   items[0].pr_number = 19;
   let release!: (response: Response) => void;
