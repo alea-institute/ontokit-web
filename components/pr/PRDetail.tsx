@@ -739,6 +739,7 @@ function PRDetailForReader({
                     value={newComment}
                     onChange={(e) => setNewComment(e.target.value)}
                     placeholder="Leave a comment..."
+                    aria-label="Comment"
                     rows={3}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden dark:border-slate-600 dark:bg-slate-700"
                   />

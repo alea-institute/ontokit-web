@@ -98,4 +98,20 @@ describe("property assertion editing through real search and parent state", () =
     expect(screen.getByLabelText("Assertions").textContent).toBe(JSON.stringify([{ propertyIri, targetIri }]));
     expect(screen.getByText("1 saves")).toBeDefined();
   });
+
+  it.each(["Enter", "leaving"])("adds a typed value under the language typed after it, on %s", async method => {
+    render(<Editor type="data" />);
+    await selectProperty();
+    const input = screen.getByPlaceholderText("Enter value...");
+    const language = screen.getByTitle("Language tag");
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "Miete" } });
+    act(() => language.focus());
+    expect(screen.getByLabelText("Assertions").textContent).toBe("[]");
+    fireEvent.change(language, { target: { value: "de" } });
+    if (method === "Enter") fireEvent.keyDown(language, { key: "Enter" });
+    else act(() => language.blur());
+    expect(screen.getByLabelText("Assertions").textContent).toBe(JSON.stringify([{ propertyIri, value: "Miete", lang: "de" }]));
+    expect(screen.getByText("1 saves")).toBeDefined();
+  });
 });
