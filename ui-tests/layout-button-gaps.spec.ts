@@ -14,6 +14,7 @@ test("a dialog's buttons stand apart", async ({ page, baseURL }, testInfo) => {
   const iri = "http://example.org/onto#Court";
   await stubApp(page, baseURL, {
     [`${projectPath}/branches`]: branches,
+    [`${projectPath}/suggestions/capabilities`]: { tier: "reviewer", can_suggest: true, can_mint_entities: true, promotion_threshold: 3, accepted_count: 0, auto_accept_enabled: false, auto_accept_quiet_days: 7, verification_required: false },
     [`${projectPath}/ontology/tree`]: { nodes: [{ iri, label: "Court", child_count: 0, deprecated: false }], total_classes: 1 },
     [`${projectPath}/revisions/file`]: { project_id: "p1", version: "main", filename: "ontology.ttl", content: "@prefix : <http://example.org/onto#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n:Court a owl:Class .\n" },
   });
