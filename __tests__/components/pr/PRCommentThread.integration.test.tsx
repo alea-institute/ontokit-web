@@ -187,4 +187,10 @@ describe("PRCommentThread through its real parent and API client", () => {
     expect(screen.queryByPlaceholderText("Write a reply...")).toBeNull();
     expect(commentReads()).toHaveLength(2);
   });
+
+  it("names the reply box", async () => {
+    await mount();
+    fireEvent.click(replySubmit());
+    expect(screen.getByRole("textbox", { name: "Reply" })).toBeDefined();
+  });
 });

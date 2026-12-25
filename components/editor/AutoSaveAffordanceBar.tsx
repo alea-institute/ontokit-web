@@ -50,7 +50,7 @@ export function AutoSaveAffordanceBar({
         {/* Left side — status */}
         <div className="flex items-center gap-2 min-w-0">
           {effectiveStatus === "validationError" && (
-            <span className="text-xs text-red-600 dark:text-red-400">{validationError}</span>
+            <span role="alert" className="text-xs text-red-600 dark:text-red-400">{validationError}</span>
           )}
 
           {effectiveStatus === "error" && (

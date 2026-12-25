@@ -142,7 +142,8 @@ function renderPatch(
 
   // Between two tokens stand only whitespace and comments. Whitespace after a
   // comment holds the line break that ends it, so it has to stay.
-  const tokenEnds = tokenizeTurtle(text).map(({ end }) => end);
+  const tokens = tokenizeTurtle(text);
+  const tokenEnds = tokens.map(({ end }) => end);
   const spaceBefore = (start: number) => {
     let previousEnd = 0;
     for (const end of tokenEnds) {
@@ -191,6 +192,11 @@ function renderPatch(
     } else {
       cut(start, after.end);
     }
+  }
+
+  // Turtle lets a `;` repeat, but none may come before the first predicate.
+  for (const token of tokens) {
+    if (token.text === ";" && token.start < firstSurvivor) cut(token.start, spaceAfter(token.end));
   }
 
   const indent = [...entries].reverse()

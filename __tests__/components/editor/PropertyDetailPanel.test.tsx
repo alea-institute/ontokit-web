@@ -339,6 +339,13 @@ describe("PropertyDetailPanel", () => {
     expect(screen.getByText("Object Property")).toBeDefined();
   });
 
+  it("claims no kind for a property whose source states none", () => {
+    mockExtractPropertyDetail.mockReturnValue(makePropertyDetail({ kindAssumed: true }));
+    render(<PropertyDetailPanel {...DEFAULT_PROPS} />);
+    expect(screen.queryByText("Object Property")).toBeNull();
+    expect(screen.getByText("Property")).toBeDefined();
+  });
+
   it("renders property type badge for data property", () => {
     mockExtractPropertyDetail.mockReturnValue(
       makePropertyDetail({ propertyType: "data" })

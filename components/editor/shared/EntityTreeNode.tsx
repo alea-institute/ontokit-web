@@ -195,9 +195,13 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
   if (node.isGroupHeader) {
     return (
       <div>
-        <button
+        {/* A row like any other: the tree holds the focus, so this is not a tab stop. */}
+        <div
           onClick={handleToggle}
-          className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700/50"
+          className={cn(
+            "flex w-full cursor-pointer select-none items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700/50",
+            isFocused && "tree-item-focused",
+          )}
           role="treeitem"
           id={treeItemId(node.iri)}
           aria-selected={false}
@@ -213,7 +217,7 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
           <span className="ml-auto font-normal text-slate-400">
             {node.children.length}
           </span>
-        </button>
+        </div>
         {node.isExpanded && node.children.length > 0 && (
           <div>
             {node.children.map((child, index) => (
