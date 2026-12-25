@@ -62,13 +62,21 @@ describe("a property save keeps what the form does not hold", () => {
     const saved = saveProperty(
       `ex:p a owl:ObjectProperty, owl:FunctionalProperty, ex:Curated ; rdfs:domain ex:D, [ owl:unionOf ( ex:A ex:B ) ] ;
         owl:inverseOf ex:q ; rdfs:seeAlso ex:Manual, "text" .`,
-      { propertyType: "data", characteristics: [], domainIris: ["http://example.org/ont#E"], inverseOf: null, seeAlsoIris: [] },
+      { propertyType: "data", characteristics: [], domainIris: [`${NS}E`, "[ owl:unionOf ( ex:A ex:B ) ]"], inverseOf: null, seeAlsoIris: [] },
     );
     const triples = parseBlockTriples(saved, `${NS}p`)!.map(({ predicate, object }) => `${predicate.replace(/^.*#/, "")} ${object.value}`);
     expect(triples.sort()).toEqual([
       `domain ${NS}E`, "domain [ owl:unionOf ( ex:A ex:B ) ]", "seeAlso text",
       `type ${NS}Curated`, "type http://www.w3.org/2002/07/owl#DatatypeProperty",
     ].sort());
+  });
+
+  it("removes a class expression the author took off the form", () => {
+    const body = "ex:p a owl:ObjectProperty ; rdfs:domain ex:D, [ owl:unionOf ( ex:A\n ex:B ) ] ; owl:inverseOf [ owl:inverseOf ex:q ] .";
+    const saved = saveProperty(body, { domainIris: [`${NS}D`], inverseOf: null });
+    expect(saved).toContain("rdfs:domain ex:D");
+    expect(saved).not.toContain("unionOf");
+    expect(saved).not.toContain("inverseOf");
   });
 
   it("does not let a comment between carried objects swallow the next one", () => {
@@ -96,6 +104,10 @@ describe("an individual save keeps what the form does not hold", () => {
     const saved = saveIndividual("ex:i a owl:NamedIndividual ; ex:near ex:X, _:place .", { objectPropertyAssertions: [] });
     expect(saved).toContain("ex:near _:place");
     expect(saved).not.toContain("ex:X");
+  });
+
+  it("removes an anonymous type the author took off the form", () => {
+    expect(saveIndividual("ex:i a owl:NamedIndividual, ex:T, [ owl:unionOf ( ex:A ex:B ) ] .", { typeIris: [`${NS}T`] })).not.toContain("unionOf");
   });
 });
 

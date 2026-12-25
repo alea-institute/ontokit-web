@@ -31,7 +31,7 @@ import {
   OWL_SAME_AS_IRI,
   OWL_DIFFERENT_FROM_IRI,
 } from "@/lib/ontology/turtleUtils";
-import { carriedEntries, isNamedIri, isPlainText, isTrue, pruneOrphanedAxioms } from "@/lib/ontology/carriedTriples";
+import { carriedEntries, holdsIri, isNamedIri, isPlainText, isTrue, pruneOrphanedAxioms } from "@/lib/ontology/carriedTriples";
 import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractIndividualDetail,
@@ -199,7 +199,7 @@ function heldByForm(data: TurtleIndividualUpdateData, detail: ParsedIndividualDe
       case OWL_DEPRECATED_IRI:
         return isTrue(object) || !!data.deprecated;
     }
-    if (predicate in IRI_FIELDS) return data[IRI_FIELDS[predicate]] !== undefined && isNamedIri(object);
+    if (predicate in IRI_FIELDS) return holdsIri(data[IRI_FIELDS[predicate]] as string[] | undefined, object);
     if (object.type === "iri") return isNamedIri(object);
     // The writer skips an empty value, so it has to be carried.
     if (dataProperties.has(predicate)) return object.value !== "";

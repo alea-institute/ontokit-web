@@ -31,6 +31,16 @@ export function isNamedIri(object: ParsedObject): boolean {
   return object.type === "iri" && !isStructuralObjectText(object.value);
 }
 
+/**
+ * Whether a list of IRIs from the form settles this object: written back from
+ * the list, or taken off it by the author. A blank node or collection still on
+ * the list was shown but cannot be written back. An absent list settles nothing.
+ */
+export function holdsIri(listed: string[] | undefined, object: ParsedObject): boolean {
+  if (!listed || object.type !== "iri") return false;
+  return isNamedIri(object) || !listed.includes(object.value);
+}
+
 /** A literal a value-and-language field holds in full. */
 export function isPlainText(object: ParsedObject): boolean {
   return object.type === "literal" && (!object.datatype || object.datatype === XSD_STRING);
