@@ -208,6 +208,23 @@ describe('settings membership and join decisions through real UI and HTTP', () =
     expect(screen.getByRole('heading', { name: 'Pull Request Settings' })).toBeDefined();
   });
 
+  it('announces a refused action in a message that stays in view and can be dismissed', async () => {
+    const h = mount({ member: true }); h.fail('remove'); const ui = await memberMenu();
+    fireEvent.click(ui.getByRole('button', { name: 'Remove member' }));
+    const alert = (await screen.findByText('Remove refused')).closest<HTMLElement>('[role="alert"]')!;
+    // The settings page is many screens long; the message must follow the reader.
+    expect(alert.parentElement?.className).toContain('sticky');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss message' }));
+    expect(screen.queryByText('Remove refused')).toBeNull();
+  });
+
+  it('announces a completed action', async () => {
+    mount({ member: true }); const ui = await memberMenu();
+    fireEvent.click(ui.getByRole('button', { name: 'Transfer Ownership' }));
+    const message = await screen.findByText('Ownership transferred successfully');
+    expect(message.closest('[role="status"]')).not.toBeNull();
+  });
+
   it.each(['email', 'missing'] as const)('identifies a join request with a %s profile and declines the correct request', async requestProfile => {
     const h = mount({ public: true, requestProfile });
     const ui = await section('Join Requests');
