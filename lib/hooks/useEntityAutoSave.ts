@@ -48,7 +48,7 @@ export function useEntityAutoSave({
   buildDraftEntry,
   validate,
 }: UseEntityAutoSaveOptions): UseEntityAutoSaveReturn {
-  const { setDraft, clearDraft, getDraft } = useDraftStore();
+  const { setDraft, clearDraft, getDraft, ownerId } = useDraftStore();
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const onFirstAutoSaveRef = useRef(onFirstAutoSave);
@@ -63,7 +63,11 @@ export function useEntityAutoSave({
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [restoredDraft, setRestoredDraft] = useState<AnyDraftEntry | null>(null);
+  // Read on the first render: a form whose entity is already loaded fills itself
+  // in before any effect could hand it the draft.
+  const [restoredDraft, setRestoredDraft] = useState<AnyDraftEntry | null>(
+    () => (entityIri && branch && getDraft(draftKey(projectId, branch, entityIri))) || null,
+  );
 
   const scopeKey = JSON.stringify([projectId, branch, entityIri]);
   const scopeRef = useRef({ key: scopeKey });
@@ -73,7 +77,7 @@ export function useEntityAutoSave({
   const flushingRef = useRef<object | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Check for restored draft on entity change
+  // Check for restored draft on entity change, and once the session says whose drafts these are
   useEffect(() => {
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     setRestoredDraft(null);
@@ -86,7 +90,7 @@ export function useEntityAutoSave({
     if (draft) {
       setRestoredDraft(draft);
     }
-  }, [entityIri, branch, projectId, getDraft]);
+  }, [entityIri, branch, projectId, getDraft, ownerId]);
 
   const clearRestoredDraft = useCallback(() => {
     setRestoredDraft(null);

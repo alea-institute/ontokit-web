@@ -9,6 +9,7 @@ import { ScreenReaderAnnouncerProvider } from "@/components/ui/ScreenReaderAnnou
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { SessionGuard } from "@/components/auth/SessionGuard";
 import { ByoKeySessionGuard } from "@/components/auth/ByoKeySessionGuard";
+import { DraftSessionGuard } from "@/components/auth/DraftSessionGuard";
 
 // Import the store module to ensure module-level theme sync runs
 import "@/lib/stores/editorModeStore";
@@ -34,6 +35,7 @@ export function Providers({ children }: ProvidersProps) {
     <SessionProvider>
       <SessionGuard />
       <ByoKeySessionGuard />
+      <DraftSessionGuard />
       <QueryClientProvider client={queryClient}>
         <ScreenReaderAnnouncerProvider>
           <ToastProvider>
