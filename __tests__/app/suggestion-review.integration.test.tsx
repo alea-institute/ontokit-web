@@ -634,3 +634,40 @@ describe("a decision that the server answers after the reviewer has left", () =>
     expect(screen.queryByText(/was not changed/)).toBeNull();
   });
 });
+
+describe("an open diff when the session renews", () => {
+  const openThenRenew = async () => {
+    items[0].pr_number = 19;
+    const view = mount(); await ready();
+    fireEvent.click(screen.getByRole("button", { name: /Ada.*Update Ada/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    const line = await screen.findByText("+:Person a owl:Class .");
+    let answer!: (response: Response) => void;
+    diffResponse = () => new Promise<Response>((resolve) => { answer = resolve; });
+    auth.token = "renewed-token";
+    view.rerender(<App />);
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes("/diff"))).toHaveLength(2));
+    return { line, answer };
+  };
+
+  it("stays on screen, and shows the new answer", async () => {
+    const { line, answer } = await openThenRenew();
+    expect(line.isConnected).toBe(true);
+    await act(async () => answer(json({ files_changed: 1, total_additions: 1, total_deletions: 0, files: [{ path: "ontology.ttl", change_type: "modified", additions: 1, deletions: 0, patch: "+:Animal a owl:Class ." }] })));
+    expect(await screen.findByText("+:Animal a owl:Class .")).toBeDefined();
+  });
+
+  it("stays on screen when the reload fails", async () => {
+    const { line, answer } = await openThenRenew();
+    await act(async () => answer(json({ detail: "Down" }, 503)));
+    expect(line.isConnected).toBe(true);
+    expect(screen.queryByText("Could not load the suggestion diff.")).toBeNull();
+  });
+
+  it("goes when access is refused", async () => {
+    const { line, answer } = await openThenRenew();
+    await act(async () => answer(json({ detail: "No access" }, 403)));
+    expect(await screen.findByText("Could not load the suggestion diff.")).toBeDefined();
+    expect(line.isConnected).toBe(false);
+  });
+});
