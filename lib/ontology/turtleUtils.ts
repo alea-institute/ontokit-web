@@ -183,14 +183,91 @@ export function matchBaseDeclaration(line: string): string | null {
   return line.match(/^\s*@?base\s+<([^>]+)>/i)?.[1] ?? null;
 }
 
+export interface CodeLine {
+  /** Zero-based line number. */
+  index: number;
+  text: string;
+  /** The line opens inside a `"""` or `'''` literal that began on an earlier line. */
+  inLiteral: boolean;
+  /** The line's first token begins a statement: a subject, not a directive. */
+  startsStatement: boolean;
+}
+
+const DIRECTIVE_LINE = /^\s*(?:@|(?:prefix|base)\s)/i;
+/**
+ * Tokens whose content must not be read as punctuation, or the start of one that never closes.
+ * The comment branch has no `$`: `.` stops before the `\r` of a CRLF line, where `$` never matches.
+ */
+const OPAQUE_TOKEN = /"""|'''|"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|<[^<>\s]*>|\\.|#.*/g;
+
+/** Offset just past the `quote.repeat(3)` closing a long literal, or -1 if this line leaves it open. */
+function longLiteralEnd(text: string, from: number, quote: string): number {
+  for (let index = from; index < text.length; index++) {
+    if (text[index] === "\\") index++;
+    else if (text.startsWith(quote, index)) return index + quote.length;
+  }
+  return -1;
+}
+
+/**
+ * Iterate the lines of Turtle source, telling code apart from literal text and
+ * statement openings apart from continuations.
+ *
+ * Only a long literal carries state across lines, so an unfinished statement
+ * or short string disturbs its own lines and no later ones.
+ */
+export function* iterateCodeLines(source: string): Generator<CodeLine> {
+  let openQuote = "";
+  let atStatementStart = true;
+
+  for (const [index, text] of source.split("\n").entries()) {
+    const inLiteral = openQuote !== "";
+    const isDirective = !inLiteral && DIRECTIVE_LINE.test(text);
+    let position = 0;
+    /** Last character of code on this line, with every opaque token standing in as `"`. */
+    let last = "";
+
+    if (inLiteral) {
+      position = longLiteralEnd(text, 0, openQuote);
+      last = '"';
+      if (position >= 0) openQuote = "";
+    }
+    while (position >= 0) {
+      OPAQUE_TOKEN.lastIndex = position;
+      const token = OPAQUE_TOKEN.exec(text);
+      const code = text.slice(position, token ? token.index : undefined).trimEnd();
+      if (code.trim()) last = code[code.length - 1];
+      if (!token) break;
+      if (token[0].startsWith("#")) break;
+      last = '"';
+      position = OPAQUE_TOKEN.lastIndex;
+      if (token[0] === '"""' || token[0] === "'''") {
+        position = longLiteralEnd(text, position, token[0]);
+        if (position < 0) openQuote = token[0];
+      }
+    }
+
+    yield { index, text, inLiteral, startsStatement: !inLiteral && !isDirective && last !== "" && atStatementStart };
+    if (isDirective) atStatementStart = true;
+    else if (last) atStatementStart = last === ".";
+  }
+}
+
 export function parseDeclarations(source: string): ParsedDeclarations {
   const prefixes: PrefixMap = {};
   let base: string | undefined;
 
-  for (const line of source.split("\n")) {
-    const declaration = matchPrefixDeclaration(line);
+  // Directives sit at the top of nearly every file. Stop after the last line
+  // that looks like one, so a hover in a large ontology stays cheap.
+  let end = 0;
+  for (const match of source.matchAll(/^[^\S\n]*@?(?:prefix|base)\s.*$/gim)) end = match.index + match[0].length;
+
+  for (const { text, inLiteral } of iterateCodeLines(source.slice(0, end))) {
+    // A Turtle example quoted in a long literal declares nothing.
+    if (inLiteral) continue;
+    const declaration = matchPrefixDeclaration(text);
     if (declaration) prefixes[declaration.prefix] = declaration.namespace;
-    base = matchBaseDeclaration(line) ?? base;
+    base = matchBaseDeclaration(text) ?? base;
   }
 
   return { prefixes, base };
@@ -230,8 +307,8 @@ export function toTurtle(iri: string, rev: Map<string, string>): string {
 
 // Turtle PN_CHARS_BASE / PN_CHARS, used for existing unescaped local names.
 // Escaped spellings are not synthesized from an IRI here.
-const PN_CHARS_BASE = "A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}";
-const PN_CHARS = `${PN_CHARS_BASE}_0-9\\-\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
+export const PN_CHARS_BASE = "A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}";
+export const PN_CHARS = `${PN_CHARS_BASE}_0-9\\-\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
 const UNESCAPED_LOCAL_NAME = new RegExp(`^[${PN_CHARS_BASE}_:0-9](?:[${PN_CHARS}.:]*[${PN_CHARS}:])?$`, "u");
 
 /**
