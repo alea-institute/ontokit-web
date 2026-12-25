@@ -705,8 +705,10 @@ export function esc(s: string): string {
 
 export function literal(value: string, lang: string): string {
   // Deliberately conservative BCP 47 subset, matching the project settings
-  // validator: primary language plus optional 1-8 character subtags.
-  if (lang && !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(lang)) {
+  // validator: primary language plus optional 1-8 character subtags. The
+  // one-letter openings are `x-` for private use and `i-` for the old IANA
+  // registrations (RFC 5646 section 2.1), and both need a subtag.
+  if (lang && !/^(?:[A-Za-z]{2,8}|[xi](?=-))(?:-[A-Za-z0-9]{1,8})*$/i.test(lang)) {
     throw new TypeError("Invalid BCP 47 language tag");
   }
   const escaped = esc(value);
