@@ -1116,6 +1116,15 @@ export default function EditorPage() {
     await anonymousSuggestion.submitSession(note || undefined, name ?? undefined, email ?? undefined, website);
   }, [anonymousSuggestion]);
 
+  // Where to read a class from while proposing changes: the session's branch
+  // once it holds a save. Every class save rewrites all of the class's values,
+  // so values read from the base branch would undo what was already suggested.
+  const classSourceBranch = isAnonymousProposalMode && anonymousSuggestion.branch
+    ? anonymousSuggestion.branch
+    : isSuggestionMode && suggestionSession.changesCount > 0 && suggestionSession.branch
+    ? suggestionSession.branch
+    : activeBranch;
+
   // Handle drag-and-drop reparent class
   // Fetches full class detail, modifies parent_iris, then routes through the appropriate save handler
   const handleReparentClass = useCallback<ReparentHandler>(async (classIri, _oldParentIris, newParentIris, mode, restoreParentIris) => {
@@ -1123,7 +1132,7 @@ export default function EditorPage() {
     if (isSuggestionMode && !session?.accessToken) throw new Error("Not authenticated");
 
     // Fetch the full class detail to get authoritative parent_iris
-    const detail = await projectOntologyApi.getClassDetail(projectId, classIri, session?.accessToken, activeBranch);
+    const detail = await projectOntologyApi.getClassDetail(projectId, classIri, session?.accessToken, classSourceBranch);
 
     // Build new parent list based on mode
     let updatedParentIris: string[];
@@ -1174,7 +1183,7 @@ export default function EditorPage() {
       : handleUpdateClass;
     await saveHandler(classIri, payload);
     return detail.parent_iris;
-  }, [session, canWrite, projectId, activeBranch, isAnonymousProposalMode, isSuggestionMode, handleUpdateClass, handleSuggestClassUpdate, handleAnonymousClassUpdate]);
+  }, [session, canWrite, projectId, classSourceBranch, isAnonymousProposalMode, isSuggestionMode, handleUpdateClass, handleSuggestClassUpdate, handleAnonymousClassUpdate]);
 
   // Handle branch change
   const handleBranchChange = useCallback((branchName: string) => {
@@ -1716,6 +1725,7 @@ export default function EditorPage() {
                   projectId={projectId}
                   accessToken={session?.accessToken}
                   activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
+                  classSourceBranch={reviewActive ? undefined : classSourceBranch}
                   canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
                   reviewView={reviewView}
                   onReviewViewChange={setReviewView}
@@ -1802,6 +1812,7 @@ export default function EditorPage() {
                 projectId={projectId}
                 accessToken={session?.accessToken}
                 activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
+                classSourceBranch={reviewActive ? undefined : classSourceBranch}
                 canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
                   reviewView={reviewView}
                   onReviewViewChange={setReviewView}

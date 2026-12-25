@@ -82,6 +82,8 @@ export interface StandardEditorLayoutProps {
   projectId: string;
   accessToken?: string;
   activeBranch?: string;
+  /** The branch to load class details from, when it differs from the active one. */
+  classSourceBranch?: string;
   canEdit: boolean;
   canSuggest?: boolean;
   /** Trust-ladder state for entity minting (R8). Absent = ladder not applicable. */
@@ -155,6 +157,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
     projectId,
     accessToken,
     activeBranch,
+    classSourceBranch,
     canEdit,
     canSuggest: _canSuggest = false,
     trustGate,
@@ -861,6 +864,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
             classIri={selectedIri}
             accessToken={accessToken}
             branch={classDetailBranch}
+            detailBranch={classSourceBranch}
             onNavigateToClass={(iri) => navigateToNode(iri)}
             onCopyIri={onCopyIri}
             selectedNodeFallback={selectedNodeFallback}
