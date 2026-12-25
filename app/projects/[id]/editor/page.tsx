@@ -49,7 +49,7 @@ import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
-import { matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
+import { iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
   type IriSuffixPattern,
@@ -502,7 +502,8 @@ export default function EditorPage() {
     const prefixMap = new Map<string, string>();
     const externalNamespaces = new Set(commonPrefixes.map((p) => p.namespace));
 
-    for (const line of sourceContent.split("\n")) {
+    for (const { text: line, inLiteral } of iterateCodeLines(sourceContent)) {
+      if (inLiteral) continue;
       const base = matchBaseDeclaration(line);
       if (base) {
         internalNamespaces.add(base);

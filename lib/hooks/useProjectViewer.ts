@@ -8,7 +8,7 @@ import { useNormalizationStatus } from "@/lib/hooks/useNormalizationStatus";
 import { usePendingSuggestionCount } from "@/lib/hooks/usePendingSuggestionCount";
 import { revisionsApi, type RevisionFileResponse } from "@/lib/api/revisions";
 import type { TreeNodeFallback } from "@/components/editor/ClassDetailPanel";
-import type { IriPosition } from "@/lib/editor/indexWorker";
+import { iterateSubjectLines, type IriPosition } from "@/lib/editor/turtleIris";
 
 export interface UseProjectViewerOptions {
   projectId: string;
@@ -239,68 +239,14 @@ export function useProjectViewer({
 
     const buildIriIndexAsync = async (content: string): Promise<Map<string, IriPosition>> => {
       const index = new Map<string, IriPosition>();
-      const lines = content.split("\n");
-
-      const prefixes = new Map<string, string>();
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const prefixMatch = line.match(/@?prefix\s+(\w*):\s*<([^>]+)>/i);
-        if (prefixMatch) {
-          prefixes.set(prefixMatch[1], prefixMatch[2]);
-        }
-      }
 
       const chunkSize = 5000;
-      for (let start = 0; start < lines.length; start += chunkSize) {
-        if (!isCurrentRequest()) return index;
-        const end = Math.min(start + chunkSize, lines.length);
-
-        for (let i = start; i < end; i++) {
-          const line = lines[i];
-          const trimmed = line.trim();
-
-          if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("@") || trimmed.toUpperCase().startsWith("PREFIX")) continue;
-
-          let isContinuation = false;
-          for (let j = i - 1; j >= 0; j--) {
-            const prevTrimmed = lines[j].trim();
-            if (!prevTrimmed || prevTrimmed.startsWith("#")) continue;
-            if (prevTrimmed.endsWith(",") || prevTrimmed.endsWith(";")) {
-              isContinuation = true;
-            }
-            break;
-          }
-
-          if (isContinuation) continue;
-
-          const fullIriMatch = trimmed.match(/^<([^>\s]+)>/);
-          if (fullIriMatch) {
-            const iri = fullIriMatch[1];
-            if (!index.has(iri)) {
-              const col = line.indexOf('<') + 1;
-              index.set(iri, { line: i + 1, col, len: fullIriMatch[0].length });
-            }
-          }
-
-          const prefixedMatch = trimmed.match(/^(\w*):([A-Za-z_][A-Za-z0-9_\-]*)/);
-          if (prefixedMatch) {
-            const prefix = prefixedMatch[1];
-            const localName = prefixedMatch[2];
-            const namespace = prefixes.get(prefix);
-            if (namespace) {
-              const fullIri = namespace + localName;
-              if (!index.has(fullIri)) {
-                const prefixedName = `${prefix}:${localName}`;
-                const col = line.indexOf(prefixedName) + 1;
-                index.set(fullIri, { line: i + 1, col, len: prefixedName.length });
-              }
-            }
-          }
-        }
-
-        if (end < lines.length) {
+      for (const { index: line, subject } of iterateSubjectLines(content)) {
+        if (line > 0 && line % chunkSize === 0) {
           await new Promise(resolve => setTimeout(resolve, 0));
+          if (!isCurrentRequest()) return index;
         }
+        if (subject && !index.has(subject.iri)) index.set(subject.iri, subject.position);
       }
 
       return index;
