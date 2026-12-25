@@ -33,7 +33,7 @@ import { ConnectionStatus } from "@/components/ui/ConnectionStatus";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
-import { projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
+import { ApiError, projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
 import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
@@ -46,7 +46,9 @@ import {
   type GeneratedEntityInput,
   type GeneratedEntityPersistenceMode,
 } from "@/lib/editor/generatedEntityPersistence";
+import { saveOpenForms } from "@/lib/editor/openForms";
 import { saveSuggestionUpdate } from "@/lib/editor/suggestionSessionPersistence";
+import { isSameOrDescendant } from "@/lib/ontology/superclasses";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
@@ -586,26 +588,55 @@ export default function EditorPage() {
       // Trust gate (R8): the dialog already disables Create, but the confirm
       // path is the one the server would refuse, so it carries the guard too.
       if (trustGate.locked) return;
-      const snippet = generateTurtleSnippet({
+      const snippetFor = (source: string) => generateTurtleSnippet({
         iri: entity.iri,
         label: entity.label,
         entityType: entity.entityType,
         parentIri: entity.parentIri,
-        ontologyPrefix,
-        ontologyNamespace,
+        source,
       });
 
       // The forms read the entity from the source, and the draft marks it as
       // unsaved, so Source offers to save or revert it.
       const addToSource = (content: string, revision: string | null) => {
+        const snippet = snippetFor(content);
         if (canEdit) setSourceDraft({ content: content + snippet, baseContent: content, baseRevision: revision });
         if (content === sourceContent) setSourceContent(content + snippet);
         else setSourceSnapshot(content + snippet, revision!);
       };
 
-      if (canEdit && sourceEditorRef.current) {
-        sourceEditorRef.current.insertAtEnd(snippet);
+      if (isSuggestionMode) {
+        // A suggester has no Save button for the source. Like a form edit, the
+        // entity goes to the suggestion at once, or it would be lost on leaving.
+        try {
+          if (resumeAcceptanceLockedReason) throw new Error(resumeAcceptanceLockedReason);
+          if (!activeBranch) throw new Error("No branch selected");
+          const content = sourceContent || (await revisionsApi.getFileAtVersion(
+            projectId, activeBranch, session?.accessToken, project?.git_ontology_path,
+          )).content;
+          if (describesEntity(content, entity.iri)) throw new Error(ENTITY_IRI_IN_USE);
+          const next = content + snippetFor(content);
+          await saveSuggestionUpdate({
+            isSessionActive: Boolean(suggestionSession.sessionId),
+            session: suggestionSession,
+            content: next,
+            entityIri: entity.iri,
+            entityLabel: entity.label,
+            onSaved: () => {
+              setSourceContent(next);
+              toast.success(`Suggested new entity "${entity.label}"`);
+              setSourceIriIndex(new Map());
+              iriPatternDetectedRef.current = false;
+            },
+          });
+        } catch (err) {
+          toast.error("Entity not added", err instanceof Error ? err.message : undefined);
+          return;
+        }
+      } else if (canEdit && sourceEditorRef.current) {
+        sourceEditorRef.current.insertAtEnd(snippetFor(sourceEditorRef.current.getValue()));
       } else if (canEdit && sourceDraft) {
+        const snippet = snippetFor(sourceDraft.content);
         setSourceDraft({ ...sourceDraft, content: sourceDraft.content + snippet });
         // While the draft holds nothing but added entities, the forms read them too.
         if (sourceDraft.content === sourceContent) setSourceContent(sourceContent + snippet);
@@ -640,7 +671,7 @@ export default function EditorPage() {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
       }
     },
-    [canSuggest, trustGate.locked, ontologyPrefix, ontologyNamespace, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
+    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, isSuggestionMode, resumeAcceptanceLockedReason, suggestionSession, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft, setSourceIriIndex],
   );
 
   const generatedEntityAccessToken = session?.accessToken;
@@ -1173,6 +1204,13 @@ export default function EditorPage() {
     }
   }, [proposeRequested, isLoading, status, project, canPropose, anonymousSuggestion.isActive, handleProposeEdit, searchParamsString, router, pathname]);
 
+  // A form saves when the author leaves it, so its last edit may still be
+  // waiting. A submission without that edit would be missing it silently.
+  const submitAfterSaving = useCallback(async (openDialog: () => void) => {
+    if (await saveOpenForms()) openDialog();
+    else toast.error("Your last edit is not saved yet", "Check the open form, then submit again.");
+  }, [toast]);
+
   // Handle "Submit Proposal" — called by CreditModal for EVERY exit path
   // (save / skip / dismiss). The honeypot value is forwarded verbatim so the
   // server-side control (filled honeypot -> silent fake success) actually
@@ -1232,6 +1270,24 @@ export default function EditorPage() {
       }
       // Deduplicate
       updatedParentIris = [...new Set(updatedParentIris)];
+    }
+
+    // The tree checks only the rows it has loaded, so a class can look like a
+    // free place to drop while it sits below the moved class out of sight.
+    const parentsOf = (iri: string) =>
+      projectOntologyApi.getClassDetail(projectId, iri, session?.accessToken, classSourceBranch).then(
+        ({ parent_iris }) => parent_iris,
+        (error) => {
+          // A class from another ontology has no detail here, so no parents to follow.
+          if (error instanceof ApiError && error.status === 404) return [];
+          throw error;
+        },
+      );
+    // An undo gives back parents the class had, so it needs no check.
+    for (const parent of restoreParentIris ? [] : updatedParentIris) {
+      if (!detail.parent_iris.includes(parent) && await isSameOrDescendant(parent, classIri, parentsOf)) {
+        throw new Error("A class cannot move below itself. Choose a class outside its own subclasses.");
+      }
     }
 
     // Build ClassUpdatePayload from the fetched detail
@@ -1605,7 +1661,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-amber-600 hover:bg-amber-700"
-                  onClick={() => setSubmitDialogOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setSubmitDialogOpen(true))}
                   disabled={suggestionSession.status === "saving" || suggestionSession.status === "submitting"}
                 >
                   <Lightbulb className="h-4 w-4" />
@@ -1622,7 +1678,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-emerald-600 hover:bg-emerald-700 max-md:min-h-11 max-md:flex-1 max-md:justify-center"
-                  onClick={() => setCreditModalOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setCreditModalOpen(true))}
                 >
                   <Pencil className="h-4 w-4" />
                   Submit Proposal

@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { TreeNodeContextMenu, type OnClassSuggest } from "@/components/editor/TreeNodeContextMenu";
 import type { EntityTreeNode as EntityTreeNodeType } from "@/lib/ontology/types";
-import type { DragState } from "@/lib/hooks/useTreeDragDrop";
+import type { DragState, TreeRowDndData } from "@/lib/hooks/useTreeDragDrop";
 
 const CHANGE_MARKERS = {
   added: { label: "Added", Icon: Plus, color: "text-green-600 dark:text-green-400" },
@@ -27,6 +27,8 @@ const UNKNOWN_CHANGE_MARKER = {
 
 interface EntityTreeNodeProps {
   node: EntityTreeNodeType;
+  /** The IRIs of the rows this one sits beneath, one per line. */
+  parentPath?: string;
   depth: number;
   selectedIri?: string | null;
   /** The selected row, when one entity can show in several places; wins over `selectedIri`. */
@@ -78,6 +80,7 @@ export function treeItemId(iri: string) {
 
 export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
   node,
+  parentPath,
   depth,
   selectedIri,
   selectedRowId,
@@ -134,12 +137,18 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
 
   // Drag-and-drop hooks (only when dragState is provided)
   const isDndEnabled = !!dragState;
+  // A class with two parents has a row under each. An identifier of its own lets
+  // each row be dragged, and dropped on, as the one the author points at.
+  const path = parentPath === undefined ? node.iri : `${parentPath}\n${node.iri}`;
+  const dndData = { iri: node.iri, parentIri: parentPath?.split("\n").pop() ?? null } satisfies TreeRowDndData;
   const { attributes: dragAttributes, listeners: dragListeners, setNodeRef: setDragRef } = useDraggable({
-    id: node.iri,
+    id: path,
+    data: dndData,
     disabled: !isDndEnabled,
   });
   const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: node.iri,
+    id: path,
+    data: dndData,
     disabled: !isDndEnabled,
   });
 
@@ -454,6 +463,7 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
           <EntityTreeNodeRow
             key={child.rowId ?? child.iri}
             node={child}
+            parentPath={path}
             depth={depth + 1}
             selectedIri={selectedIri}
             selectedRowId={selectedRowId}
