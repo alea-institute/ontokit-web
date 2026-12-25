@@ -9,7 +9,7 @@ function isHttpUrl(url: string): boolean {
   }
 }
 
-import { useState, useEffect, useMemo, useRef, type SyntheticEvent } from "react";
+import { useCallback, useState, useEffect, useMemo, useRef, type SyntheticEvent } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,7 +25,7 @@ import { TrustLadderSection } from "@/components/projects/TrustLadderSection";
 import { AuditLogSection } from "@/components/projects/AuditLogSection";
 import { UserSearchInput } from "@/components/projects/user-search-input";
 import { LabelPreferences } from "@/components/projects/label-preferences";
-import { ApiError, projectOntologyApi, type IndexStatusResponse, type IndexStatus } from "@/lib/api/client";
+import { ApiError, getApiErrorMessage, projectOntologyApi, type IndexStatusResponse, type IndexStatus } from "@/lib/api/client";
 import { IndexWebSocketManager, type IndexWebSocketMessage } from "@/lib/api/indexStatus";
 import {
   projectApi,
@@ -3206,6 +3206,9 @@ const MODEL_DEFAULTS: Record<EmbeddingProvider, string> = {
   voyage: "voyage-3-lite",
 };
 
+// About 30 seconds of unanswered status checks.
+const MAX_MISSED_EMBEDDING_POLLS = 15;
+
 function EmbeddingSettingsSection({
   projectId,
   accessToken,
@@ -3219,12 +3222,43 @@ function EmbeddingSettingsSection({
   const [isSaving, setIsSaving] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // The form is filled once; later loads must not replace what someone is typing.
+  const formFilledRef = useRef(false);
   const [success, setSuccess] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const accessTokenRef = useRef(accessToken);
   useEffect(() => {
     accessTokenRef.current = accessToken;
   }, [accessToken]);
+
+  const startPolling = useCallback(() => {
+    if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    let missedPolls = 0;
+    const poll = setInterval(async () => {
+      const stop = () => {
+        clearInterval(poll);
+        pollTimerRef.current = null;
+        setIsGenerating(false);
+      };
+      try {
+        const updated = await embeddingsApi.getStatus(projectId, accessTokenRef.current!);
+        if (pollTimerRef.current !== poll) return;
+        missedPolls = 0;
+        setStatus(updated);
+        if (!updated.job_in_progress) stop();
+      } catch {
+        // One missed answer is no news; a long silence must not look like progress.
+        if (pollTimerRef.current !== poll) return;
+        missedPolls += 1;
+        if (missedPolls < MAX_MISSED_EMBEDDING_POLLS) return;
+        stop();
+        setError("Lost contact with the embedding job. It may still finish. Reload this page to see.");
+      }
+    }, 2000);
+    pollTimerRef.current = poll;
+  }, [projectId]);
 
   // Clean up polling on unmount
   useEffect(() => {
@@ -3243,7 +3277,6 @@ function EmbeddingSettingsSection({
   useEffect(() => {
     if (!accessToken) return;
     const load = async () => {
-      setIsLoading(true);
       try {
         const [cfg, st] = await Promise.all([
           embeddingsApi.getConfig(projectId, accessToken).catch((err) => {
@@ -3257,40 +3290,29 @@ function EmbeddingSettingsSection({
         ]);
         if (cfg) {
           setConfig(cfg);
-          setProvider(cfg.provider);
-          setAutoEmbed(cfg.auto_embed_on_save);
+          if (!formFilledRef.current) {
+            setProvider(cfg.provider);
+            setAutoEmbed(cfg.auto_embed_on_save);
+          }
         }
+        formFilledRef.current = true;
+        setLoadError(null);
         if (st) {
           setStatus(st);
           // Resume polling if a job is already in progress
           if (st.job_in_progress) {
             setIsGenerating(true);
-            if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-            pollTimerRef.current = setInterval(async () => {
-              try {
-                const updated = await embeddingsApi.getStatus(projectId, accessTokenRef.current!);
-                setStatus(updated);
-                if (!updated.job_in_progress) {
-                  if (pollTimerRef.current) {
-                    clearInterval(pollTimerRef.current);
-                    pollTimerRef.current = null;
-                  }
-                  setIsGenerating(false);
-                }
-              } catch {
-                // Ignore polling errors
-              }
-            }, 2000);
+            startPolling();
           }
         }
-      } catch {
-        // Config may not exist yet
+      } catch (err) {
+        if (!formFilledRef.current) setLoadError(getApiErrorMessage(err, ""));
       } finally {
         setIsLoading(false);
       }
     };
     load();
-  }, [projectId, accessToken]);
+  }, [projectId, accessToken, loadAttempt, startPolling]);
 
   const handleSave = async () => {
     if (!accessToken) return;
@@ -3317,6 +3339,8 @@ function EmbeddingSettingsSection({
       }
       const updated = await embeddingsApi.updateConfig(projectId, update, accessToken);
       setConfig(updated);
+      formFilledRef.current = true;
+      setLoadError(null);
       setApiKey("");
       setSuccess("Embedding configuration saved");
       setTimeout(() => setSuccess(null), 3000);
@@ -3339,22 +3363,7 @@ function EmbeddingSettingsSection({
       const st = await embeddingsApi.getStatus(projectId, accessToken).catch(() => null);
       if (st) setStatus(st);
       // Start polling for progress updates
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-      pollTimerRef.current = setInterval(async () => {
-        try {
-          const updated = await embeddingsApi.getStatus(projectId, accessTokenRef.current!);
-          setStatus(updated);
-          if (!updated.job_in_progress) {
-            if (pollTimerRef.current) {
-              clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-            }
-            setIsGenerating(false);
-          }
-        } catch {
-          // Ignore polling errors
-        }
-      }, 2000);
+      startPolling();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start generation");
       setIsGenerating(false);
@@ -3384,6 +3393,17 @@ function EmbeddingSettingsSection({
         </div>
       ) : (
         <div className="space-y-4">
+          {loadError !== null && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+              <p role="alert">
+                {`Could not load the embedding settings, so the choices below may not match what is saved. ${loadError}`.trim()}
+              </p>
+              <Button variant="outline" size="sm" className="mt-2" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+                Try again
+              </Button>
+            </div>
+          )}
+
           {/* Provider selector */}
           <div>
             <label className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -3393,6 +3413,8 @@ function EmbeddingSettingsSection({
               {PROVIDER_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
+                  type="button"
+                  aria-pressed={provider === opt.value}
                   onClick={() => setProvider(opt.value)}
                   className={cn(
                     "rounded-lg border p-3 text-left transition-all",
@@ -3488,7 +3510,7 @@ function EmbeddingSettingsSection({
           )}
 
           {error && (
-            <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
           )}
           {success && (
             <p className="text-sm text-green-600 dark:text-green-400">{success}</p>
