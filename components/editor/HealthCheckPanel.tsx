@@ -95,6 +95,7 @@ export function HealthCheckPanel({
   const [issues, setIssues] = useState<LintIssue[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<IssueFilter>("all");
 
@@ -134,6 +135,7 @@ export function HealthCheckPanel({
     setSummary(null);
     setIssues([]);
     setError(null);
+    setDismissError(null);
     setIsRunning(false);
     setIsClearing(false);
     setConsistencyIssues([]);
@@ -632,6 +634,7 @@ export function HealthCheckPanel({
     try {
       await lintApi.dismissIssue(projectId, issueId, accessToken);
       if (scope !== scopeRef.current) return;
+      setDismissError(null);
       // Remove from local state
       setIssues((prev) => prev.filter((i) => i.id !== issueId));
       // Update counts
@@ -659,6 +662,7 @@ export function HealthCheckPanel({
     } catch (err) {
       if (scope !== scopeRef.current) return;
       console.error("Failed to dismiss issue:", err);
+      setDismissError(`Could not dismiss the issue. ${getApiErrorMessage(err, "")}`.trim());
     }
   };
 
@@ -835,6 +839,12 @@ export function HealthCheckPanel({
       {error && (
         <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
           {error}
+        </div>
+      )}
+
+      {dismissError && (
+        <div role="alert" className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+          {dismissError}
         </div>
       )}
 

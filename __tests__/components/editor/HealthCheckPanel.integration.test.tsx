@@ -139,13 +139,19 @@ describe("health panel real API and socket integration", () => {
     expect(screen.getByRole("button", { name: "0 Warnings" })).toBeTruthy();
   });
 
-  it("keeps failed dismissals visible and logs the real API failure", async () => {
+  it("keeps an issue it could not dismiss, says why, and clears that once a retry works", async () => {
     const logged = vi.spyOn(console, "error");
-    route = (url, init) => url.pathname.endsWith("/i1") && init?.method === "DELETE" ? response({ detail: "Cannot dismiss" }, 403) : undefined;
+    let refused = true;
+    route = (url, init) => refused && url.pathname.endsWith("/i1") && init?.method === "DELETE" ? response({ detail: "Cannot dismiss" }, 403) : undefined;
     render(<HealthCheckPanel {...props} />);
     fireEvent.click(await screen.findByTitle("Dismiss issue"));
     await waitFor(() => expect(logged).toHaveBeenCalledWith("Failed to dismiss issue:", expect.any(Error)));
     expect(screen.getByText("Missing label")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Could not dismiss the issue. Cannot dismiss");
+    refused = false;
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss issue" }));
+    await waitFor(() => expect(screen.queryByText("Missing label")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("surfaces lint socket errors, recovers on completion, and closes transports", async () => {
