@@ -97,6 +97,22 @@ describe.each([
     expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", comment));
   });
 
+  it("takes in another person's note while the author edits a different one", async () => {
+    const note = (name: string, value: string) => `;\n    ex:${name} "${value}"@en `;
+    const file = (...notes: string[]) => write("Thing", "Comment").replace(/\.\n$/, `${notes.join("")}.\n`);
+    const { onSaved, change, leave } = mount(file(note("scope", "Mine"), note("source", "Theirs")));
+    await screen.findByDisplayValue("Mine");
+    edit("Mine", "Mine, edited");
+    change(file(note("scope", "Mine"), note("source", "Theirs, edited"), note("usage", "New")));
+    await screen.findByDisplayValue("Theirs, edited");
+    await screen.findByDisplayValue("New");
+    leave();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    for (const text of ['ex:scope "Mine, edited"@en', 'ex:source "Theirs, edited"@en', 'ex:usage "New"@en']) {
+      expect(onSaved.mock.calls[0][0]).toContain(text);
+    }
+  });
+
   it("keeps text still being typed", async () => {
     const { change } = mount(write("Thing", "Old comment"));
     fireEvent.change(await screen.findByDisplayValue("Old comment"), { target: { value: "Half a sent" } });

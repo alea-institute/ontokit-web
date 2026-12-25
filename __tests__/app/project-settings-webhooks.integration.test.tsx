@@ -51,7 +51,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resto
 describe('webhook settings through the real settings route and GitHub HTTP client', () => {
   it.each([
     { body: '{"detail":"Repository permission is missing"}', message: 'Repository permission is missing' },
-    { body: '{"message":"Hook policy rejected"}', message: '{"message":"Hook policy rejected"}' },
+    { body: '{"message":"Hook policy rejected"}', message: 'Hook policy rejected' },
   ])('shows a structured setup failure and recovers through manual retry: $body', async ({ body, message }) => {
     const h = mount(); h.fail('setup'); h.errorBody(body);
     const ui = await section();
@@ -139,6 +139,15 @@ describe('webhook settings through the real settings route and GitHub HTTP clien
     fireEvent.click(secondRetry);
     await ui.findByText('Webhook configured on GitHub');
     expect(setups(h)).toHaveLength(3);
+  });
+
+  it.each([
+    { name: 'a validation list', body: { detail: [{ loc: ['body', 'webhooks_enabled'], msg: 'Input should be a valid boolean' }] }, text: 'webhooks_enabled: Input should be a valid boolean.' },
+    { name: 'a coded refusal', body: { detail: { code: 'no_repository', message: 'The project has no repository yet.' } }, text: 'The project has no repository yet.' },
+  ])('reads out $name from the server', async ({ body, text }) => {
+    const h = mount(); h.errorBody(JSON.stringify(body)); h.fail('setup'); const ui = await section();
+    fireEvent.click(ui.getByRole('checkbox'));
+    expect(await ui.findByText(text)).toBeDefined();
   });
 
   it('offers fallback when enabling fails and clears the error on retry', async () => {
