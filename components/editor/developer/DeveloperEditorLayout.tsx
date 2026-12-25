@@ -475,6 +475,8 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
     searchQuery,
     searchResults,
     isSearching,
+    searchFailed,
+    retrySearch,
     searchInputRef,
     toggleSearch,
     closeSearch,
@@ -774,6 +776,8 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
                               onViewInSource={handleNavigateToSource}
                               searchResults={showSearch ? searchResults : undefined}
                               isSearching={isSearching}
+                              searchFailed={searchFailed}
+                              onRetrySearch={retrySearch}
                               onSearchSelect={handleSearchSelect}
                               searchQuery={searchQuery}
                               draftIris={draftIris}

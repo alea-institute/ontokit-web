@@ -412,6 +412,8 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
     searchQuery,
     searchResults,
     isSearching,
+    searchFailed,
+    retrySearch,
     searchInputRef,
     toggleSearch,
     closeSearch,
@@ -736,6 +738,8 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
                         onDelete={canEdit ? onDeleteClass : undefined}
                         searchResults={showSearch ? searchResults : undefined}
                         isSearching={isSearching}
+                        searchFailed={searchFailed}
+                        onRetrySearch={retrySearch}
                         onSearchSelect={handleSearchSelect}
                         searchQuery={searchQuery}
                         draftIris={draftIris}
