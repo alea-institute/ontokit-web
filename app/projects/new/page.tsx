@@ -260,6 +260,7 @@ export default function NewProjectPage() {
           <div className="mb-6 flex gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
             <button
               type="button"
+              aria-pressed={activeTab === "create"}
               onClick={() => setActiveTab("create")}
               className={cn(
                 "flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors",
@@ -273,6 +274,7 @@ export default function NewProjectPage() {
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === "import"}
               onClick={() => setActiveTab("import")}
               className={cn(
                 "flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors",
@@ -286,6 +288,7 @@ export default function NewProjectPage() {
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === "github"}
               onClick={() => setActiveTab("github")}
               className={cn(
                 "flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors",

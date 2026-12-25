@@ -118,12 +118,13 @@ export function ProjectForm({
       </div>
 
       <div>
-        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+        <span id="project-visibility" className="block text-sm font-medium text-slate-700 dark:text-slate-300">
           Visibility
-        </label>
-        <div className="mt-2 flex gap-3">
+        </span>
+        <div role="group" aria-labelledby="project-visibility" className="mt-2 flex gap-3">
           <button
             type="button"
+            aria-pressed={!isPublic}
             onClick={() => setIsPublic(false)}
             disabled={isLoading || disableVisibility}
             className={cn(
@@ -153,6 +154,7 @@ export function ProjectForm({
 
           <button
             type="button"
+            aria-pressed={isPublic}
             onClick={() => setIsPublic(true)}
             disabled={isLoading || disableVisibility}
             className={cn(

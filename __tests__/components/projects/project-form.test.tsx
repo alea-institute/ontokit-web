@@ -201,4 +201,13 @@ describe("ProjectForm", () => {
       is_public: false,
     });
   });
+
+  it("tells assistive technology which visibility is chosen", async () => {
+    render(<ProjectForm onSubmit={mockOnSubmit} />);
+    const chosen = () => screen.getAllByRole("button", { pressed: true }).map(button => button.textContent);
+    expect(screen.getByRole("group", { name: "Visibility" })).toBeDefined();
+    expect(chosen()).toEqual([expect.stringMatching(/^Private/)]);
+    await userEvent.click(screen.getByRole("button", { name: /^Public/ }));
+    expect(chosen()).toEqual([expect.stringMatching(/^Public/)]);
+  });
 });
