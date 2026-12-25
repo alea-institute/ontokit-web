@@ -30,6 +30,7 @@ import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
 import { RelationshipSection, type RelationshipGroup, type RelationshipTarget } from "@/components/editor/standard/RelationshipSection";
+import { findRemovedAssertions } from "@/lib/ontology/turtleIndividualUpdater";
 import { PropertyAssertionSection } from "@/components/editor/standard/PropertyAssertionSection";
 import { LABEL_IRI, COMMENT_IRI, DEFINITION_IRI, SEE_ALSO_IRI, getAnnotationPropertyInfo } from "@/lib/ontology/annotationProperties";
 import { AutoSaveAffordanceBar } from "@/components/editor/AutoSaveAffordanceBar";
@@ -206,6 +207,10 @@ function IndividualDetailContent({
         differentFromIris: draft.differentFromIris,
         objectPropertyAssertions: draft.objectPropertyAssertions,
         dataPropertyAssertions: draft.dataPropertyAssertions,
+        removedAssertions: detail ? [
+          ...findRemovedAssertions(detail.objectPropertyAssertions, draft.objectPropertyAssertions),
+          ...findRemovedAssertions(detail.dataPropertyAssertions, draft.dataPropertyAssertions),
+        ] : [],
         annotations: [...cleanAnnotations, ...relationshipAnnotations],
         deprecated: draft.deprecated,
         seeAlsoIris: draft.relationships
