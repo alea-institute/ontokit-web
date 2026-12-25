@@ -368,7 +368,11 @@ export default function ProjectSettingsPage() {
     setSuccessMessage(null);
 
     try {
-      const updated = await projectApi.update(project.id, data as ProjectUpdate, session.accessToken);
+      const update: ProjectUpdate = { ...data };
+      // The API leaves an absent or null description alone, so clearing takes an empty string.
+      // Without one to clear, stay silent: the API commits every description it is sent.
+      if (!data.description && project.description) update.description = "";
+      const updated = await projectApi.update(project.id, update, session.accessToken);
       queryClient.setQueryData<Project>(projectKey, updated);
       setSuccessMessage("Project settings saved successfully");
       setTimeout(() => setSuccessMessage(null), 3000);
