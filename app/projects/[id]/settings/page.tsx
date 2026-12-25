@@ -103,6 +103,7 @@ const NormalizationDiffViewer = dynamic(
 
 /** At one poll every 2 seconds, about 30 seconds without an answer. */
 const MAX_MISSED_NORMALIZATION_POLLS = 15;
+const NORMALIZATION_LOST_CONTACT = "Lost contact with the normalization job";
 
 /**
  * Why a normalization job failed, or null if it has not. A failed run may end as
@@ -761,6 +762,8 @@ export default function ProjectSettingsPage() {
     try {
       const status = await normalizationApi.getStatus(project.id, session.accessToken);
       setNormalizationStatus(status);
+      // The notice sent the reader here; a failed job's reason stays until the next run.
+      setNormalizationFailure((failure) => failure?.title === NORMALIZATION_LOST_CONTACT ? null : failure);
       queryClient.invalidateQueries({ queryKey: normalizationQueryKeys.status(projectId, session.accessToken) });
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to check normalization status");
@@ -847,7 +850,7 @@ export default function ProjectSettingsPage() {
             if (missedPolls >= MAX_MISSED_NORMALIZATION_POLLS && normalizationPollRef.current === poll) {
               finish();
               setNormalizationFailure({
-                title: "Lost contact with the normalization job",
+                title: NORMALIZATION_LOST_CONTACT,
                 reason: "It may still finish. Use Check Status to see.",
               });
             }

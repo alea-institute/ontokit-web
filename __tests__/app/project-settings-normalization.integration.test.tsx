@@ -259,6 +259,31 @@ describe('settings normalization through the real page, query hooks and HTTP cli
     expect(jobCalls()).toHaveLength(count);
   });
 
+  it('withdraws the lost-contact notice once Check Status answers, and keeps a real failure', async () => {
+    await mount(); await queue();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    route = url => url.pathname.includes('/normalization/jobs/') ? jsonResponse({ detail: 'Poll unavailable' }, 403) : undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(section().getByRole('alert').textContent).toContain('Lost contact with the normalization job');
+    status = { ...status, needs_normalization: false };
+    fireEvent.click(section().getByRole('button', { name: 'Check Status' }));
+    expect(await section().findByText('Ontology is already normalized')).toBeDefined();
+    expect(section().queryByRole('alert')).toBeNull();
+
+    status = { ...status, needs_normalization: true };
+    fireEvent.click(section().getByRole('button', { name: 'Check Status' }));
+    await section().findByRole('button', { name: 'Run Normalization' });
+    route = url => url.pathname.includes('/normalization/jobs/') ? jsonResponse({ status: 'failed', error: 'Normalizer rejected source' }) : undefined;
+    await queue();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const reads = () => fetcher.mock.calls.filter(([url]) => String(url).includes('/normalization/status')).length;
+    const before = reads();
+    fireEvent.click(section().getByRole('button', { name: 'Check Status' }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => {});
+    expect(section().getByRole('alert').textContent).toContain('Normalizer rejected source');
+  });
+
   it('does not call an ontology normalized while its status is unknown', async () => {
     status = { ...status, needs_normalization: null };
     await mount('Not checked yet');
