@@ -7,6 +7,7 @@ import { TurtleEditor, type TurtleDiagnostic } from "./TurtleEditor";
 import { Button } from "@/components/ui/button";
 import { lintApi, type LintIssue } from "@/lib/api/lint";
 import type { IndexWorkerResult, IriPosition } from "@/lib/editor/indexWorker";
+import { fromEditorText, toEditorText } from "@/lib/editor/sourceText";
 import { getLocalName } from "@/lib/utils";
 
 export interface SourceDraft {
@@ -117,7 +118,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
   const pendingScrollIriRef = useRef<string | null>(null);
   const [editorReady, setEditorReady] = useState(false);
 
-  const handleChange = useCallback((content: string) => {
+  const applyContent = useCallback((content: string) => {
     if (onDraftChange) {
       onDraftChange(content === originalValue ? undefined : { content, baseContent: originalValue, baseRevision });
     } else {
@@ -125,6 +126,11 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
     }
     setSaveError(null);
   }, [onDraftChange, originalValue, baseRevision]);
+
+  const originalText = useMemo(() => toEditorText(originalValue), [originalValue]);
+  const handleChange = useCallback((edited: string) => {
+    applyContent(edited === originalText ? originalValue : fromEditorText(value, edited));
+  }, [applyContent, originalText, originalValue, value]);
 
   // Handle editor ready
   const handleEditorReady = useCallback((editorInstance: editor.IStandaloneCodeEditor) => {
@@ -233,7 +239,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
   // Get current editor content — read from Monaco directly for same-tick accuracy
   const getValue = useCallback(() => {
     const model = editorRef.current?.getModel();
-    return model?.getValue() ?? value;
+    return model ? fromEditorText(value, model.getValue()) : value;
   }, [value]);
 
   const replaceValue = useCallback((content: string) => {
@@ -449,8 +455,8 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
 
   // Handle revert
   const handleRevert = useCallback(() => {
-    handleChange(originalValue);
-  }, [handleChange, originalValue]);
+    applyContent(originalValue);
+  }, [applyContent, originalValue]);
 
   // Handle diagnostic click
   const handleDiagnosticClick = useCallback(
@@ -564,7 +570,7 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
       {/* Editor */}
       <div className="flex-1 overflow-hidden">
         <TurtleEditor
-          value={value}
+          value={toEditorText(value)}
           onChange={handleChange}
           readOnly={readOnly}
           height={height}

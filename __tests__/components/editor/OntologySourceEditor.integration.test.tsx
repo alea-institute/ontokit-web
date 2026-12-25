@@ -234,6 +234,24 @@ describe("source editor integration through real TurtleEditor and lint API", () 
     expect(save).toHaveBeenCalledTimes(2);
   });
 
+  it("saves only the edited line of a file with mixed line ends", async () => {
+    const mixed = content.replace("\n", "\r\n") + "\nex:B a ex:Thing .\nex:C a ex:Thing .\n";
+    const save = vi.fn().mockResolvedValue(undefined);
+    const ref = createRef<OntologySourceEditorRef>();
+    render(<OntologySourceEditor {...props} initialValue={mixed} onSave={save} ref={ref} />);
+    await screen.findByText(issue.message);
+    // Monaco holds one kind of line end, so it must be given one kind.
+    const held = bridge.props.value as string;
+    expect(held).toBe(mixed.replaceAll("\r\n", "\n"));
+    act(() => (bridge.props.onChange as (text: string) => void)(held.replace("ex:C a", "ex:C  a")));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(save).toHaveBeenCalledExactlyOnceWith(mixed.replace("ex:C a", "ex:C  a"));
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    act(() => (bridge.props.onChange as (text: string) => void)(held));
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+    expect(ref.current!.getValue()).toBe(mixed.replace("ex:C a", "ex:C  a"));
+  });
+
   it("avoids requests and workers for an empty unbound editor while exposing a usable ref", () => {
     const ref = createRef<OntologySourceEditorRef>();
     render(<OntologySourceEditor projectId="" initialValue="" ref={ref} />);
