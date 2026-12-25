@@ -120,12 +120,7 @@ export default function NewProjectPage() {
       router.push(`/projects/${project.id}`);
     } catch (err) {
       if (err instanceof Error) {
-        try {
-          const errorData = JSON.parse(err.message);
-          setImportError(errorData.detail || err.message);
-        } catch {
-          setImportError(err.message);
-        }
+        setImportError(err.message);
       } else {
         setImportError("An error occurred while importing the file");
       }
@@ -167,16 +162,10 @@ export default function NewProjectPage() {
       router.push(`/projects/${project.id}`);
     } catch (err) {
       if (err instanceof Error) {
-        try {
-          const errorData = JSON.parse(err.message);
-          setGithubError(errorData.detail || err.message);
-        } catch {
-          setGithubError(err.message);
-        }
+        setGithubError(err.message);
       } else {
         setGithubError("An error occurred while cloning the repository");
       }
-      throw err;
     } finally {
       setIsSubmitting(false);
     }

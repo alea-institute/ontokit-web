@@ -108,6 +108,50 @@ describe('user settings through real cards, preferences store, and HTTP client',
     expect(document.documentElement.classList.contains('dark')).toBe(true);
   });
 
+  describe('after the session token refreshes', () => {
+    /** The first load waits for the test; the refreshed token's load succeeds. */
+    function mountWithRefresh() {
+      let answerFirst: (response: Response) => void = () => {};
+      const firstLoad = new Promise<Response>(resolve => { answerFirst = resolve; });
+      const tokens: Array<string | null> = [];
+      vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/session')) return jsonResponse({ ...session, accessToken: 'refreshed-token' });
+        if (url.includes('/pr-party/me')) return jsonResponse({ is_reviewer: false });
+        if (url.includes('/notifications')) return jsonResponse({ items: [], unread_count: 0 });
+        if (url.endsWith('/commit-identity')) {
+          const token = new Headers(init?.headers).get('Authorization');
+          tokens.push(token);
+          return token === 'Bearer fixture-token' ? firstLoad : jsonResponse(initialIdentity);
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+      const { wrapper: QueryWrapper } = llmHookHarness();
+      render(<SessionProvider session={session}><QueryWrapper><UserSettingsPage /></QueryWrapper></SessionProvider>);
+      return { tokens, answerFirst, refresh: () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); }) };
+    }
+
+    it('drops the load error once the credit settings load', async () => {
+      const { tokens, answerFirst, refresh } = mountWithRefresh();
+      await act(async () => answerFirst(new Response('Unavailable', { status: 403 })));
+      expect(await screen.findByText("Couldn't load your credit settings. Try again in a moment.")).toBeDefined();
+      await refresh();
+      expect(await screen.findByText('Fixture Contributor')).toBeDefined();
+      expect(tokens).toEqual(['Bearer fixture-token', 'Bearer refreshed-token']);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('ignores a failure from the old token that arrives after the new load', async () => {
+      const { tokens, answerFirst, refresh } = mountWithRefresh();
+      await waitFor(() => expect(tokens).toHaveLength(1));
+      await refresh();
+      expect(await screen.findByText('Fixture Contributor')).toBeDefined();
+      await act(async () => answerFirst(new Response('Unavailable', { status: 403 })));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByText('Fixture Contributor')).toBeDefined();
+    });
+  });
+
   it.each([false, true])('does not expose an opt-in without a verified address (address present: %s)', async present => {
     const { fetcher } = mount({ identity: { display_name: null, commit_email: present ? 'unverified@example.invalid' : null, commit_email_verified: false } });
     await screen.findByText('Contributor');

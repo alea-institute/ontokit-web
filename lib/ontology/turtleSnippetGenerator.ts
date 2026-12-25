@@ -7,7 +7,7 @@
 
 import type { EntityType } from "./iriGeneration";
 import { DEFINITION_IRI } from "./annotationProperties";
-import { assertSafeTurtleIri, literal } from "./turtleUtils";
+import { assertSafeTurtleIri, iriTurtleForms, literal } from "./turtleUtils";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -48,7 +48,7 @@ export interface TurtleSnippetOptions {
   definition?: string | null;
   /** The kind of OWL entity to create */
   entityType: EntityType;
-  /** If provided, adds a parent relationship (subClassOf / subPropertyOf / rdf:type) */
+  /** If provided, adds a parent relationship (subClassOf / subPropertyOf / type) */
   parentIri?: string;
   /** Prefix alias for the ontology namespace (e.g., "ex") — enables prefixed names */
   ontologyPrefix?: string;
@@ -73,7 +73,7 @@ const PARENT_PREDICATE: Record<EntityType, string> = {
   objectProperty: "rdfs:subPropertyOf",
   dataProperty: "rdfs:subPropertyOf",
   annotationProperty: "rdfs:subPropertyOf",
-  individual: "rdf:type",
+  individual: "a", // `rdf:type` would need an rdf: prefix the document may not declare
 };
 
 /** W3C PROV-O namespace (inline constant — no runtime dependency). */
@@ -119,7 +119,7 @@ function escapeTurtleString(s: string): string {
 
 /**
  * Convert a full IRI to a prefixed name if the ontology prefix/namespace
- * are available and the IRI starts with the namespace.  Falls back to
+ * are available and Turtle can write the IRI that way.  Falls back to
  * `<full-IRI>` syntax.
  */
 function toPrefixedOrFull(
@@ -128,11 +128,11 @@ function toPrefixedOrFull(
   ontologyNamespace?: string,
 ): string {
   assertSafeTurtleIri(iri);
-  if (ontologyPrefix && ontologyNamespace && iri.startsWith(ontologyNamespace)) {
-    const localName = iri.slice(ontologyNamespace.length);
-    return `${ontologyPrefix}:${localName}`;
-  }
-  return `<${iri}>`;
+  if (!ontologyPrefix || !ontologyNamespace) return `<${iri}>`;
+  // A prefixed form exists only when the rest of the IRI is a legal local
+  // name. In `ex:lib#Book` the `#` would comment out the rest of the line.
+  const [full, prefixed] = iriTurtleForms(iri, { [ontologyPrefix]: ontologyNamespace });
+  return prefixed ?? full;
 }
 
 /**
