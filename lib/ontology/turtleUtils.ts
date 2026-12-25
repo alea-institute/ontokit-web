@@ -183,14 +183,91 @@ export function matchBaseDeclaration(line: string): string | null {
   return line.match(/^\s*@?base\s+<([^>]+)>/i)?.[1] ?? null;
 }
 
+export interface CodeLine {
+  /** Zero-based line number. */
+  index: number;
+  text: string;
+  /** The line opens inside a `"""` or `'''` literal that began on an earlier line. */
+  inLiteral: boolean;
+  /** The line's first token begins a statement: a subject, not a directive. */
+  startsStatement: boolean;
+}
+
+const DIRECTIVE_LINE = /^\s*(?:@|(?:prefix|base)\s)/i;
+/**
+ * Tokens whose content must not be read as punctuation, or the start of one that never closes.
+ * The comment branch has no `$`: `.` stops before the `\r` of a CRLF line, where `$` never matches.
+ */
+const OPAQUE_TOKEN = /"""|'''|"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|<[^<>\s]*>|\\.|#.*/g;
+
+/** Offset just past the `quote.repeat(3)` closing a long literal, or -1 if this line leaves it open. */
+function longLiteralEnd(text: string, from: number, quote: string): number {
+  for (let index = from; index < text.length; index++) {
+    if (text[index] === "\\") index++;
+    else if (text.startsWith(quote, index)) return index + quote.length;
+  }
+  return -1;
+}
+
+/**
+ * Iterate the lines of Turtle source, telling code apart from literal text and
+ * statement openings apart from continuations.
+ *
+ * Only a long literal carries state across lines, so an unfinished statement
+ * or short string disturbs its own lines and no later ones.
+ */
+export function* iterateCodeLines(source: string): Generator<CodeLine> {
+  let openQuote = "";
+  let atStatementStart = true;
+
+  for (const [index, text] of source.split("\n").entries()) {
+    const inLiteral = openQuote !== "";
+    const isDirective = !inLiteral && DIRECTIVE_LINE.test(text);
+    let position = 0;
+    /** Last character of code on this line, with every opaque token standing in as `"`. */
+    let last = "";
+
+    if (inLiteral) {
+      position = longLiteralEnd(text, 0, openQuote);
+      last = '"';
+      if (position >= 0) openQuote = "";
+    }
+    while (position >= 0) {
+      OPAQUE_TOKEN.lastIndex = position;
+      const token = OPAQUE_TOKEN.exec(text);
+      const code = text.slice(position, token ? token.index : undefined).trimEnd();
+      if (code.trim()) last = code[code.length - 1];
+      if (!token) break;
+      if (token[0].startsWith("#")) break;
+      last = '"';
+      position = OPAQUE_TOKEN.lastIndex;
+      if (token[0] === '"""' || token[0] === "'''") {
+        position = longLiteralEnd(text, position, token[0]);
+        if (position < 0) openQuote = token[0];
+      }
+    }
+
+    yield { index, text, inLiteral, startsStatement: !inLiteral && !isDirective && last !== "" && atStatementStart };
+    if (isDirective) atStatementStart = true;
+    else if (last) atStatementStart = last === ".";
+  }
+}
+
 export function parseDeclarations(source: string): ParsedDeclarations {
   const prefixes: PrefixMap = {};
   let base: string | undefined;
 
-  for (const line of source.split("\n")) {
-    const declaration = matchPrefixDeclaration(line);
+  // Directives sit at the top of nearly every file. Stop after the last line
+  // that looks like one, so a hover in a large ontology stays cheap.
+  let end = 0;
+  for (const match of source.matchAll(/^[^\S\n]*@?(?:prefix|base)\s.*$/gim)) end = match.index + match[0].length;
+
+  for (const { text, inLiteral } of iterateCodeLines(source.slice(0, end))) {
+    // A Turtle example quoted in a long literal declares nothing.
+    if (inLiteral) continue;
+    const declaration = matchPrefixDeclaration(text);
     if (declaration) prefixes[declaration.prefix] = declaration.namespace;
-    base = matchBaseDeclaration(line) ?? base;
+    base = matchBaseDeclaration(text) ?? base;
   }
 
   return { prefixes, base };
@@ -230,8 +307,8 @@ export function toTurtle(iri: string, rev: Map<string, string>): string {
 
 // Turtle PN_CHARS_BASE / PN_CHARS, used for existing unescaped local names.
 // Escaped spellings are not synthesized from an IRI here.
-const PN_CHARS_BASE = "A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}";
-const PN_CHARS = `${PN_CHARS_BASE}_0-9\\-\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
+export const PN_CHARS_BASE = "A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}";
+export const PN_CHARS = `${PN_CHARS_BASE}_0-9\\-\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
 const UNESCAPED_LOCAL_NAME = new RegExp(`^[${PN_CHARS_BASE}_:0-9](?:[${PN_CHARS}.:]*[${PN_CHARS}:])?$`, "u");
 
 /**
@@ -569,36 +646,12 @@ export function splitObjectList(objects: string): string[] {
 }
 
 /**
- * Whether an object term is a blank node (`[ ... ]`) or collection
+ * Whether an object term is a blank node (`[ ... ]`, `_:label`) or collection
  * (`( ... )`), which a form payload cannot express.
  */
 export function isStructuralObjectText(term: string): boolean {
   const trimmed = term.trim();
-  return trimmed.startsWith("[") || trimmed.startsWith("(");
-}
-
-/**
- * The text an existing predicate-object entry contributes to the
- * regenerated block, or null when the payload fully replaces it.
- *
- * An undescribed predicate is carried verbatim. For a described predicate
- * the payload supplies the IRI and literal objects, but blank-node and
- * collection objects cannot be expressed in it, so those items of the
- * object list are carried as `<predicate> <items>` beside the payload's
- * values. An entry made only of such items is carried verbatim.
- */
-export function carriedPredicateObjectText(
-  entry: { predicate: string; text: string; leading?: string },
-  described: Set<string>,
-): string | null {
-  const leading = entry.leading ?? "";
-  if (!described.has(entry.predicate)) return leading + entry.text;
-  if (entry.predicate === "a") return null;
-  const items = splitObjectList(entry.text.slice(entry.predicate.length));
-  const structural = items.filter(isStructuralObjectText);
-  if (structural.length === 0) return null;
-  if (structural.length === items.length) return leading + entry.text;
-  return `${leading}${entry.predicate} ${structural.join(", ")}`;
+  return trimmed.startsWith("[") || trimmed.startsWith("(") || trimmed.startsWith("_:");
 }
 
 /**
@@ -656,85 +709,4 @@ export function isIriValue(value: string): boolean {
     value.startsWith("https://") ||
     value.startsWith("urn:")
   );
-}
-
-// ── Axiom provenance pruning ──────────────────────────────────────────
-
-export interface RetainedLiteralTarget {
-  /** Turtle spellings of the property that still holds the literal. */
-  propertyForms: string[];
-  /** The literal as the regenerated block writes it. */
-  target: string;
-}
-
-function alternationOf(forms: string[]): string {
-  return forms.map(escapeRegex).join("|");
-}
-
-/**
- * Drop `owl:Axiom` provenance blocks for literals a form save deleted.
- *
- * An axiom is removed only when all of these hold: its `owl:annotatedSource`
- * is `subjectIri`; its `owl:annotatedProperty` is a predicate the payload
- * describes (`described`, Turtle spellings); its `owl:annotatedTarget` is a
- * literal; and that literal is not among `retained`. An axiom about a
- * carried predicate, or with an IRI-valued target, describes a triple the
- * save did not touch and is kept. Every term matches in any spelling (full
- * IRI, prefixed name, `@base`-relative IRI). Axioms that share a line with
- * other content are kept rather than risk erasing that content.
- */
-export function pruneDeletedLiteralAxioms(
-  lines: string[],
-  subjectIri: string,
-  described: Set<string>,
-  retained: RetainedLiteralTarget[],
-  declarations: ParsedDeclarations,
-): string {
-  const { prefixes, base } = declarations;
-  const forms = (iri: string) => iriTurtleForms(iri, prefixes, base);
-  const sourceForms = forms(subjectIri);
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- forms are quoted by escapeRegex before interpolation
-  const isAxiom = new RegExp(
-    `(?:^|[\\s;\\[])(?:${alternationOf(["a", ...forms(RDF_TYPE_IRI)])})\\s+(?:${alternationOf(forms(OWL_AXIOM_IRI))})(?=[\\s;,.\\]]|$)`,
-    "u",
-  );
-  const keyPattern = (iri: string) => `(?:^|[\\s;\\[])(?:${alternationOf(forms(iri))})\\s+`;
-  const sourceKey = keyPattern(OWL_ANNOTATED_SOURCE_IRI);
-  const propertyKey = keyPattern(OWL_ANNOTATED_PROPERTY_IRI);
-  const targetKey = keyPattern(OWL_ANNOTATED_TARGET_IRI);
-  const has = (block: string, key: string, value: string) =>
-    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- key is built from escaped forms and value is quoted by escapeRegex
-    new RegExp(`${key}${escapeRegex(value)}(?=\\s*[;,.\\]])`, "u").test(block);
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- key is built from escaped forms
-  const literalTarget = new RegExp(`${targetKey}["']`, "u");
-
-  // Elements of `lines` may themselves hold several lines (a regenerated
-  // block), so work on the real lines of the joined source.
-  const source = lines.join("\n");
-  const sourceLines = source.split("\n");
-  const remove = new Set<number>();
-  for (const statement of iterateStatements(source)) {
-    if (!statement.startsLine || !statement.endsLine) continue;
-    const block = statement.text;
-    if (!isAxiom.test(block)) continue;
-    if (!sourceForms.some((form) => has(block, sourceKey, form))) continue;
-
-    const propertyForm = [...described].find(
-      (form) => form !== "a" && has(block, propertyKey, form),
-    );
-    if (!propertyForm) continue;
-    if (!literalTarget.test(block)) continue;
-
-    const stillExists = retained.some(
-      ({ propertyForms, target }) =>
-        propertyForms.includes(propertyForm) && has(block, targetKey, target),
-    );
-    if (stillExists) continue;
-
-    for (let line = statement.startLine; line <= statement.endLine; line++) remove.add(line);
-    const next = statement.endLine + 1;
-    if (next < sourceLines.length && sourceLines[next].trim() === "") remove.add(next);
-  }
-
-  return sourceLines.filter((_, index) => !remove.has(index)).join("\n");
 }
