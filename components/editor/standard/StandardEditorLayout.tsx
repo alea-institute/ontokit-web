@@ -81,6 +81,8 @@ export interface StandardEditorLayoutProps {
   onReviewViewChange?: (view: "tree" | "graph") => void;
   projectId: string;
   accessToken?: string;
+  /** Who is signed in. The property and individual lists start over for someone else. */
+  userId?: string;
   activeBranch?: string;
   /** The branch to load class details from, when it differs from the active one. */
   classSourceBranch?: string;
@@ -156,6 +158,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
   const {
     projectId,
     accessToken,
+    userId,
     activeBranch,
     classSourceBranch,
     canEdit,
@@ -757,6 +760,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
 
             {activeTab === "properties" && (
               <PropertyTree
+                key={userId}
                 projectId={projectId}
                 accessToken={accessToken}
                 branch={activeBranch}
@@ -768,6 +772,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
 
             {activeTab === "individuals" && (
               <IndividualList
+                key={userId}
                 projectId={projectId}
                 accessToken={accessToken}
                 branch={activeBranch}

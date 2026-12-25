@@ -13,7 +13,7 @@ import { useSuggestionStore, storeKey } from "@/lib/stores/suggestionStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 
 const boundary = vi.hoisted(() => ({
-  session: { data: null as null | { accessToken: string; user: { email: string } }, status: "unauthenticated" },
+  session: { data: null as null | { accessToken: string; user: { id?: string; email: string } }, status: "unauthenticated" },
   replace: vi.fn(), push: vi.fn(), signIn: vi.fn(),
   search: new URLSearchParams(),
   monacoProps: {} as Record<string, unknown>,
@@ -1550,6 +1550,28 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     fireEvent.click(screen.getByRole("button", { name: "History" })); await screen.findByText("No revision history yet");
     expect(requests.filter(r => r.path.endsWith("/revisions"))).toHaveLength(2);
     expect(screen.queryByText(/History unavailable/)).toBeNull();
+  });
+
+  it("closes the open commit when the session changes to someone else", async () => {
+    boundary.session = { data: { accessToken: "first-token", user: { id: "first", email: "first@example.test" } }, status: "authenticated" };
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let refuse = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (!/\/revisions(\/diff)?$/.test(pathname)) return answer(input, init);
+      if (refuse) return json({ detail: "History unavailable" }, 400);
+      if (pathname.endsWith("/diff")) return json({ from_version: "a", to_version: "b", files_changed: 1, changes: [{ path: "first-reader.ttl", change_type: "M", additions: 1, deletions: 0, patch: "+ex:Lease a owl:Class ." }] });
+      return json({ commits: [{ hash: "bbbbbbbbbb", short_hash: "bbbbbbb", message: "Define lease", author_name: "Ada", author_email: "ada@example.test", timestamp: "2026-09-19T12:00:00Z", parent_hashes: ["aaaaaaaaaa"], is_merge: false }], refs: {} });
+    });
+    const view = mount(); await screen.findByText("Person");
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(await screen.findByText("Define lease"));
+    await screen.findByText("first-reader.ttl");
+    refuse = true;
+    boundary.session = { data: { accessToken: "second-token", user: { id: "second", email: "second@example.test" } }, status: "authenticated" };
+    view.rerender(<EditorPage />);
+    expect(await screen.findByText("History unavailable")).toBeDefined();
+    expect(screen.queryByText("first-reader.ttl")).toBeNull();
   });
 
   it("opens the real health panel and returns to the editor after closing it", async () => {

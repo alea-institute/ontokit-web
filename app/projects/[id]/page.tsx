@@ -397,6 +397,7 @@ function ViewerContent({
                 <DeveloperEditorLayout
                   projectId={projectId}
                   accessToken={accessToken}
+                  userId={userId}
                   activeBranch={resolvedBranch}
                   canEdit={false}
                   canSuggest={false}
@@ -441,6 +442,7 @@ function ViewerContent({
               <StandardEditorLayout
                 projectId={projectId}
                 accessToken={accessToken}
+                userId={userId}
                 activeBranch={resolvedBranch}
                 canEdit={false}
                 canSuggest={false}
