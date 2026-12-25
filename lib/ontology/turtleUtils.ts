@@ -167,21 +167,87 @@ export function parseExistingTurtleBlock(block: string): ExistingTurtleBlock {
 
 // ── Prefix / base helpers ─────────────────────────────────────────────
 
+const GAP = "(?:\\s|#[^\\n]*\\n)";
+/** `@prefix`, `@base`, and their SPARQL spellings, laid out over any number of lines. */
+const DIRECTIVE = `(?:@?prefix${GAP}+([^\\s:<>]*):${GAP}*|@?base${GAP}+)<([^>]*)>(?:${GAP}*\\.)?`;
+const DIRECTIVE_AT = new RegExp(DIRECTIVE, "iy");
+
+interface Directive {
+  /** The prefix it declares, or undefined for a base. */
+  prefix?: string;
+  iri: string;
+  /** Offset just past the directive. */
+  end: number;
+}
+
+function directiveAt(source: string, offset: number): Directive | null {
+  DIRECTIVE_AT.lastIndex = offset;
+  const match = DIRECTIVE_AT.exec(source);
+  return match && { prefix: match[1], iri: match[2], end: DIRECTIVE_AT.lastIndex };
+}
+
 /**
- * The prefix name and namespace a `@prefix` or SPARQL `PREFIX` directive on
- * this line declares, or null. A directive opens its line, so a
- * commented-out declaration or one quoted in a literal never matches.
+ * The prefix name and namespace a `@prefix` or SPARQL `PREFIX` directive that
+ * opens this line declares, or null. A commented-out declaration or one
+ * quoted in a literal never matches.
  * Prefix names may hold `-` and `.` (Turtle PN_PREFIX), as in `my-ont:`.
  */
 export function matchPrefixDeclaration(line: string): { prefix: string; namespace: string } | null {
-  const match = line.match(/^\s*@?prefix\s+([^\s:<>]*):\s*<([^>]+)>/i);
-  return match ? { prefix: match[1], namespace: match[2] } : null;
+  const directive = directiveAt(line, line.search(/\S|$/));
+  return directive?.prefix === undefined ? null : { prefix: directive.prefix, namespace: directive.iri };
 }
 
 /** The IRI an `@base` or SPARQL `BASE` directive opening this line declares, or null. */
 export function matchBaseDeclaration(line: string): string | null {
-  return line.match(/^\s*@?base\s+<([^>]+)>/i)?.[1] ?? null;
+  const directive = directiveAt(line, line.search(/\S|$/));
+  return directive && directive.prefix === undefined ? directive.iri || null : null;
 }
+
+/** `/a/b/../c` as `/a/c`, the way RFC 3986 section 5.2.4 removes dot segments. */
+function removeDotSegments(path: string): string {
+  const kept: string[] = [];
+  const segments = path.split("/");
+  segments.forEach((segment, i) => {
+    const isLast = i === segments.length - 1;
+    if (segment === "..") {
+      if (kept.length > 1) kept.pop();
+    } else if (segment !== ".") {
+      kept.push(segment);
+      return;
+    }
+    if (isLast) kept.push("");
+  });
+  return kept.join("/");
+}
+
+/**
+ * The IRI a reference stands for under `base` (RFC 3986 section 5.2). `URL` is
+ * no use here: it percent-encodes the letters an IRI may hold.
+ */
+export function resolveIriReference(reference: string, base: string | undefined): string {
+  if (ABSOLUTE_IRI.test(reference)) return reference;
+  const parts = base?.match(/^([^:/?#]+:)(\/\/[^/?#]*)?([^?#]*)(\?[^#]*)?/);
+  if (!parts) return reference;
+  const [, scheme, authority = "", path, query = ""] = parts;
+  if (reference.startsWith("//")) return scheme + reference;
+  const [, ownPath, rest] = reference.match(/^([^?#]*)([^]*)$/)!;
+  if (!ownPath) return scheme + authority + path + (rest.startsWith("?") ? "" : query) + rest;
+  const merged = ownPath.startsWith("/") ? ownPath
+    : (authority && !path ? "/" : path.slice(0, path.lastIndexOf("/") + 1)) + ownPath;
+  return scheme + authority + removeDotSegments(merged) + rest;
+}
+
+const DIRECTIVE_KEYWORD = /@(?:prefix|base)\b|(?:prefix|base)\s+[^\s:<>]*:?\s*[<#]/gi;
+/** A directive, or a token whose text could look like one: a literal, an IRI, or a comment. */
+const DIRECTIVE_OR_OPAQUE = new RegExp([
+  '"""(?:[^"\\\\]+|\\\\[^]|"(?!""))*(?:"""|$)(?:@[\\w-]+)?',
+  "'''(?:[^'\\\\]+|\\\\[^]|'(?!''))*(?:'''|$)(?:@[\\w-]+)?",
+  '"(?:[^"\\\\\\n]|\\\\.)*"?(?:@[\\w-]+)?',
+  "'(?:[^'\\\\\\n]|\\\\.)*'?(?:@[\\w-]+)?",
+  "#[^\\n]*",
+  `(?<![\\w:.%\\\\-])${DIRECTIVE}`,
+  "<[^<>\\s]*>",
+].join("|"), "gi");
 
 export interface CodeLine {
   /** Zero-based line number. */
@@ -257,17 +323,22 @@ export function parseDeclarations(source: string): ParsedDeclarations {
   const prefixes: PrefixMap = {};
   let base: string | undefined;
 
-  // Directives sit at the top of nearly every file. Stop after the last line
+  // Directives sit at the top of nearly every file. Stop after the last text
   // that looks like one, so a hover in a large ontology stays cheap.
   let end = 0;
-  for (const match of source.matchAll(/^[^\S\n]*@?(?:prefix|base)\s.*$/gim)) end = match.index + match[0].length;
+  for (const match of source.matchAll(DIRECTIVE_KEYWORD)) end = match.index + match[0].length;
+  end = source.indexOf(">", end);
 
-  for (const { text, inLiteral } of iterateCodeLines(source.slice(0, end))) {
-    // A Turtle example quoted in a long literal declares nothing.
-    if (inLiteral) continue;
-    const declaration = matchPrefixDeclaration(text);
-    if (declaration) prefixes[declaration.prefix] = declaration.namespace;
-    base = matchBaseDeclaration(text) ?? base;
+  // Reading tokens, not whole statements, keeps later directives readable
+  // while the author has an earlier statement unfinished.
+  for (const { 0: token, index } of source.slice(0, end + 1).matchAll(DIRECTIVE_OR_OPAQUE)) {
+    const directive = /^[@pb]/i.test(token) ? directiveAt(source, index) : null;
+    if (!directive) continue;
+    const iri = resolveIriReference(directive.iri, base);
+    // `<>` without a base names nothing, and an empty namespace would match every IRI.
+    if (!iri) continue;
+    if (directive.prefix === undefined) base = iri;
+    else prefixes[directive.prefix] = iri;
   }
 
   return { prefixes, base };
@@ -284,9 +355,12 @@ export function reverseMap(prefixes: PrefixMap): Map<string, string> {
   return rev;
 }
 
+/** Characters no Turtle IRI reference may hold (IRIREF, production 18). */
+const UNSAFE_IRI_CHARACTER = /[\u0000-\u0020<>"{}|^`\\]/u;
+
 /** Reject characters that can escape or corrupt a Turtle IRI reference. */
 export function assertSafeTurtleIri(iri: string): void {
-  if (!iri || /[\u0000-\u0020<>"{}|^`\\]/u.test(iri)) {
+  if (!iri || UNSAFE_IRI_CHARACTER.test(iri)) {
     throw new Error("Invalid IRI: unsafe characters are not allowed");
   }
 }
@@ -549,11 +623,13 @@ export function* iterateStatements(source: string): Generator<TurtleStatement> {
 
     const lineStart = source.lastIndexOf("\n", pos - 1) + 1;
     const startsLine = source.slice(lineStart, pos).trim() === "";
-    if (
-      c === "#" ||
-      (startsLine && (c === "@" || /^(PREFIX|BASE)\s/i.test(source.slice(pos, pos + 7))))
-    ) {
+    if (c === "#") {
       pos = skipLine(pos);
+      continue;
+    }
+    if (c === "@" || /^(PREFIX|BASE)\s/i.test(source.slice(pos, pos + 7))) {
+      // Another statement may share the directive's last line.
+      pos = directiveAt(source, pos)?.end ?? skipLine(pos);
       continue;
     }
 
@@ -588,19 +664,6 @@ export function isSubjectOfStatement(trimmed: string, forms: string[]): boolean 
     const after = trimmed[form.length];
     return !after || form.endsWith(">") || /[\s<"'[(#]/.test(after);
   });
-}
-
-/** The first statement about `iri`, at character precision, or null. */
-export function findEntityStatement(
-  source: string,
-  iri: string,
-  { prefixes, base }: ParsedDeclarations,
-): TurtleStatement | null {
-  const forms = iriTurtleForms(iri, prefixes, base);
-  for (const statement of iterateStatements(source)) {
-    if (isSubjectOfStatement(statement.text, forms)) return statement;
-  }
-  return null;
 }
 
 /**
@@ -734,20 +797,22 @@ export function esc(s: string): string {
 
 export function literal(value: string, lang: string): string {
   // Deliberately conservative BCP 47 subset, matching the project settings
-  // validator: primary language plus optional 1-8 character subtags.
-  if (lang && !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(lang)) {
+  // validator: primary language plus optional 1-8 character subtags. The
+  // one-letter openings are `x-` for private use and `i-` for the old IANA
+  // registrations (RFC 5646 section 2.1), and both need a subtag.
+  if (lang && !/^(?:[A-Za-z]{2,8}|[xi](?=-))(?:-[A-Za-z0-9]{1,8})*$/i.test(lang)) {
     throw new TypeError("Invalid BCP 47 language tag");
   }
   const escaped = esc(value);
   return lang ? `"${escaped}"@${lang}` : `"${escaped}"`;
 }
 
+/**
+ * Whether text is a web address or URN, and so stands for the thing it names.
+ * A sentence that opens with an address, "https://example.org (archived)", is text.
+ */
 export function isIriValue(value: string): boolean {
-  return (
-    value.startsWith("http://") ||
-    value.startsWith("https://") ||
-    value.startsWith("urn:")
-  );
+  return /^(?:https?:\/\/|urn:)/.test(value) && !UNSAFE_IRI_CHARACTER.test(value);
 }
 
 /** Lexical forms Turtle reads back as the same typed literal when written bare. */

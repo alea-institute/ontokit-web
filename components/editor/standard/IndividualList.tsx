@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { getLocalName } from "@/lib/utils";
-import { projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
+import { getApiErrorMessage, isAccessRefused, projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
 import { EntityTree } from "@/components/editor/shared/EntityTree";
 import { ReviewIndividualPane } from "@/components/editor/shared/ReviewTreePane";
 import type { EntityTreeNode } from "@/lib/ontology/types";
@@ -37,13 +38,22 @@ function OrdinaryIndividualList({
   const [individuals, setIndividuals] = useState<EntitySearchResult[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // What the list on screen answers. A refreshed token asks the same thing again,
+  // so that load runs behind the list and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
     const fetchIndividuals = async () => {
-      setIsLoading(true);
-      setError(null);
+      const asked = JSON.stringify([projectId, branch, !!accessToken]);
+      const isBehind = shownRef.current === asked;
+      if (!isBehind) {
+        shownRef.current = null;
+        setIsLoading(true);
+        setError(null);
+      }
 
       try {
         const response = await projectOntologyApi.searchEntities(
@@ -55,10 +65,12 @@ function OrdinaryIndividualList({
         );
 
         if (cancelled) return;
+        shownRef.current = asked;
         setIndividuals(response.results);
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load individuals");
+        if (!cancelled && (!isBehind || isAccessRefused(err))) {
+          shownRef.current = null;
+          setError(getApiErrorMessage(err, "Failed to load individuals"));
         }
       } finally {
         if (!cancelled) {
@@ -69,7 +81,7 @@ function OrdinaryIndividualList({
 
     fetchIndividuals();
     return () => { cancelled = true; };
-  }, [projectId, accessToken, branch]);
+  }, [projectId, accessToken, branch, attempt]);
 
   // Convert individuals to EntityTreeNode[] (flat list)
   const entityNodes = useMemo((): EntityTreeNode[] => {
@@ -97,7 +109,10 @@ function OrdinaryIndividualList({
     return (
       <div className="p-4">
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-center dark:border-red-900/50 dark:bg-red-900/20">
-          <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </Button>
         </div>
       </div>
     );
@@ -116,6 +131,8 @@ function OrdinaryIndividualList({
   return (
     <EntityTree
       nodes={entityNodes}
+      label="Individuals"
+      enableKeyboardNav
       selectedIri={selectedIri}
       onSelect={onSelect}
       onExpand={() => {}}

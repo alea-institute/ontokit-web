@@ -20,6 +20,7 @@ import { isIriValue } from "@/lib/ontology/turtleUtils";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 // OWL property types
+const OWL_OBJECT_PROPERTY = "http://www.w3.org/2002/07/owl#ObjectProperty";
 const OWL_DATATYPE_PROPERTY = "http://www.w3.org/2002/07/owl#DatatypeProperty";
 const OWL_ANNOTATION_PROPERTY = "http://www.w3.org/2002/07/owl#AnnotationProperty";
 
@@ -78,7 +79,10 @@ const INDIVIDUAL_METADATA_IRIS = new Set([
 export type PropertyType = "object" | "data" | "annotation";
 
 export interface ParsedPropertyDetail {
+  /** What the source declares, or "object" when it declares none of the three. */
   propertyType: PropertyType;
+  /** True when `propertyType` is only the fallback, as for a bare `rdf:Property`. */
+  kindAssumed: boolean;
   labels: LocalizedString[];
   comments: LocalizedString[];
   definitions: LocalizedString[];
@@ -238,6 +242,7 @@ export function extractPropertyDetail(
 
   return {
     propertyType,
+    kindAssumed: propertyType === "object" && !typeIris.includes(OWL_OBJECT_PROPERTY),
     labels: extractLiterals(triples, LABEL_IRI),
     comments: extractLiterals(triples, COMMENT_IRI),
     definitions: extractLiterals(triples, DEFINITION_IRI),

@@ -9,8 +9,11 @@ import {
 } from "@/lib/api/pullRequests";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ApiError, getApiErrorMessage } from "@/lib/api/client";
+import { reviewHref } from "@/lib/review/reviewUrl";
 import { cn } from "@/lib/utils";
 import {
+  AlertTriangle,
   GitMerge,
   XCircle,
   Check,
@@ -35,6 +38,63 @@ interface PRActionsProps {
   className?: string;
 }
 
+/** A merge or reopen the server refused because the pull request or its branches moved on. */
+interface PRConflict {
+  action: "merge" | "reopen";
+  /** The pull request as it stands now, when the refusal turned out to be old news. */
+  decided: PullRequest["status"] | null;
+  reason: string;
+}
+
+const isConflict = (err: unknown) => err instanceof ApiError && err.status === 409;
+
+function conflictTitle({ action, decided }: PRConflict): string {
+  if (decided === "merged") return "This pull request was already merged.";
+  if (decided === "closed") return "This pull request was closed before it could merge.";
+  if (decided === "open") return "This pull request is already open.";
+  return action === "merge" ? "This pull request was not merged." : "This pull request was not reopened.";
+}
+
+// One tab stop each: a Button inside a Link would make two.
+const NEXT_STEP_LINK = "inline-flex h-8 items-center rounded-md border border-amber-300 bg-white px-3 text-sm font-medium text-amber-900 hover:bg-amber-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-amber-700 dark:bg-slate-800 dark:text-amber-100 dark:hover:bg-amber-900/30";
+
+function ConflictNotice({ conflict, projectId, pr }: { conflict: PRConflict; projectId: string; pr: PullRequest }) {
+  return (
+    <div
+      role="alert"
+      className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm dark:border-amber-900/50 dark:bg-amber-900/20"
+    >
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-amber-900 dark:text-amber-100">{conflictTitle(conflict)}</p>
+        {!conflict.decided && (
+          <>
+            <p className="mt-0.5 break-words text-amber-800 dark:text-amber-200">{conflict.reason}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {conflict.action === "merge" ? (
+                <Link
+                  className={NEXT_STEP_LINK}
+                  href={reviewHref(projectId, { base: pr.target_branch, head: pr.source_branch, view: "list" })}
+                >
+                  Compare branches
+                </Link>
+              ) : (
+                <Link className={NEXT_STEP_LINK} href={`/projects/${projectId}/pull-requests`}>See pull requests</Link>
+              )}
+              <Link
+                className={NEXT_STEP_LINK}
+                href={`/projects/${projectId}/editor?branch=${encodeURIComponent(pr.source_branch)}`}
+              >
+                Edit source branch
+              </Link>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function PRActions({
   projectId,
   pr,
@@ -46,6 +106,7 @@ export function PRActions({
 }: PRActionsProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<PRConflict | null>(null);
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [reviewBody, setReviewBody] = useState("");
   const [showMergeDialog, setShowMergeDialog] = useState(false);
@@ -77,13 +138,36 @@ export function PRActions({
     }
   }, [isMerged, sourceBranchExists, projectId, accessToken, pr.source_branch]);
 
+  // The dialog closes on a conflict: retrying from it would fail the same way,
+  // and the pull request behind it may already show a different state.
+  const showConflict = async (action: PRConflict["action"], reason: string) => {
+    let decided: PRConflict["decided"] = null;
+    try {
+      const current = await pullRequestsApi.get(projectId, pr.pr_number, accessToken);
+      if (current.status !== pr.status) decided = current.status;
+      onUpdate(current);
+    } catch (err) {
+      console.error("Failed to refresh the pull request after a conflict:", err);
+    }
+    setConflict({ action, decided, reason });
+  };
+
   const handleMerge = async () => {
-    await pullRequestsApi.merge(
-      projectId,
-      pr.pr_number,
-      { delete_source_branch: deleteSourceBranch },
-      accessToken
-    );
+    setConflict(null);
+    try {
+      const result = await pullRequestsApi.merge(
+        projectId,
+        pr.pr_number,
+        { delete_source_branch: deleteSourceBranch },
+        accessToken
+      );
+      if (result?.success === false) {
+        return await showConflict("merge", result.message || "The server did not say why.");
+      }
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+      return await showConflict("merge", getApiErrorMessage(err, "The server did not say why."));
+    }
 
     // The merge is done. If the refresh fails, say so from what we know: an
     // error here would offer to merge a second time.
@@ -118,12 +202,13 @@ export function PRActions({
   };
 
   const handleReopen = async () => {
-    const updatedPR = await pullRequestsApi.reopen(
-      projectId,
-      pr.pr_number,
-      accessToken
-    );
-    onUpdate(updatedPR);
+    setConflict(null);
+    try {
+      onUpdate(await pullRequestsApi.reopen(projectId, pr.pr_number, accessToken));
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+      await showConflict("reopen", getApiErrorMessage(err, "The server did not say why."));
+    }
   };
 
   const handleReview = async (status: ReviewCreate["status"]) => {
@@ -161,10 +246,13 @@ export function PRActions({
     }
   };
 
+  const conflictNotice = conflict && <ConflictNotice conflict={conflict} projectId={projectId} pr={pr} />;
+
   // Merged PRs - show option to delete source branch and navigate to editor
   if (isMerged) {
     return (
       <div className={cn("space-y-4", className)}>
+        {conflictNotice}
         <div className="rounded-lg border border-green-200 bg-green-50 p-4 dark:border-green-900/50 dark:bg-green-900/20">
           <p className="mb-3 text-sm text-green-800 dark:text-green-200">
             This pull request was merged into <strong>{branchDisplayName(pr.target_branch)}</strong>.
@@ -229,6 +317,7 @@ export function PRActions({
   if (isClosed) {
     return (
       <div className={cn("space-y-4", className)}>
+        {conflictNotice}
         {error && (
           <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
             {error}
@@ -270,6 +359,7 @@ export function PRActions({
 
   return (
     <div className={cn("space-y-4", className)}>
+      {conflictNotice}
       {error && (
         <div role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
           {error}
@@ -284,6 +374,7 @@ export function PRActions({
             value={reviewBody}
             onChange={(e) => setReviewBody(e.target.value)}
             placeholder="Leave a comment (optional)"
+            aria-label="Review comment"
             rows={3}
             className="mb-3 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden dark:border-slate-600 dark:bg-slate-700"
           />

@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Check, Search } from "lucide-react";
 import { userSettingsApi, type GitHubRepoInfo } from "@/lib/api/userSettings";
+import { LoadFailure } from "@/components/projects/LoadFailure";
 import { cn } from "@/lib/utils";
 
 interface GitHubRepoPickerProps {
@@ -18,6 +19,9 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRepo, setSelectedRepo] = useState<GitHubRepoInfo | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [tokenError, setTokenError] = useState<unknown>(null);
+  const [tokenAttempt, setTokenAttempt] = useState(0);
+  const [reposError, setReposError] = useState<unknown>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Check if user has a GitHub token
@@ -25,9 +29,9 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
     if (!session?.accessToken) return;
     userSettingsApi
       .getGitHubTokenStatus(session.accessToken)
-      .then((status) => setHasToken(status.has_token))
-      .catch(() => setHasToken(false));
-  }, [session?.accessToken]);
+      .then((status) => { setHasToken(status.has_token); setTokenError(null); })
+      .catch((err) => setTokenError(err));
+  }, [session?.accessToken, tokenAttempt]);
 
   // Load initial repos
   useEffect(() => {
@@ -35,8 +39,8 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
     setIsLoading(true);
     userSettingsApi
       .listGitHubRepos(session.accessToken, undefined, 1, 20)
-      .then((result) => setRepos(result.items))
-      .catch(() => setRepos([]))
+      .then((result) => { setRepos(result.items); setReposError(null); })
+      .catch((err) => { setRepos([]); setReposError(err); })
       .finally(() => setIsLoading(false));
   }, [session?.accessToken, hasToken]);
 
@@ -59,8 +63,10 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
           20
         );
         setRepos(result.items);
-      } catch {
+        setReposError(null);
+      } catch (err) {
         setRepos([]);
+        setReposError(err);
       } finally {
         setIsLoading(false);
       }
@@ -71,6 +77,16 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
     setSelectedRepo(repo);
     onSelect(repo);
   };
+
+  if (hasToken === null && tokenError) {
+    return (
+      <LoadFailure
+        message="Could not check your GitHub account."
+        error={tokenError}
+        onRetry={() => { setTokenError(null); setTokenAttempt((attempt) => attempt + 1); }}
+      />
+    );
+  }
 
   if (hasToken === null) {
     return (
@@ -123,6 +139,12 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
           <div className="flex items-center justify-center p-6">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
           </div>
+        ) : reposError ? (
+          <LoadFailure
+            message="Could not load your repositories."
+            error={reposError}
+            onRetry={() => handleSearch(searchQuery)}
+          />
         ) : repos.length === 0 ? (
           <p className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
             {searchQuery ? "No repositories found" : "No repositories available"}

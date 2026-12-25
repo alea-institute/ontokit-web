@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { getLocalName } from "@/lib/utils";
-import { getApiErrorMessage, projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
+import { getApiErrorMessage, isAccessRefused, projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
 import { EntityTree } from "@/components/editor/shared/EntityTree";
 import { ReviewTreePane } from "@/components/editor/shared/ReviewTreePane";
 import type { EntityTreeNode } from "@/lib/ontology/types";
@@ -46,13 +47,22 @@ function OrdinaryPropertyTree({
   const [groups, setGroups] = useState<PropertyGroup[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // What the list on screen answers. A refreshed token asks the same thing again,
+  // so that load runs behind the list and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
     const fetchProperties = async () => {
-      setIsLoading(true);
-      setError(null);
+      const asked = JSON.stringify([projectId, branch, !!accessToken]);
+      const isBehind = shownRef.current === asked;
+      if (!isBehind) {
+        shownRef.current = null;
+        setIsLoading(true);
+        setError(null);
+      }
 
       try {
         // Search for all properties with a broad query
@@ -65,6 +75,7 @@ function OrdinaryPropertyTree({
         );
 
         if (cancelled) return;
+        shownRef.current = asked;
 
         // Group properties by their declared OWL subtype as exposed by the
         // backend. Falls back to "Other" when property_kind is missing — that
@@ -105,7 +116,11 @@ function OrdinaryPropertyTree({
           newGroups.push({ label: "Other Properties", type: "other", items: otherProps, isExpanded: true });
         }
 
-        setGroups(newGroups);
+        // A reload behind the list leaves collapsed groups collapsed.
+        setGroups((shown) => newGroups.map((group) => ({
+          ...group,
+          isExpanded: (isBehind ? shown.find(({ type }) => type === group.type)?.isExpanded : undefined) ?? true,
+        })));
 
         // Notify parent of all loaded property nodes (for BranchNavigator)
         if (onNodesLoaded) {
@@ -116,7 +131,8 @@ function OrdinaryPropertyTree({
           onNodesLoaded(allNodes);
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && (!isBehind || isAccessRefused(err))) {
+          shownRef.current = null;
           setError(getApiErrorMessage(err, "Failed to load properties"));
         }
       } finally {
@@ -128,7 +144,7 @@ function OrdinaryPropertyTree({
 
     fetchProperties();
     return () => { cancelled = true; };
-  }, [projectId, accessToken, branch, onNodesLoaded]);
+  }, [projectId, accessToken, branch, onNodesLoaded, attempt]);
 
   // Convert PropertyGroup[] to EntityTreeNode[]
   const entityNodes = useMemo((): EntityTreeNode[] => {
@@ -180,7 +196,10 @@ function OrdinaryPropertyTree({
     return (
       <div className="p-4">
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-center dark:border-red-900/50 dark:bg-red-900/20">
-          <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </Button>
         </div>
       </div>
     );
@@ -199,6 +218,8 @@ function OrdinaryPropertyTree({
   return (
     <EntityTree
       nodes={entityNodes}
+      label="Properties"
+      enableKeyboardNav
       selectedIri={selectedIri}
       onSelect={onSelect}
       onExpand={handleExpand}

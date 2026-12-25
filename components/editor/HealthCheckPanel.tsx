@@ -2,7 +2,7 @@
 
 import { NotificationSocketManager } from "@/lib/api/notificationSocket";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import {
   XCircle,
   AlertTriangle,
@@ -17,7 +17,7 @@ import {
   Copy,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getApiErrorMessage } from "@/lib/api/client";
+import { ApiError, getApiErrorMessage } from "@/lib/api/client";
 import {
   lintApi,
   createLintWebSocket,
@@ -32,7 +32,7 @@ import {
   createQualityWebSocket,
   type QualityWebSocketMessage,
 } from "@/lib/api/quality";
-import type { ConsistencyCheckResult, ConsistencyIssue, DuplicateCluster, DuplicateDetectionResult } from "@/lib/ontology/qualityTypes";
+import type { ConsistencyIssue, DuplicateCluster, QualityJobPendingResponse } from "@/lib/ontology/qualityTypes";
 import Link from "next/link";
 import { cn, formatDateTime, getLocalName } from "@/lib/utils";
 
@@ -47,7 +47,8 @@ interface HealthCheckPanelProps {
   canRunLint?: boolean;
 }
 
-type HealthTab = "lint" | "consistency" | "duplicates";
+const HEALTH_TABS = ["lint", "consistency", "duplicates"] as const;
+type HealthTab = (typeof HEALTH_TABS)[number];
 type IssueFilter = "all" | "error" | "warning" | "info";
 
 const issueIcons = {
@@ -62,6 +63,27 @@ const issueColors = {
   info: "border-blue-200 bg-blue-50 dark:border-blue-900/50 dark:bg-blue-900/10",
 };
 
+const JOB_STILL_RUNNING = new Set(["pending", "queued", "running"]);
+
+/** The finished result, or null while the job runs. A job that ended without one throws its reason. */
+function finishedJob<T extends object>(result: T | QualityJobPendingResponse, failure: string): T | null {
+  if (!("status" in result)) return result;
+  const job = result as QualityJobPendingResponse;
+  if (JOB_STILL_RUNNING.has(job.status)) return null;
+  throw new Error(job.error || failure);
+}
+
+/** What the server has said about the last check. Only a loaded result may read "no issues". */
+type ResultState = "unknown" | "never-checked" | "loaded";
+
+/** A 404 means no check has run yet, which is not a failure. */
+const neverChecked = (err: unknown) => err instanceof ApiError && err.status === 404;
+/** A stored answer with no findings and no check time is the server's blank, not a clean result. */
+const hasRun = (result: { checked_at?: string | null }, found: unknown[]) => found.length > 0 || !!result.checked_at;
+
+/** Longer than this panel polls for its own checks. */
+const UNREPORTED_CHECK_MS = 120_000;
+
 export function HealthCheckPanel({
   projectId,
   accessToken,
@@ -72,10 +94,12 @@ export function HealthCheckPanel({
   onNavigateToClass,
 }: HealthCheckPanelProps) {
   const [activeTab, setActiveTab] = useState<HealthTab>("lint");
+  const tabsId = useId();
   const [summary, setSummary] = useState<LintSummary | null>(null);
   const [issues, setIssues] = useState<LintIssue[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<IssueFilter>("all");
 
@@ -83,11 +107,16 @@ export function HealthCheckPanel({
   const [consistencyIssues, setConsistencyIssues] = useState<ConsistencyIssue[]>([]);
   const [isCheckingConsistency, setIsCheckingConsistency] = useState(false);
   const [consistencyError, setConsistencyError] = useState<string | null>(null);
+  const [consistencyResult, setConsistencyResult] = useState<ResultState>("unknown");
+  // Apart from a failed run: the next load settles this, but not why a run failed.
+  const [consistencyLoadError, setConsistencyLoadError] = useState<string | null>(null);
 
   // Duplicate detection state
   const [duplicateClusters, setDuplicateClusters] = useState<DuplicateCluster[]>([]);
   const [isDetectingDuplicates, setIsDetectingDuplicates] = useState(false);
   const [duplicatesError, setDuplicatesError] = useState<string | null>(null);
+  const [duplicatesResult, setDuplicatesResult] = useState<ResultState>("unknown");
+  const [duplicatesLoadError, setDuplicatesLoadError] = useState<string | null>(null);
 
   // Loading flags for cached data fetches (distinct from the check/detect flags
   // so the tab switches immediately and the button stays enabled)
@@ -104,6 +133,15 @@ export function HealthCheckPanel({
   const lintRequestRef = useRef(0);
   const consistencyRequestRef = useRef(0);
   const duplicatesRequestRef = useRef(0);
+  // Checks this panel started end by polling; those started elsewhere only by a message.
+  const ownChecksRef = useRef({ consistency: false, duplicates: false });
+  // One per announced check, own ones included: the socket announces those too.
+  const endTimersRef = useRef<Partial<Record<"consistency" | "duplicates", ReturnType<typeof setTimeout>>>>({});
+  const checkEnded = useCallback((kind: "consistency" | "duplicates") => {
+    clearTimeout(endTimersRef.current[kind]);
+    delete endTimersRef.current[kind];
+    ownChecksRef.current[kind] = false;
+  }, []);
 
   // Invalidate all work when its project, branch, credentials or panel changes.
   useEffect(() => {
@@ -111,18 +149,35 @@ export function HealthCheckPanel({
     setSummary(null);
     setIssues([]);
     setError(null);
+    setDismissError(null);
     setIsRunning(false);
     setIsClearing(false);
     setConsistencyIssues([]);
+    setConsistencyResult("unknown");
+    setConsistencyLoadError(null);
     setConsistencyError(null);
     setDuplicateClusters([]);
+    setDuplicatesResult("unknown");
+    setDuplicatesLoadError(null);
     setDuplicatesError(null);
     setIsCheckingConsistency(false);
     setIsDetectingDuplicates(false);
+    ownChecksRef.current = { consistency: false, duplicates: false };
     setIsLoadingCachedConsistency(false);
     setIsLoadingCachedDuplicates(false);
     return () => { scopeRef.current = scope + 1; };
   }, [projectId, branch, accessToken, isOpen]);
+
+  const showConsistencyResult = useCallback((found: ConsistencyIssue[], ran = true) => {
+    setConsistencyIssues(found);
+    setConsistencyResult(ran ? "loaded" : "never-checked");
+    setConsistencyLoadError(null);
+  }, []);
+  const showDuplicatesResult = useCallback((found: DuplicateCluster[], ran = true) => {
+    setDuplicateClusters(found);
+    setDuplicatesResult(ran ? "loaded" : "never-checked");
+    setDuplicatesLoadError(null);
+  }, []);
 
   // Fetch lint status and issues
   const fetchData = useCallback(async (issueFilter?: IssueFilter, background = false) => {
@@ -300,7 +355,9 @@ export function HealthCheckPanel({
   const handleRunConsistencyCheck = async () => {
     if (!accessToken) return;
     setIsCheckingConsistency(true);
+    ownChecksRef.current.consistency = true;
     setConsistencyError(null);
+    setConsistencyLoadError(null);
     const scope = scopeRef.current;
     const request = ++consistencyRequestRef.current;
     const isCurrent = () => scope === scopeRef.current && request === consistencyRequestRef.current;
@@ -316,6 +373,7 @@ export function HealthCheckPanel({
       if (!isCurrent()) return;
       setConsistencyError(getApiErrorMessage(err, "Consistency check failed"));
       setIsCheckingConsistency(false);
+      checkEnded("consistency");
       return;
     }
 
@@ -336,13 +394,14 @@ export function HealthCheckPanel({
           accessToken
         );
         if (!isCurrent()) return;
-        if ("status" in result && result.status === "pending") {
+        const completed = finishedJob(result, "Consistency check failed");
+        if (!completed) {
           delay = Math.min(delay * 1.5, maxDelay);
           continue;
         }
-        const completed = result as ConsistencyCheckResult;
-        setConsistencyIssues(completed.issues);
+        showConsistencyResult(completed.issues);
         setIsCheckingConsistency(false);
+        checkEnded("consistency");
         consistencyRequestRef.current++;
         return;
       }
@@ -353,6 +412,7 @@ export function HealthCheckPanel({
       }
     } finally {
       if (isCurrent()) {
+        checkEnded("consistency");
         setIsCheckingConsistency(false);
       }
     }
@@ -363,7 +423,9 @@ export function HealthCheckPanel({
   const handleDetectDuplicates = async () => {
     if (!accessToken) return;
     setIsDetectingDuplicates(true);
+    ownChecksRef.current.duplicates = true;
     setDuplicatesError(null);
+    setDuplicatesLoadError(null);
     const scope = scopeRef.current;
     const request = ++duplicatesRequestRef.current;
     const isCurrent = () => scope === scopeRef.current && request === duplicatesRequestRef.current;
@@ -379,6 +441,7 @@ export function HealthCheckPanel({
       if (!isCurrent()) return;
       setDuplicatesError(getApiErrorMessage(err, "Duplicate detection failed"));
       setIsDetectingDuplicates(false);
+      checkEnded("duplicates");
       return;
     }
 
@@ -399,15 +462,14 @@ export function HealthCheckPanel({
           accessToken
         );
         if (!isCurrent()) return;
-        // 202 Accepted: job still pending — keep polling
-        if ("status" in result && result.status === "pending") {
+        const completed = finishedJob(result, "Duplicate detection failed");
+        if (!completed) {
           delay = Math.min(delay * 1.5, maxDelay);
           continue;
         }
-        // 200 OK: job complete — narrow to DuplicateDetectionResult
-        const completed = result as DuplicateDetectionResult;
-        setDuplicateClusters(completed.clusters);
+        showDuplicatesResult(completed.clusters);
         setIsDetectingDuplicates(false);
+        checkEnded("duplicates");
         duplicatesRequestRef.current++;
         return;
       }
@@ -418,6 +480,7 @@ export function HealthCheckPanel({
       }
     } finally {
       if (isCurrent()) {
+        checkEnded("duplicates");
         setIsDetectingDuplicates(false);
       }
     }
@@ -436,8 +499,15 @@ export function HealthCheckPanel({
         if (cancelled) return;
         setIsLoadingCachedConsistency(true);
         qualityApi.getConsistencyIssues(projectId, accessToken, branch)
-          .then((r) => { if (!cancelled && consistencyRequest === consistencyRequestRef.current) setConsistencyIssues(r.issues); })
-          .catch((err) => { console.error("Failed to load cached consistency issues", { projectId, err }); })
+          .then((r) => { if (!cancelled && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues, hasRun(r, r.issues)); })
+          .catch((err) => {
+            console.error("Failed to load cached consistency issues", { projectId, err });
+            if (cancelled || consistencyRequest !== consistencyRequestRef.current) return;
+            if (neverChecked(err)) {
+              setConsistencyResult("never-checked");
+              setConsistencyLoadError(null);
+            } else setConsistencyLoadError((current) => current ?? `Could not load the last consistency check. ${getApiErrorMessage(err, "")}`.trim());
+          })
           .finally(() => { if (!cancelled) setIsLoadingCachedConsistency(false); });
       });
     }
@@ -446,13 +516,20 @@ export function HealthCheckPanel({
         if (cancelled) return;
         setIsLoadingCachedDuplicates(true);
         qualityApi.getLatestDuplicates(projectId, accessToken, branch)
-          .then((r) => { if (!cancelled && duplicatesRequest === duplicatesRequestRef.current) setDuplicateClusters(r.clusters); })
-          .catch((err) => { console.error("Failed to load cached duplicates", { projectId, err }); })
+          .then((r) => { if (!cancelled && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters, hasRun(r, r.clusters)); })
+          .catch((err) => {
+            console.error("Failed to load cached duplicates", { projectId, err });
+            if (cancelled || duplicatesRequest !== duplicatesRequestRef.current) return;
+            if (neverChecked(err)) {
+              setDuplicatesResult("never-checked");
+              setDuplicatesLoadError(null);
+            } else setDuplicatesLoadError((current) => current ?? `Could not load the last duplicate check. ${getApiErrorMessage(err, "")}`.trim());
+          })
           .finally(() => { if (!cancelled) setIsLoadingCachedDuplicates(false); });
       });
     }
     return () => { cancelled = true; };
-  }, [activeTab, projectId, branch, accessToken, isOpen]);
+  }, [activeTab, projectId, branch, accessToken, isOpen, showConsistencyResult, showDuplicatesResult]);
 
   // Quality WebSocket for real-time consistency / duplicates updates
   useEffect(() => {
@@ -462,6 +539,25 @@ export function HealthCheckPanel({
 
     const resolvedBranch = branch ?? "main";
 
+    // A check started elsewhere can lose its end message; it must not hold the panel.
+    const timers = endTimersRef.current;
+    const release = (kind: "consistency" | "duplicates") => {
+      clearTimeout(timers[kind]);
+      if (!timers[kind] || ownChecksRef.current[kind]) return false;
+      delete timers[kind];
+      if (kind === "consistency") setIsCheckingConsistency(false);
+      else setIsDetectingDuplicates(false);
+      return true;
+    };
+    const awaitEnd = (kind: "consistency" | "duplicates") => {
+      clearTimeout(timers[kind]);
+      timers[kind] = setTimeout(() => {
+        if (!release(kind)) return;
+        const setCheckError = kind === "consistency" ? setConsistencyError : setDuplicatesError;
+        setCheckError("A check started elsewhere did not report back. Run a new one to see the current state.");
+      }, UNREPORTED_CHECK_MS);
+    };
+
     const handleQualityMessage = (message: QualityWebSocketMessage) => {
       if (!isActive) return;
       // Ignore events for other branches (backend filters by project, not branch)
@@ -469,34 +565,45 @@ export function HealthCheckPanel({
 
       if (message.type === "consistency_started") {
         setIsCheckingConsistency(true);
+        awaitEnd("consistency");
       } else if (message.type === "consistency_complete") {
+        checkEnded("consistency");
+        // A new run replaces the last one's failure. Loading an older result does not.
+        setConsistencyError(null);
+        setConsistencyLoadError(null);
         const request = ++consistencyRequestRef.current;
         const isCurrent = () => isActive && request === consistencyRequestRef.current;
 
         qualityApi.getConsistencyIssues(projectId, accessToken, branch)
-          .then((r) => { if (isCurrent()) setConsistencyIssues(r.issues); })
+          .then((r) => { if (isCurrent()) showConsistencyResult(r.issues); })
           .catch((err) => {
-            if (isCurrent()) setConsistencyError(getApiErrorMessage(err, "Failed to load consistency results"));
+            if (isCurrent()) setConsistencyLoadError(getApiErrorMessage(err, "Failed to load consistency results"));
           })
           .finally(() => { if (isCurrent()) setIsCheckingConsistency(false); });
       } else if (message.type === "consistency_failed") {
+        checkEnded("consistency");
         consistencyRequestRef.current++;
 
         setIsCheckingConsistency(false);
         setConsistencyError(message.error ?? "Consistency check failed");
       } else if (message.type === "duplicates_started") {
         setIsDetectingDuplicates(true);
+        awaitEnd("duplicates");
       } else if (message.type === "duplicates_complete") {
+        checkEnded("duplicates");
+        setDuplicatesError(null);
+        setDuplicatesLoadError(null);
         const request = ++duplicatesRequestRef.current;
         const isCurrent = () => isActive && request === duplicatesRequestRef.current;
 
         qualityApi.getLatestDuplicates(projectId, accessToken, branch)
-          .then((r) => { if (isCurrent()) setDuplicateClusters(r.clusters); })
+          .then((r) => { if (isCurrent()) showDuplicatesResult(r.clusters); })
           .catch((err) => {
-            if (isCurrent()) setDuplicatesError(getApiErrorMessage(err, "Failed to load duplicate results"));
+            if (isCurrent()) setDuplicatesLoadError(getApiErrorMessage(err, "Failed to load duplicate results"));
           })
           .finally(() => { if (isCurrent()) setIsDetectingDuplicates(false); });
       } else if (message.type === "duplicates_failed") {
+        checkEnded("duplicates");
         duplicatesRequestRef.current++;
 
         setIsDetectingDuplicates(false);
@@ -515,13 +622,19 @@ export function HealthCheckPanel({
           const consistencyRequest = consistencyRequestRef.current;
           const duplicatesRequest = duplicatesRequestRef.current;
           qualityApi.getConsistencyIssues(projectId, accessToken, branch)
-            .then(r => { if (isActive && consistencyRequest === consistencyRequestRef.current) setConsistencyIssues(r.issues); })
-            .catch(() => { if (isActive && consistencyRequest === consistencyRequestRef.current) setConsistencyError("Failed to recover consistency results"); });
+            .then(r => { if (isActive && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues, hasRun(r, r.issues)); })
+            .catch((err) => { if (isActive && consistencyRequest === consistencyRequestRef.current && !neverChecked(err)) setConsistencyLoadError("Failed to recover consistency results"); });
           qualityApi.getLatestDuplicates(projectId, accessToken, branch)
-            .then(r => { if (isActive && duplicatesRequest === duplicatesRequestRef.current) setDuplicateClusters(r.clusters); })
-            .catch(() => { if (isActive && duplicatesRequest === duplicatesRequestRef.current) setDuplicatesError("Failed to recover duplicate results"); });
+            .then(r => { if (isActive && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters, hasRun(r, r.clusters)); })
+            .catch((err) => { if (isActive && duplicatesRequest === duplicatesRequestRef.current && !neverChecked(err)) setDuplicatesLoadError("Failed to recover duplicate results"); });
         }
         opened = true;
+      },
+      undefined,
+      () => {
+        if (!isActive) return;
+        release("consistency");
+        release("duplicates");
       },
     );
     const timeoutId = setTimeout(() => manager.connect(), 100);
@@ -529,9 +642,13 @@ export function HealthCheckPanel({
     return () => {
       isActive = false;
       clearTimeout(timeoutId);
+      clearTimeout(timers.consistency);
+      clearTimeout(timers.duplicates);
+      delete timers.consistency;
+      delete timers.duplicates;
       manager.disconnect();
     };
-  }, [isOpen, projectId, accessToken, branch]);
+  }, [isOpen, projectId, accessToken, branch, checkEnded, showConsistencyResult, showDuplicatesResult]);
 
   // Dismiss an issue
   const handleDismissIssue = async (issueId: string) => {
@@ -541,6 +658,7 @@ export function HealthCheckPanel({
     try {
       await lintApi.dismissIssue(projectId, issueId, accessToken);
       if (scope !== scopeRef.current) return;
+      setDismissError(null);
       // Remove from local state
       setIssues((prev) => prev.filter((i) => i.id !== issueId));
       // Update counts
@@ -568,6 +686,7 @@ export function HealthCheckPanel({
     } catch (err) {
       if (scope !== scopeRef.current) return;
       console.error("Failed to dismiss issue:", err);
+      setDismissError(`Could not dismiss the issue. ${getApiErrorMessage(err, "")}`.trim());
     }
   };
 
@@ -580,7 +699,21 @@ export function HealthCheckPanel({
   // Issues are now pre-filtered by the API, no client-side filtering needed
   const filteredIssues = issues;
 
+  // Arrow keys move between the tabs; the tab a key lands on opens.
+  const handleTabKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const at = HEALTH_TABS.indexOf(activeTab);
+    const last = HEALTH_TABS.length - 1;
+    const next = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setActiveTab(HEALTH_TABS[next]);
+    document.getElementById(`${tabsId}-${HEALTH_TABS[next]}`)?.focus();
+  };
+
   if (!isOpen) return null;
+
+  const consistencyProblem = consistencyError ?? consistencyLoadError;
+  const duplicatesProblem = duplicatesError ?? duplicatesLoadError;
 
   return (
     <div className="flex h-full flex-col border-l border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
@@ -656,11 +789,18 @@ export function HealthCheckPanel({
           </div>
         </div>
         {/* Tabs */}
-        <div className="flex px-4">
-          {(["lint", "consistency", "duplicates"] as HealthTab[]).map((tab) => (
+        <div role="tablist" aria-label="Health checks" className="flex px-4">
+          {HEALTH_TABS.map((tab) => (
             <button
               key={tab}
+              type="button"
+              role="tab"
+              id={`${tabsId}-${tab}`}
+              aria-selected={activeTab === tab}
+              aria-controls={activeTab === tab ? `${tabsId}-panel` : undefined}
+              tabIndex={activeTab === tab ? 0 : -1}
               onClick={() => setActiveTab(tab)}
+              onKeyDown={handleTabKey}
               className={cn(
                 "border-b-2 px-3 py-1.5 text-xs font-medium transition-colors",
                 activeTab === tab
@@ -674,6 +814,8 @@ export function HealthCheckPanel({
         </div>
       </div>
 
+      {/* One panel for whichever tab is open; the tab names it. */}
+      <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${activeTab}`} className="flex min-h-0 flex-1 flex-col">
       {/* Lint Tab */}
       {activeTab === "lint" && (
       <>
@@ -742,14 +884,25 @@ export function HealthCheckPanel({
 
       {/* Error message */}
       {error && (
-        <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
-          {error}
+        <div role="alert" className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+          <span className="min-w-0">{error}</span>
+          {!summary && (
+            <Button size="sm" variant="outline" onClick={() => fetchData()}>
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
+
+      {dismissError && (
+        <div role="alert" className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+          {dismissError}
         </div>
       )}
 
       {/* Loading */}
-      {isLoading && !summary && (
-        <div className="flex flex-1 items-center justify-center">
+      {isLoading && (
+        <div role="status" aria-label="Loading issues" className="flex flex-1 items-center justify-center p-8">
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-200 border-t-primary-600" />
         </div>
       )}
@@ -768,7 +921,7 @@ export function HealthCheckPanel({
       )}
 
       {/* No run yet */}
-      {!isLoading && !summary?.last_run && (
+      {!isLoading && summary && !summary.last_run && (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <Info className="h-12 w-12 text-slate-300 dark:text-slate-600" />
           <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
@@ -778,6 +931,13 @@ export function HealthCheckPanel({
             Click &ldquo;Run Lint&rdquo; to check your ontology
           </p>
         </div>
+      )}
+
+      {/* The chosen severity has none */}
+      {!isLoading && !error && filter !== "all" && filteredIssues.length === 0 && !!summary?.total_issues && (
+        <p role="status" className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          {{ error: "No errors", warning: "No warnings", info: "No info issues" }[filter]}
+        </p>
       )}
 
       {/* Issues list */}
@@ -801,21 +961,21 @@ export function HealthCheckPanel({
       {/* Consistency Tab */}
       {activeTab === "consistency" && (
         <div className="flex-1 overflow-y-auto p-4">
-          {consistencyError && (
-            <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
-              {consistencyError}
+          {consistencyProblem && (
+            <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+              {consistencyProblem}
             </div>
           )}
-          {(isCheckingConsistency || isLoadingCachedConsistency) && (
+          {(isCheckingConsistency || isLoadingCachedConsistency || (consistencyResult === "unknown" && !consistencyProblem)) && (
             <div className="flex items-center justify-center py-8">
               <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-200 border-t-primary-600" />
             </div>
           )}
-          {!isCheckingConsistency && !isLoadingCachedConsistency && consistencyIssues.length === 0 && (
+          {!isCheckingConsistency && !isLoadingCachedConsistency && !consistencyProblem && consistencyResult !== "unknown" && consistencyIssues.length === 0 && (
             <div className="flex flex-col items-center justify-center py-8 text-center">
-              <ShieldCheck className="h-12 w-12 text-green-500" />
+              <ShieldCheck className={cn("h-12 w-12", consistencyResult === "loaded" ? "text-green-500" : "text-slate-400")} />
               <p className="mt-4 text-sm font-medium text-slate-700 dark:text-slate-300">
-                No consistency issues
+                {consistencyResult === "loaded" ? "No consistency issues" : "Not checked yet"}
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 Run a consistency check to validate your ontology structure.
@@ -865,21 +1025,23 @@ export function HealthCheckPanel({
       {/* Duplicates Tab */}
       {activeTab === "duplicates" && (
         <div className="flex-1 overflow-y-auto p-4">
-          {duplicatesError && (
-            <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
-              {duplicatesError}
+          {duplicatesProblem && (
+            <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+              {duplicatesProblem}
             </div>
           )}
-          {(isDetectingDuplicates || isLoadingCachedDuplicates) && (
+          {(isDetectingDuplicates || isLoadingCachedDuplicates || (duplicatesResult === "unknown" && !duplicatesProblem)) && (
             <div className="flex items-center justify-center py-8">
               <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-200 border-t-primary-600" />
             </div>
           )}
-          {!isDetectingDuplicates && !isLoadingCachedDuplicates && duplicateClusters.length === 0 && (
+          {!isDetectingDuplicates && !isLoadingCachedDuplicates && !duplicatesProblem && duplicatesResult !== "unknown" && duplicateClusters.length === 0 && (
             <div className="flex flex-col items-center justify-center py-8 text-center">
-              <CheckCircle2 className="h-12 w-12 text-green-500" />
+              {duplicatesResult === "loaded"
+                ? <CheckCircle2 className="h-12 w-12 text-green-500" />
+                : <Copy className="h-12 w-12 text-slate-400" />}
               <p className="mt-4 text-sm font-medium text-slate-700 dark:text-slate-300">
-                No duplicates detected
+                {duplicatesResult === "loaded" ? "No duplicates detected" : "Not checked for duplicates yet"}
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 Click &ldquo;Find Duplicates&rdquo; to scan for near-duplicate entities.
@@ -918,6 +1080,7 @@ export function HealthCheckPanel({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -947,7 +1110,9 @@ function SummaryCard({ label, count, color, active, onClick }: SummaryCardProps)
 
   return (
     <button
+      type="button"
       onClick={onClick}
+      aria-pressed={!!active}
       className={cn(
         "rounded-lg p-2 text-center transition-all",
         bgClasses[color],

@@ -34,8 +34,8 @@ beforeEach(() => {
     if (url.pathname.endsWith("/lint/issues")) return response({ items: [issue] });
     if (url.pathname.endsWith("/lint/config")) return response({ lint_level: 999, effective_rules: ["missing-label"] });
     if (url.pathname.endsWith("/lint/levels")) return response({ levels: [] });
-    if (url.pathname.endsWith("/quality/issues")) return response({ issues: [] });
-    if (url.pathname.endsWith("/quality/duplicates/latest")) return response({ clusters: [] });
+    if (url.pathname.endsWith("/quality/issues")) return response({ issues: [], checked_at: "2026-10-20T12:00:00Z" });
+    if (url.pathname.endsWith("/quality/duplicates/latest")) return response({ clusters: [], checked_at: "2026-10-20T12:00:00Z" });
     return response({ job_id: "job-1" });
   });
   vi.stubGlobal("fetch", request);
@@ -68,7 +68,7 @@ describe("health panel real API and socket integration", () => {
     act(() => first.open());
     await screen.findByText("Missing label");
     if (kind === "quality") {
-      fireEvent.click(screen.getByRole("button", { name: "Consistency" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Consistency" }));
       await screen.findByText("No consistency issues");
     }
     vi.useFakeTimers();
@@ -99,7 +99,7 @@ describe("health panel real API and socket integration", () => {
   ])("recovers a missed $tab terminal event after a connected job starts", async ({ tab, button, path, value }) => {
     render(<HealthCheckPanel {...props} />);
     const ws = await socket("quality"); act(() => ws.open());
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await screen.findByText(tab === "Consistency" ? "No consistency issues" : "No duplicates detected");
     route = url => url.pathname.endsWith(path) ? response(value) : undefined;
     vi.useFakeTimers();
@@ -139,13 +139,19 @@ describe("health panel real API and socket integration", () => {
     expect(screen.getByRole("button", { name: "0 Warnings" })).toBeTruthy();
   });
 
-  it("keeps failed dismissals visible and logs the real API failure", async () => {
+  it("keeps an issue it could not dismiss, says why, and clears that once a retry works", async () => {
     const logged = vi.spyOn(console, "error");
-    route = (url, init) => url.pathname.endsWith("/i1") && init?.method === "DELETE" ? response({ detail: "Cannot dismiss" }, 403) : undefined;
+    let refused = true;
+    route = (url, init) => refused && url.pathname.endsWith("/i1") && init?.method === "DELETE" ? response({ detail: "Cannot dismiss" }, 403) : undefined;
     render(<HealthCheckPanel {...props} />);
     fireEvent.click(await screen.findByTitle("Dismiss issue"));
     await waitFor(() => expect(logged).toHaveBeenCalledWith("Failed to dismiss issue:", expect.any(Error)));
     expect(screen.getByText("Missing label")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Could not dismiss the issue. Cannot dismiss");
+    refused = false;
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss issue" }));
+    await waitFor(() => expect(screen.queryByText("Missing label")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("surfaces lint socket errors, recovers on completion, and closes transports", async () => {
@@ -174,7 +180,7 @@ describe("health panel real API and socket integration", () => {
     render(<HealthCheckPanel {...props} />);
     const ws = await socket("quality");
     act(() => ws.onopen?.());
-    fireEvent.click(screen.getByRole("button", { name: "Consistency" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Consistency" }));
     await screen.findByText("No consistency issues");
     act(() => ws.send({ type: "consistency_failed", project_id: props.projectId, branch: "review" }));
     expect(screen.getByText("Consistency check failed")).toBeTruthy();
@@ -184,9 +190,60 @@ describe("health panel real API and socket integration", () => {
     act(() => ws.send({ type: "consistency_complete", project_id: props.projectId, branch: "review" }));
     expect(await screen.findByText("Cycle found")).toBeTruthy();
     expect(screen.queryByText("Consistency check failed")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Duplicates" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Duplicates" }));
     act(() => ws.send({ type: "duplicates_failed", project_id: props.projectId, branch: "review" }));
     expect(screen.getByText("Duplicate detection failed")).toBeTruthy();
+  });
+
+  it.each([
+    { tab: "Consistency", kind: "consistency", idle: "Run Check" },
+    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates" },
+  ])("stops waiting for someone else's $kind check when its end never arrives", async ({ tab, kind, idle }) => {
+    render(<HealthCheckPanel {...props} />);
+    const ws = await socket("quality");
+    act(() => ws.onopen?.());
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    await screen.findByRole("button", { name: idle });
+    const started = { type: `${kind}_started`, project_id: props.projectId, branch: "review" };
+    vi.useFakeTimers();
+
+    // The connection drops: nobody can tell this panel that the check ended.
+    act(() => ws.send(started));
+    expect(screen.queryByRole("button", { name: idle })).toBeNull();
+    act(() => ws.onclose?.({ code: 1006 } as CloseEvent));
+    expect((screen.getByRole("button", { name: idle }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    const replacement = Socket.instances.filter(s => s.url.includes("/quality/ws")).at(-1)!;
+    await act(async () => replacement.open());
+
+    // The connection holds, but the check dies without a word.
+    act(() => replacement.send(started));
+    await act(async () => { await vi.advanceTimersByTimeAsync(119_000); });
+    expect(screen.queryByRole("button", { name: idle })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect((screen.getByRole("button", { name: idle }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("alert").textContent).toBe("A check started elsewhere did not report back. Run a new one to see the current state.");
+  });
+
+  it.each([
+    { tab: "Consistency", kind: "consistency", idle: "Run Check", job: "/quality/jobs/job-1", result: { issues: [], checked_at: "2026-10-20T12:00:00Z" }, clear: "No consistency issues" },
+    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates", job: "/quality/duplicates/jobs/job-1", result: { clusters: [], checked_at: "2026-10-20T12:00:00Z" }, clear: "No duplicates detected" },
+  ])("does not disown this panel's $kind check after polling has shown its result", async ({ tab, kind, idle, job, result, clear }) => {
+    route = url => url.pathname.endsWith(job) ? response(result) : undefined;
+    render(<HealthCheckPanel {...props} />);
+    const ws = await socket("quality");
+    act(() => ws.open());
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    const run = await screen.findByRole("button", { name: idle });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(run); });
+    // The start is announced to everyone; the end message is the one that gets lost.
+    act(() => ws.send({ type: `${kind}_started`, project_id: props.projectId, branch: "review" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText(clear)).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(clear)).toBeTruthy();
   });
 
   it.each(["error", "close"] as const)("polls authenticated consistency results after the quality socket %s", async (event) => {
@@ -199,7 +256,7 @@ describe("health panel real API and socket integration", () => {
     render(<HealthCheckPanel {...props} />);
     const ws = await socket("quality");
     act(() => ws.onopen?.());
-    fireEvent.click(screen.getByRole("button", { name: "Consistency" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Consistency" }));
     // Finish the animation-frame cache load before advancing the polling clock.
     await waitFor(() => expect(request.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith("/quality/issues"))).toBe(true));
     await screen.findByText("No consistency issues");

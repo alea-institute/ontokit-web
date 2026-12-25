@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   revisionsApi,
   type RevisionCommit,
   type RevisionDiffResponse,
 } from "@/lib/api/revisions";
+import { isAccessRefused } from "@/lib/api/client";
 import { PatchLines } from "@/components/revision/PatchLines";
 import { cn } from "@/lib/utils";
 import {
@@ -37,6 +38,10 @@ interface CommitDetailViewProps {
   className?: string;
 }
 
+/** The server spells a change as git's letter or as a word; this view works with the letter. */
+const CHANGE_LETTERS: Record<string, string> = { added: "A", deleted: "D", modified: "M", renamed: "R" };
+const changeLetter = (type: string) => CHANGE_LETTERS[type] ?? type;
+
 export function CommitDetailView({
   commit,
   projectId,
@@ -51,6 +56,10 @@ export function CommitDetailView({
   const [copiedHash, setCopiedHash] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState<Set<string>>(new Set());
 
+  // The commit whose diff is on screen. A refreshed token asks for the same diff
+  // again, so that load runs behind it and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
+
   const loadDiff = useCallback(async () => {
     if (!commit.parent_hashes.length) {
       // Initial commit - no parent to diff against
@@ -58,8 +67,13 @@ export function CommitDetailView({
       return;
     }
 
-    setIsLoadingDiff(true);
-    setDiffError(null);
+    const asked = JSON.stringify([projectId, commit.hash, !!accessToken]);
+    const isBehind = shownRef.current === asked;
+    if (!isBehind) {
+      shownRef.current = null;
+      setIsLoadingDiff(true);
+      setDiffError(null);
+    }
 
     try {
       // Diff from first parent to this commit
@@ -69,10 +83,13 @@ export function CommitDetailView({
         commit.hash,
         accessToken
       );
+      shownRef.current = asked;
       setDiff(response);
       // Expand all files by default
-      setExpandedFiles(new Set(response.changes.map((c) => c.path)));
+      if (!isBehind) setExpandedFiles(new Set(response.changes.map((c) => c.path)));
     } catch (err) {
+      if (isBehind && !isAccessRefused(err)) return;
+      shownRef.current = null;
       const message =
         err instanceof Error ? err.message : "Failed to load diff";
       setDiffError(message);
@@ -291,7 +308,8 @@ export function CommitDetailView({
               {/* File list with expandable diffs */}
               <div className="space-y-2">
                 {diff.changes.map((change) => {
-                  const typeInfo = getChangeTypeLabel(change.change_type);
+                  const changeType = changeLetter(change.change_type);
+                  const typeInfo = getChangeTypeLabel(changeType);
                   const isExpanded = expandedFiles.has(change.path);
                   const toggleExpanded = () => {
                     setExpandedFiles((prev) => {
@@ -313,9 +331,9 @@ export function CommitDetailView({
                       {/* File header */}
                       <button
                         onClick={toggleExpanded}
-                        className="flex w-full items-center justify-between px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-700/50"
+                        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-700/50"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
                           {change.patch ? (
                             isExpanded ? (
                               <ChevronDown className="h-4 w-4 flex-shrink-0 text-slate-400" />
@@ -327,31 +345,32 @@ export function CommitDetailView({
                           )}
                           <FileCode className={cn(
                             "h-4 w-4 flex-shrink-0",
-                            change.change_type === "A" && "text-green-600",
-                            change.change_type === "D" && "text-red-600",
-                            change.change_type === "M" && "text-amber-600",
-                            change.change_type === "R" && "text-blue-600"
+                            changeType === "A" && "text-green-600",
+                            changeType === "D" && "text-red-600",
+                            changeType === "M" && "text-amber-600",
+                            changeType === "R" && "text-blue-600"
                           )} />
                           <div className="min-w-0 text-left">
-                            <span className="font-mono text-sm truncate block text-slate-700 dark:text-slate-300">
+                            <span className="block break-all font-mono text-sm text-slate-700 dark:text-slate-300">
                               {change.path}
                             </span>
-                            {change.old_path && change.change_type === "R" && (
-                              <span className="text-xs text-slate-500">
+                            {change.old_path && changeType === "R" && (
+                              <span className="block break-all text-xs text-slate-500">
                                 renamed from {change.old_path}
                               </span>
                             )}
                           </div>
+                        </div>
+                        {/* On a phone this row sits under the name, in line with it. */}
+                        <div className="flex flex-auto items-center gap-2 pl-12 text-xs sm:pl-0">
                           <span
                             className={cn(
-                              "flex-shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium",
+                              "mr-auto flex-shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium",
                               typeInfo.className
                             )}
                           >
                             {typeInfo.label}
                           </span>
-                        </div>
-                        <div className="flex items-center gap-2 text-xs">
                           {change.additions > 0 && (
                             <span className="text-green-600">+{change.additions}</span>
                           )}

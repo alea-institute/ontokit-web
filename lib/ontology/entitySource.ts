@@ -123,9 +123,12 @@ function* scanEntitySource(source: string): Generator<void, EntitySourceIndex> {
   let nextYield = chunkSize;
   const statements = new Map<string, StatementRange[]>();
 
-  const readDeclarations = (gap: string): boolean => {
-    for (const line of gap.split("\n")) {
+  const readDeclarations = (start: number, end = source.length): boolean => {
+    const lines = source.slice(start, end).split("\n");
+    for (const [i, line] of lines.entries()) {
       if (/^\s*(?:#.*)?$/.test(line)) continue;
+      // The preview attributes whole lines, so a directive may not share one with a statement.
+      if ((i === 0 && start > 0) || (i === lines.length - 1 && end < source.length)) return false;
       const prefix = line.match(/^\s*(@prefix|PREFIX)\s+([A-Za-z][\w-]*|):\s*<([^>]*)>\s*(\.)?\s*(?:#.*)?$/i);
       const baseDeclaration = line.match(/^\s*(@base|BASE)\s+<([^>]*)>\s*(\.)?\s*(?:#.*)?$/i);
       if (prefix) {
@@ -150,7 +153,7 @@ function* scanEntitySource(source: string): Generator<void, EntitySourceIndex> {
       yield;
       nextYield = statement.end + chunkSize;
     }
-    if (!readDeclarations(source.slice(previousEnd, statement.start))) return unavailable();
+    if (!readDeclarations(previousEnd, statement.start)) return unavailable();
     previousEnd = statement.end + 1;
     if (!statement.terminated) {
       return unavailable("Source is incomplete. Open full source to inspect it.");
@@ -179,7 +182,7 @@ function* scanEntitySource(source: string): Generator<void, EntitySourceIndex> {
     statements.set(resolved, ranges);
   }
 
-  if (!readDeclarations(source.slice(previousEnd))) return unavailable();
+  if (!readDeclarations(previousEnd)) return unavailable();
   return { source, statements };
 }
 

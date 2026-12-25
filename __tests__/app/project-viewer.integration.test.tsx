@@ -7,7 +7,7 @@ import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 
 const boundary = vi.hoisted(() => ({
-  session: { data: null as null | { accessToken: string; user: { email: string } }, status: "unauthenticated" },
+  session: { data: null as null | { accessToken: string; user: { id?: string; email: string } }, status: "unauthenticated" },
   replace: vi.fn(), push: vi.fn(), signIn: vi.fn(),
   search: new URLSearchParams(),
 }));
@@ -369,6 +369,28 @@ describe("Project viewer route through real providers and API", () => {
     expect(boundary.signIn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["standard", "Properties"], ["standard", "Individuals"],
+    ["developer", "Properties"], ["developer", "Individuals"],
+  ] as const)("starts the %s %s list over when the session changes to someone else", async (mode, tab) => {
+    boundary.session = { data: { accessToken: "first-token", user: { id: "first", email: "first@example.test" } }, status: "authenticated" };
+    projectResponse = { ...projectResponse, source_file_path: "ontology.ttl", git_ontology_path: "ontology.ttl" };
+    searchResults = [{ iri: "https://example.test/Entry", label: "First reader's entry", entity_type: tab === "Properties" ? "property" : "individual", property_kind: "object" }];
+    useEditorModeStore.getState().setEditorMode(mode);
+    const view = mount(); await screen.findByText("Person");
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    await screen.findByText("First reader's entry");
+
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes("/ontology/search") ? json({ detail: "Search unavailable" }, 400) : answer(input, init));
+    boundary.session = { data: { accessToken: "second-token", user: { id: "second", email: "second@example.test" } }, status: "authenticated" };
+    view.rerender(<ViewerPage />);
+    expect(screen.queryByText("First reader's entry")).toBeNull();
+    expect(await screen.findByText("Search unavailable")).toBeDefined();
+    expect(screen.queryByText("First reader's entry")).toBeNull();
+  });
+
   // Disabled-mode anonymous roles must not expose settings or import actions.
   it("offers a tokenless owner no settings links in disabled mode", async () => {
     vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "disabled");
@@ -382,4 +404,16 @@ describe("Project viewer route through real providers and API", () => {
     mount(); await screen.findByText("Person");
     expect(screen.queryByTitle("Project settings")).toBeNull();
   });
+
+  it.each([
+    { when: "the class list fails to load", status: 503, shown: null },
+    { when: "one class loads", status: 200, shown: "1 class" },
+  ])("counts classes only when it knows how many there are: $when", async ({ status, shown }) => {
+    authenticate(); projectResponse = { ...projectResponse, source_file_path: "ontology.ttl", git_ontology_path: "ontology.ttl" };
+    useEditorModeStore.getState().setEditorMode("standard"); treeStatus = status;
+    mount();
+    if (status === 200) await screen.findByRole("treeitem", { name: /Person/ });
+    else await screen.findByText("Tree unavailable", undefined, { timeout: 8000 });
+    expect(screen.queryByText(/^\d+ class(es)?$/)?.textContent ?? null).toBe(shown);
+  }, 15_000);
 });

@@ -21,7 +21,9 @@ import {
   Ban,
 } from "lucide-react";
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
+import { labelRowName } from "@/lib/editor/labelRowName";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
@@ -62,6 +64,9 @@ const PROPERTY_TYPE_LABELS: Record<PropertyType, { label: string; letter: string
   data: { label: "Data Property", letter: "D", color: "bg-blue-100 border-blue-300 text-blue-700 dark:bg-blue-900/30 dark:border-blue-700 dark:text-blue-400" },
   annotation: { label: "Annotation Property", letter: "A", color: "bg-amber-100 border-amber-300 text-amber-700 dark:bg-amber-900/30 dark:border-amber-700 dark:text-amber-400" },
 };
+
+/** For a property whose source names none of the three kinds, such as a bare `rdf:Property`. */
+const UNSTATED_KIND_LABEL = { label: "Property", letter: "P", color: "bg-slate-100 border-slate-300 text-slate-700 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-300" };
 
 interface PropertyDetailPanelProps {
   projectId: string;
@@ -170,6 +175,7 @@ function PropertyDetailContent({
   const [editPropertyType, setEditPropertyType] = useState<PropertyType>("object");
 
   const editInitializedRef = useRef(false);
+  const loadedFormRef = useRef<object | null>(null);
   const toast = useToast();
 
   // Build draft entry for auto-save
@@ -190,6 +196,7 @@ function PropertyDetailContent({
       deprecated: detail?.deprecated ?? false,
       equivalentIris: detail?.equivalentIris ?? [],
       disjointIris: detail?.disjointIris ?? [],
+      base: loadedFormRef.current ?? undefined,
       updatedAt: Date.now(),
     };
   }, [editPropertyType, editLabels, editComments, editDefinitions, editDomainIris, editRangeIris, editParentIris, editInverseOf, editCharacteristics, editAnnotations, editRelationships, detail]);
@@ -325,6 +332,7 @@ function PropertyDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    loadedRef: loadedFormRef,
     form: {
       propertyType: editPropertyType, labels: editLabels, comments: editComments,
       definitions: editDefinitions, domainIris: editDomainIris, rangeIris: editRangeIris,
@@ -392,6 +400,7 @@ function PropertyDetailContent({
       setEditCharacteristics(d.characteristics);
       setEditAnnotations(d.annotations);
       setEditRelationships(d.relationships);
+      loadedFormRef.current = d.base ?? null;
       editInitializedRef.current = true;
       setIsEditing(true);
       clearRestoredDraft();
@@ -684,7 +693,7 @@ function PropertyDetailContent({
     );
   }
 
-  const typeInfo = PROPERTY_TYPE_LABELS[detail.propertyType];
+  const typeInfo = detail.kindAssumed ? UNSTATED_KIND_LABEL : PROPERTY_TYPE_LABELS[detail.propertyType];
   const displayLabel = detail.labels.length > 0 ? detail.labels[0].value : getLocalName(propertyIri);
 
   return (
@@ -750,10 +759,10 @@ function PropertyDetailContent({
               <div className="space-y-2">
                 {editLabels.map((label, index) => (
                   <div key={index} className="flex items-center gap-2">
-                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
-                    <LanguagePicker value={label.lang} onChange={(code) => { updateLabel(index, "lang", code); triggerSave(); }} />
+                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" aria-label={`Label ${labelRowName(editLabels, index)}`} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
+                    <LanguagePicker ariaLabel={`Label language ${labelRowName(editLabels, index)}`} value={label.lang} onChange={(code) => { updateLabel(index, "lang", code); triggerSave(); }} />
                     {editLabels.length > 1 ? (
-                      <button onClick={() => removeLabel(index)} className="rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400" title="Remove"><Trash2 className="h-3.5 w-3.5" /></button>
+                      <button onClick={() => removeLabel(index)} className="rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400" title="Remove" aria-label={`Remove label ${labelRowName(editLabels, index)}`}><Trash2 className="h-3.5 w-3.5" /></button>
                     ) : (
                       <div className="rounded-sm p-1"><div className="h-3.5 w-3.5" /></div>
                     )}
@@ -849,6 +858,7 @@ function PropertyDetailContent({
             <Section title="Domain" icon={<ArrowRight className="h-4 w-4" />} headerActions={canUseLLM ? <SuggestImprovementsButton onRequest={edgesSuggestions.request} isLoading={edgesSuggestions.isLoading} disabled={!propertyIri} /> : undefined}>
               {isEditing ? (
                 <IriList
+                  label="Domain"
                   iris={editDomainIris}
                   onRemove={(iri) => { setEditDomainIris((p) => p.filter((i) => i !== iri)); requestAnimationFrame(() => triggerSave()); }}
                   onAdd={(iri) => { setEditDomainIris((p) => [...p, iri]); requestAnimationFrame(() => triggerSave()); }}
@@ -873,6 +883,7 @@ function PropertyDetailContent({
             <Section title="Range" icon={<ArrowRight className="h-4 w-4 rotate-180" />} headerActions={canUseLLM ? <SuggestImprovementsButton onRequest={edgesSuggestions.request} isLoading={edgesSuggestions.isLoading} disabled={!propertyIri} /> : undefined}>
               {isEditing ? (
                 <IriList
+                  label="Range"
                   iris={editRangeIris}
                   onRemove={(iri) => { setEditRangeIris((p) => p.filter((i) => i !== iri)); requestAnimationFrame(() => triggerSave()); }}
                   onAdd={(iri) => { setEditRangeIris((p) => [...p, iri]); requestAnimationFrame(() => triggerSave()); }}
@@ -897,6 +908,7 @@ function PropertyDetailContent({
             <Section title="Parent Properties" icon={<ArrowUp className="h-4 w-4" />}>
               {isEditing ? (
                 <IriList
+                  label="Parent Properties"
                   iris={editParentIris}
                   onRemove={(iri) => { setEditParentIris((p) => p.filter((i) => i !== iri)); requestAnimationFrame(() => triggerSave()); }}
                   onAdd={(iri) => { setEditParentIris((p) => [...p, iri]); requestAnimationFrame(() => triggerSave()); }}
@@ -920,6 +932,7 @@ function PropertyDetailContent({
             <Section title="Inverse Of" icon={<ArrowLeftRight className="h-4 w-4" />}>
               {isEditing ? (
                 <IriList
+                  label="Inverse Of"
                   iris={editInverseOf ? [editInverseOf] : []}
                   onRemove={() => { setEditInverseOf(null); requestAnimationFrame(() => triggerSave()); }}
                   onAdd={(iri) => { setEditInverseOf(iri); requestAnimationFrame(() => triggerSave()); }}
@@ -1160,6 +1173,7 @@ function IriLinks({ iris, onNavigate, resolvedLabels }: { iris: string[]; onNavi
 }
 
 function IriList({
+  label,
   iris,
   onRemove,
   onAdd,
@@ -1172,6 +1186,8 @@ function IriList({
   maxItems,
   resolvedLabels,
 }: {
+  /** The section's heading, which names the controls. */
+  label: string;
   iris: string[];
   onRemove: (iri: string) => void;
   onAdd: (iri: string) => void;
@@ -1187,21 +1203,31 @@ function IriList({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ iri: string; label?: string }[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!query.trim()) { setResults([]); setIsSearching(false); return; }
+    if (!query.trim()) { setResults([]); setIsSearching(false); setSearchFailed(false); return; }
+    let cancelled = false;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
         const { projectOntologyApi } = await import("@/lib/api/client");
         const response = await projectOntologyApi.searchEntities(projectId, query.trim(), accessToken, branch, entityFilter);
+        if (cancelled) return;
         setResults(response.results.filter((r: { iri: string }) => !iris.includes(r.iri)));
-      } catch { setResults([]); } finally { setIsSearching(false); }
+        setSearchFailed(false);
+      } catch { if (!cancelled) { setResults([]); setSearchFailed(true); } } finally { if (!cancelled) setIsSearching(false); }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [query, projectId, accessToken, branch, entityFilter, iris]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, projectId, accessToken, branch, entityFilter, iris, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    containerRef.current?.querySelector("input")?.focus();
+  };
 
   useEffect(() => {
     if (!isFocused) return;
@@ -1221,7 +1247,7 @@ function IriList({
           <button onClick={() => onNavigate?.(iri)} className="flex-1 truncate text-sm text-primary-600 hover:underline dark:text-primary-400" title={iri}>
             {resolvedLabels?.[iri] || getLocalName(iri)}
           </button>
-          <button onClick={() => onRemove(iri)} className="shrink-0 rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400" title="Remove">
+          <button onClick={() => onRemove(iri)} className="shrink-0 rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400" title="Remove" aria-label={`Remove ${resolvedLabels?.[iri] || getLocalName(iri)} from ${label}`}>
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -1234,6 +1260,7 @@ function IriList({
             onChange={(e) => setQuery(e.target.value)}
             onFocus={() => setIsFocused(true)}
             placeholder={placeholder || "Search to add..."}
+            aria-label={`Add to ${label}`}
             className="w-full rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500"
           />
           {isFocused && query.trim() && (
@@ -1254,6 +1281,8 @@ function IriList({
                       </button>
                     ))}
                   </div>
+                ) : searchFailed ? (
+                  <SearchFailure onRetry={retrySearch} />
                 ) : (
                   <p className="py-4 text-center text-sm text-slate-500 dark:text-slate-400">No results found</p>
                 )}

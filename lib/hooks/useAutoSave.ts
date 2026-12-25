@@ -7,6 +7,7 @@ import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { RELATIONSHIP_PROPERTY_IRIS } from "@/lib/ontology/annotationProperties";
 import type { SaveOrigin } from "@/lib/editor/autoSave";
+import { useOpenForm } from "@/lib/editor/openForms";
 
 export type SaveStatus = "idle" | "draft" | "saving" | "saved" | "error";
 
@@ -16,6 +17,8 @@ interface UseAutoSaveOptions {
   branch: string;
   classIri: string | null;
   classDetail: OWLClassDetail | null;
+  /** The form as last loaded, kept with each draft so that a later restore can tell what the author changed. */
+  loadedFormRef?: React.RefObject<object | null>;
   canEdit: boolean;
   onUpdateClass?: (classIri: string, data: ClassUpdatePayload) => Promise<void>;
   onError?: (msg: string) => void;
@@ -54,6 +57,7 @@ export function useAutoSave({
   branch,
   classIri,
   classDetail,
+  loadedFormRef,
   canEdit,
   onUpdateClass,
   onError,
@@ -61,7 +65,7 @@ export function useAutoSave({
   saveMode = "commit",
   onSuggestSave,
 }: UseAutoSaveOptions): UseAutoSaveReturn {
-  const { setDraft, clearDraft, getDraft } = useDraftStore();
+  const { setDraft, clearDraft, getDraft, ownerId } = useDraftStore();
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const onFirstAutoSaveRef = useRef(onFirstAutoSave);
@@ -92,7 +96,7 @@ export function useAutoSave({
     detailScopeRef.current = scopeKey;
   }, [classDetail, scopeKey]);
 
-  // Check for restored draft on class change
+  // Check for restored draft on class change, and once the session says whose drafts these are
   useEffect(() => {
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     setRestoredDraft(null);
@@ -106,7 +110,7 @@ export function useAutoSave({
     if (draft && (!draft.entityType || draft.entityType === "class")) {
       setRestoredDraft(draft as DraftEntry);
     }
-  }, [classIri, branch, projectId, getDraft]);
+  }, [classIri, branch, projectId, getDraft, ownerId]);
 
   const clearRestoredDraft = useCallback(() => {
     setRestoredDraft(null);
@@ -150,6 +154,7 @@ export function useAutoSave({
       parentLabels: state.parentLabels,
       annotations: state.annotations,
       relationships: state.relationships,
+      base: loadedFormRef?.current ?? undefined,
       updatedAt: Date.now(),
     };
     setDraft(key, entry);
@@ -158,7 +163,7 @@ export function useAutoSave({
 
     // Clear any "saved" fade timer
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-  }, [classIri, branch, projectId, canEdit, saveMode, setDraft]);
+  }, [classIri, branch, projectId, canEdit, saveMode, loadedFormRef, setDraft]);
 
   // Flush draft to git (Tier 2: commit on navigate away)
   // Returns true on success, false on error or no-op
@@ -262,6 +267,8 @@ export function useAutoSave({
       if (flushingRef.current === scope) flushingRef.current = null;
     }
   }, [classIri, branch, projectId, canEdit, saveMode, onUpdateClass, onSuggestSave, getDraft, clearDraft]);
+
+  useOpenForm(flushToGit, classIri && branch ? draftKey(projectId, branch, classIri) : null);
 
   // Cleanup timer on unmount
   useEffect(() => {

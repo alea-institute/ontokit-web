@@ -6,6 +6,7 @@ import {
   type PRStatus,
   type PullRequest,
 } from "@/lib/api/pullRequests";
+import { isAccessRefused } from "@/lib/api/client";
 import { PRListItem } from "./PRListItem";
 import { cn } from "@/lib/utils";
 import { GitPullRequest } from "lucide-react";
@@ -35,13 +36,22 @@ export function PRList({
   // while an earlier request is in flight must not let it land last.
   const latestRequest = useRef(0);
 
+  // What the list on screen answers. A refreshed token asks the same thing again,
+  // so that load runs behind the list and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
+
   const loadPRs = useCallback(async () => {
     if (!projectId) return;
     const request = ++latestRequest.current;
     const isLatest = () => request === latestRequest.current;
 
-    setIsLoading(true);
-    setError(null);
+    const asked = JSON.stringify([projectId, !!accessToken, statusFilter, skip]);
+    const isBehind = shownRef.current === asked;
+    if (!isBehind) {
+      shownRef.current = null;
+      setIsLoading(true);
+      setError(null);
+    }
 
     try {
       const status = statusFilter === "all" ? undefined : statusFilter;
@@ -59,10 +69,12 @@ export function PRList({
         setSkip(Math.max(0, Math.ceil(response.total / limit) - 1) * limit);
         return;
       }
+      shownRef.current = asked;
       setPrs(response.items);
       setTotal(response.total);
     } catch (err) {
-      if (!isLatest()) return;
+      if (!isLatest() || (isBehind && !isAccessRefused(err))) return;
+      shownRef.current = null;
       const message =
         err instanceof Error ? err.message : "Failed to load pull requests";
       setError(message);
@@ -90,7 +102,7 @@ export function PRList({
   return (
     <div className={cn("space-y-4", className)}>
       {/* Filters */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div className="flex gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
           {statusTabs.map((tab) => (
             <button
@@ -110,8 +122,8 @@ export function PRList({
           ))}
         </div>
 
-        {/* A failed load leaves the last tab's total behind, so say nothing. */}
-        {!error && (
+        {/* Until this tab's answer arrives, the total is the last tab's or none, so say nothing. */}
+        {!error && !isLoading && (
           <span className="text-sm text-slate-500">
             {total} pull request{total !== 1 ? "s" : ""}
           </span>

@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { EntityTree } from "@/components/editor/shared/EntityTree";
 import { ReviewTreePane } from "@/components/editor/shared/ReviewTreePane";
 import { classTreeNodesToEntityNodes } from "@/lib/ontology/types";
@@ -28,6 +29,9 @@ interface ClassTreeProps {
   addChildLockedReason?: string;
   searchResults?: EntitySearchResult[] | null;
   isSearching?: boolean;
+  /** The search did not finish, so an empty result says nothing. */
+  searchFailed?: boolean;
+  onRetrySearch?: () => void;
   onSearchSelect?: (iri: string) => void;
   searchQuery?: string;
   /** IRIs that have uncommitted drafts — shown with amber dot indicator */
@@ -87,6 +91,8 @@ function OrdinaryClassTree({
   addChildLockedReason,
   searchResults,
   isSearching,
+  searchFailed,
+  onRetrySearch,
   onSearchSelect,
   searchQuery,
   draftIris,
@@ -115,6 +121,8 @@ function OrdinaryClassTree({
           <div className="flex h-20 items-center justify-center">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
           </div>
+        ) : searchFailed && onRetrySearch ? (
+          <SearchFailure onRetry={onRetrySearch} />
         ) : searchResults.length === 0 ? (
           <div className="px-4 py-6 text-center">
             <p className="text-sm text-slate-500 dark:text-slate-400">

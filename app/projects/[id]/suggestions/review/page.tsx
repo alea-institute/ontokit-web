@@ -39,6 +39,7 @@ import {
 } from "@/lib/api/pullRequests";
 import { RejectSuggestionDialog } from "@/components/suggestions/RejectSuggestionDialog";
 import { RequestChangesDialog } from "@/components/suggestions/RequestChangesDialog";
+import { ApiError, getApiErrorMessage } from "@/lib/api/client";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
 import { PatchLines } from "@/components/revision/PatchLines";
 import { cn, formatTimeAgo } from "@/lib/utils";
@@ -98,8 +99,15 @@ function DiffView({ diff }: { diff: PRDiffResponse }) {
                 <ChevronRight className="h-4 w-4 text-slate-400" />
               )}
               <Icon className={cn("h-4 w-4", config.color)} />
-              <span className="flex-1 truncate text-sm font-mono text-slate-900 dark:text-white">
-                {file.path}
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block break-all font-mono text-sm text-slate-900 dark:text-white">
+                  {file.path}
+                </span>
+                {file.change_type === "renamed" && file.old_path && (
+                  <span className="block break-all text-xs text-slate-500 dark:text-slate-400">
+                    renamed from {file.old_path}
+                  </span>
+                )}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 {file.additions > 0 && (
@@ -127,7 +135,20 @@ type DetailTab = "summary" | "files";
 
 const MAX_BULK_SELECTION = 100;
 
+const submitterLabel = (s: SuggestionSessionSummary) =>
+  s.submitter?.name || s.submitter?.email || (s.is_anonymous ? "Anonymous" : "Unknown user");
+
+/** The server refused because the request no longer fits the state of the suggestion. */
+const isStateRefusal = (err: unknown) => err instanceof ApiError && (err.status === 400 || err.status === 409);
+
 export default function SuggestionReviewPage() {
+  const { data: session } = useSession();
+  // A renewed token keeps the reviewer's place; a new session starts over.
+  const reviewer = session?.accessToken ? session.user?.id ?? "signed-in" : "anonymous";
+  return <ReviewQueue key={reviewer} />;
+}
+
+function ReviewQueue() {
   const { data: session, status } = useSession();
   const params = useParams();
   const projectId = params.id as string;
@@ -143,6 +164,10 @@ export default function SuggestionReviewPage() {
   // the queue and never in place of it. `sessionId` puts it in that row's panel.
   const [actionError, setActionError] = useState<{ sessionId?: string; message: string } | null>(null);
 
+  // Someone else (or GitHub) decided the suggestion first. `unsent` hands back
+  // what the reviewer wrote, because its dialog has nothing left to act on.
+  const [decidedNotice, setDecidedNotice] = useState<{ title: string; reason?: string; unsent?: string } | null>(null);
+
   // Triage queue (R9, KTD13): a tier filter on the same list, plus selection
   // state for the bulk actions. Selection is local — nothing about it belongs
   // on the server — and per-item failures are kept alongside it, because a
@@ -152,7 +177,8 @@ export default function SuggestionReviewPage() {
   const [bulkFailures, setBulkFailures] = useState<Record<string, string>>({});
   const [isBulkBusy, setIsBulkBusy] = useState(false);
   const sessionsRequestIdRef = useRef(0);
-
+  // The tab on screen now. A decision can finish after the reviewer has moved to another.
+  const visibleQueueRef = useRef<QueueFilter>("all");
 
   // Detail view
   const [selectedSession, setSelectedSession] = useState<SuggestionSessionSummary | null>(null);
@@ -167,7 +193,8 @@ export default function SuggestionReviewPage() {
   const [requestChangesDialogOpen, setRequestChangesDialogOpen] = useState(false);
   const [actionInProgress, setActionInProgress] = useState(false);
 
-  const fetchSessions = useCallback(async () => {
+  /** Resolves to the fresh queue, or null when it did not load or a newer load replaced it. */
+  const fetchSessions = useCallback(async (): Promise<SuggestionSessionSummary[] | null> => {
     const requestId = ++sessionsRequestIdRef.current;
     if (!session?.accessToken) {
       if (requestId === sessionsRequestIdRef.current) {
@@ -176,7 +203,7 @@ export default function SuggestionReviewPage() {
         setBulkFailures({});
         setIsLoadingSessions(false);
       }
-      return;
+      return null;
     }
     setIsLoadingSessions(true);
     setSessionsError(null);
@@ -186,7 +213,7 @@ export default function SuggestionReviewPage() {
         session.accessToken,
         queueFilter === "all" ? undefined : queueFilter,
       );
-      if (requestId !== sessionsRequestIdRef.current) return;
+      if (requestId !== sessionsRequestIdRef.current) return null;
 
       setSessions(pendingList.items);
       const visibleIds = new Set(pendingList.items.map((item) => item.session_id));
@@ -200,9 +227,11 @@ export default function SuggestionReviewPage() {
         );
         return Object.keys(next).length === Object.keys(previous).length ? previous : next;
       });
+      return pendingList.items;
     } catch (err) {
-      if (requestId !== sessionsRequestIdRef.current) return;
+      if (requestId !== sessionsRequestIdRef.current) return null;
       setSessionsError(err instanceof Error ? err.message : "Failed to load suggestions");
+      return null;
     } finally {
       if (requestId === sessionsRequestIdRef.current) setIsLoadingSessions(false);
     }
@@ -237,12 +266,14 @@ export default function SuggestionReviewPage() {
   const handleQueueChange = useCallback((next: QueueFilter) => {
     if (next === queueFilter) return;
     setQueueFilter(next);
+    visibleQueueRef.current = next;
     // The old queue's rows must not sit under the new queue's tab.
     setSessions([]);
     setIsLoadingSessions(true);
     setSelectedIds(new Set());
     setBulkFailures({});
     setActionError(null);
+    setDecidedNotice(null);
     setSelectedSession(null);
     setDiff(null);
   }, [queueFilter]);
@@ -286,10 +317,54 @@ export default function SuggestionReviewPage() {
     );
   }, []);
 
+  /** Closes the suggestion's panel; one opened since then stays. */
+  const closeSuggestion = useCallback((sessionId: string) => {
+    setSelectedSession((current) => current?.session_id === sessionId ? null : current);
+  }, []);
+
+  /** Reads the queue a decision was made in. Once that tab is left, nothing on screen reloads. */
+  const readDecisionQueue = useCallback(async (queue: QueueFilter): Promise<SuggestionSessionSummary[] | null> => {
+    if (queue === visibleQueueRef.current) {
+      const pending = await fetchSessions();
+      if (pending || queue === visibleQueueRef.current) return pending;
+    }
+    if (!session?.accessToken) return null;
+    try {
+      return (await suggestionsApi.listPending(projectId, session.accessToken, queue === "all" ? undefined : queue)).items;
+    } catch {
+      return null;
+    }
+  }, [fetchSessions, projectId, session?.accessToken]);
+
+  // The row's own panel shows a refusal, unless its tab is no longer on screen.
+  const showRefusal = useCallback((target: SuggestionSessionSummary, queue: QueueFilter, message: string) => {
+    setActionError(queue === visibleQueueRef.current
+      ? { sessionId: target.session_id, message }
+      : { message: `The suggestion from ${submitterLabel(target)} was not changed. ${message}` });
+  }, []);
+
+  // A refusal may mean the suggestion was decided elsewhere. The refreshed queue
+  // settles it: gone means decided, still listed means the refusal stands.
+  const wasAlreadyDecided = useCallback(async (target: SuggestionSessionSummary, queue: QueueFilter, err: unknown, unsent?: string) => {
+    if (!isStateRefusal(err)) return false;
+    const pending = await readDecisionQueue(queue);
+    if (!pending || pending.some((item) => item.session_id === target.session_id)) return false;
+    window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
+    markReviewed([target.session_id]);
+    closeSuggestion(target.session_id);
+    setDecidedNotice({
+      title: `Someone already decided the suggestion from ${submitterLabel(target)}.`,
+      reason: getApiErrorMessage(err, ""),
+      unsent,
+    });
+    return true;
+  }, [readDecisionQueue, markReviewed, closeSuggestion]);
+
   const handleBulkReview = useCallback(
     async (action: BulkReviewAction) => {
       if (!session?.accessToken || selectedIds.size === 0) return;
       setActionError(null);
+      setDecidedNotice(null);
       setBulkFailures({});
       setIsBulkBusy(true);
       try {
@@ -310,7 +385,17 @@ export default function SuggestionReviewPage() {
         window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
         setSelectedSession(null);
         setDiff(null);
-        await fetchSessions();
+        const pending = await fetchSessions();
+        // A failed item that left the queue has no row to carry its reason.
+        const stillPending = new Set(pending?.map((item) => item.session_id));
+        const gone = pending ? result.failed.filter((failure) => !stillPending.has(failure.session_id)).length : 0;
+        if (gone > 0) {
+          setDecidedNotice({
+            title: gone === 1
+              ? "1 suggestion was already decided, so your action did not change it."
+              : `${gone} suggestions were already decided, so your action did not change them.`,
+          });
+        }
       } catch (err) {
         setActionError({
           message: err instanceof Error ? err.message : "Failed to review suggestions",
@@ -328,6 +413,7 @@ export default function SuggestionReviewPage() {
       setDiff(null);
     } else {
       setActionError(null);
+      setDecidedNotice(null);
       setSelectedSession(s);
       setDiff(null);
       setActiveTab("summary");
@@ -336,21 +422,21 @@ export default function SuggestionReviewPage() {
 
   const handleApprove = async () => {
     if (!selectedSession || !session?.accessToken) return;
-    const sessionId = selectedSession.session_id;
+    const target = selectedSession;
+    const queue = queueFilter;
+    const sessionId = target.session_id;
     setActionError(null);
+    setDecidedNotice(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.approve(projectId, sessionId, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
-      setActionError({
-        sessionId,
-        message: err instanceof Error ? err.message : "Failed to approve suggestion",
-      });
+      if (await wasAlreadyDecided(target, queue, err)) return;
+      showRefusal(target, queue, err instanceof Error ? err.message : "Failed to approve suggestion");
     } finally {
       setActionInProgress(false);
     }
@@ -360,16 +446,20 @@ export default function SuggestionReviewPage() {
   // open with the reviewer's words and shows what went wrong.
   const handleReject = async (reason: string) => {
     if (!selectedSession || !session?.accessToken) return;
-    const sessionId = selectedSession.session_id;
+    const target = selectedSession;
+    const queue = queueFilter;
+    const sessionId = target.session_id;
     setActionError(null);
+    setDecidedNotice(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.reject(projectId, sessionId, { reason }, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
+    } catch (err) {
+      if (!(await wasAlreadyDecided(target, queue, err, reason))) throw err;
     } finally {
       setActionInProgress(false);
     }
@@ -377,21 +467,21 @@ export default function SuggestionReviewPage() {
 
   const handleDismiss = async () => {
     if (!selectedSession || !session?.accessToken) return;
-    const sessionId = selectedSession.session_id;
+    const target = selectedSession;
+    const queue = queueFilter;
+    const sessionId = target.session_id;
     setActionError(null);
+    setDecidedNotice(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.dismiss(projectId, sessionId, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
-      setActionError({
-        sessionId,
-        message: err instanceof Error ? err.message : "Failed to dismiss suggestion",
-      });
+      if (await wasAlreadyDecided(target, queue, err)) return;
+      showRefusal(target, queue, err instanceof Error ? err.message : "Failed to dismiss suggestion");
     } finally {
       setActionInProgress(false);
     }
@@ -399,16 +489,20 @@ export default function SuggestionReviewPage() {
 
   const handleRequestChanges = async (feedback: string) => {
     if (!selectedSession || !session?.accessToken) return;
-    const sessionId = selectedSession.session_id;
+    const target = selectedSession;
+    const queue = queueFilter;
+    const sessionId = target.session_id;
     setActionError(null);
+    setDecidedNotice(null);
     setActionInProgress(true);
     try {
       await suggestionsApi.requestChanges(projectId, sessionId, { feedback }, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
+    } catch (err) {
+      if (!(await wasAlreadyDecided(target, queue, err, feedback))) throw err;
     } finally {
       setActionInProgress(false);
     }
@@ -548,6 +642,24 @@ export default function SuggestionReviewPage() {
             </p>
           )}
 
+          {decidedNotice && (
+            <div
+              role="alert"
+              className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-200"
+            >
+              <p className="font-medium">{decidedNotice.title}</p>
+              {decidedNotice.reason && <p className="mt-1 break-words">{decidedNotice.reason}</p>}
+              {decidedNotice.unsent && (
+                <>
+                  <p className="mt-2">Your message was not sent:</p>
+                  <blockquote className="mt-1 whitespace-pre-wrap break-words border-l-2 border-amber-300 pl-3 dark:border-amber-700">
+                    {decidedNotice.unsent}
+                  </blockquote>
+                </>
+              )}
+            </div>
+          )}
+
           {sessionsError && (
             <div
               role="alert"
@@ -612,7 +724,7 @@ export default function SuggestionReviewPage() {
                             (!selectedIds.has(s.session_id) &&
                               selectedIds.size >= MAX_BULK_SELECTION)
                           }
-                          aria-label={`Select suggestion from ${s.submitter?.name || s.submitter?.email || (s.is_anonymous ? "Anonymous" : "Unknown user")}`}
+                          aria-label={`Select suggestion from ${submitterLabel(s)}`}
                           aria-describedby={
                             sessions.length > MAX_BULK_SELECTION
                               ? "bulk-selection-limit"
@@ -629,7 +741,7 @@ export default function SuggestionReviewPage() {
                           <div className="flex-1">
                             <div className="flex items-center gap-2">
                               <span className="text-sm font-medium text-slate-900 dark:text-white">
-                                {s.submitter?.name || s.submitter?.email || (s.is_anonymous ? "Anonymous" : "Unknown user")}
+                                {submitterLabel(s)}
                               </span>
                               <TierBadge tier={s.submitter_tier} />
                               {s.is_anonymous && !s.submitter_tier && (
@@ -750,7 +862,7 @@ export default function SuggestionReviewPage() {
                               </h4>
                               <div className="mt-1 flex items-center gap-2">
                                 <p className="text-sm text-slate-900 dark:text-white">
-                                  {s.submitter?.name || s.submitter?.email || (s.is_anonymous ? "Anonymous" : "Unknown user")}
+                                  {submitterLabel(s)}
                                 </p>
                                 <TierBadge tier={s.submitter_tier} />
                                 {s.is_anonymous && !s.submitter_tier && (
