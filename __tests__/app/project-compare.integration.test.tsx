@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/client";
 import ComparePage from "@/app/projects/[id]/compare/page";
 import type { CompareBackend } from "@/lib/api/compare";
 import { createFixtureBackend, type FixtureBackend } from "@/lib/compare/fixtureBackend";
@@ -61,7 +62,7 @@ async function toResponse(work: () => Promise<unknown>) {
     return json(await work());
   } catch (error) {
     const status = (error as { status?: number }).status ?? 500;
-    return new Response((error as Error).message, { status });
+    return new Response(error instanceof ApiError ? error.rawBody : (error as Error).message, { status });
   }
 }
 
