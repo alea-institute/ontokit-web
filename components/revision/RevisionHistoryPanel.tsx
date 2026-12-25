@@ -1,7 +1,7 @@
 "use client";
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getApiErrorMessage, isAccessRefused } from "@/lib/api/client";
 import { revisionsApi, type RevisionCommit } from "@/lib/api/revisions";
 import { calendarDaysAgo, cn } from "@/lib/utils";
@@ -46,49 +46,46 @@ export function RevisionHistoryPanel({
   const [selectedCommit, setSelectedCommit] = useState<RevisionCommit | null>(null);
   const { defaultBranch } = useBranch();
 
-  // Whose history is on screen. A renewed session asks for the same one again, so
-  // that load runs behind it and replaces it only with an answer.
+  // The history on screen. A renewed token asks for the same history again, so that
+  // load runs behind it and replaces it only with an answer.
   const shownRef = useRef<string | null>(null);
-  const requestRef = useRef(0);
+  const [attempt, setAttempt] = useState(0);
   // "Try again" goes away with the failure, so focus moves to what replaces it.
   const listRef = useRef<HTMLDivElement>(null);
 
-  const loadHistory = useCallback(async () => {
+  useEffect(() => {
+    if (!isOpen) {
+      shownRef.current = null;
+      return;
+    }
     if (!projectId) return;
 
-    const request = ++requestRef.current;
-    const asked = JSON.stringify([projectId, !!accessToken]);
-    const isBehind = shownRef.current === asked;
-    if (!isBehind) {
-      shownRef.current = null;
-      setIsLoading(true);
-      setError(null);
-    }
-
-    try {
-      const response = await revisionsApi.getHistory(projectId, accessToken);
-      if (request !== requestRef.current) return;
-      shownRef.current = asked;
-      setCommits(response.commits);
-      setRefs(response.refs);
-    } catch (err) {
-      if (request !== requestRef.current || (isBehind && !isAccessRefused(err))) return;
-      shownRef.current = null;
-      setError(getApiErrorMessage(err, "Failed to load history"));
-    } finally {
-      if (request === requestRef.current) setIsLoading(false);
-    }
-  }, [projectId, accessToken]);
-
-  useEffect(() => {
-    if (isOpen) {
-      loadHistory();
-    } else {
-      // Opening it again is a request for the current history, not the last one shown.
-      requestRef.current++;
-      shownRef.current = null;
-    }
-  }, [isOpen, loadHistory]);
+    let cancelled = false;
+    const loadHistory = async () => {
+      const asked = JSON.stringify([projectId, !!accessToken]);
+      const isBehind = shownRef.current === asked;
+      if (!isBehind) {
+        shownRef.current = null;
+        setIsLoading(true);
+        setError(null);
+      }
+      try {
+        const response = await revisionsApi.getHistory(projectId, accessToken);
+        if (cancelled) return;
+        shownRef.current = asked;
+        setCommits(response.commits);
+        setRefs(response.refs);
+      } catch (err) {
+        if (cancelled || (isBehind && !isAccessRefused(err))) return;
+        shownRef.current = null;
+        setError(getApiErrorMessage(err, "Failed to load history"));
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+    void loadHistory();
+    return () => { cancelled = true; };
+  }, [isOpen, projectId, accessToken, attempt]);
 
   const handleSelectCommit = (commit: RevisionCommit) => {
     setSelectedHash(commit.hash);
@@ -183,7 +180,7 @@ export function RevisionHistoryPanel({
             ) : error ? (
               <div role="alert" className="px-4 py-8 text-center text-sm text-red-600 dark:text-red-400">
                 <p className="break-words">{error}</p>
-                <Button variant="outline" size="sm" className="mt-3" onClick={() => { listRef.current?.focus(); void loadHistory(); }}>
+                <Button variant="outline" size="sm" className="mt-3" onClick={() => { listRef.current?.focus(); setAttempt((n) => n + 1); }}>
                   Try again
                 </Button>
               </div>
