@@ -110,6 +110,9 @@ export default function EditorPage() {
   // `${type}:${iri}` is consumed at most once per page-instance — if the URL
   // changes mid-session, we apply the new key, but we never re-apply a key.
   const consumedSelectionRef = useRef<string | null>(null);
+  // The class on screen when review moves the editor to its draft. The tree resets with the
+  // branch, so the class is selected again once the draft's tree is in.
+  const carriedSelectionRef = useRef<{ iri: string; branch: string } | null>(null);
   const initialBranch = resumeBranchParam
     || (() => { try { return sessionStorage.getItem(`ontokit:branch:${projectId}`); } catch { return null; } })()
     || undefined;
@@ -158,6 +161,7 @@ export default function EditorPage() {
   const viewer = useProjectViewer({
     projectId,
     accessToken: session?.accessToken,
+    userId: session?.user?.id,
     sessionStatus: status,
     activeBranch,
     proposalBranch: authMode !== "required" && anonymousSuggestion.isActive ? anonymousSuggestion.branch ?? undefined : undefined,
@@ -242,6 +246,18 @@ export default function EditorPage() {
   // most once via consumedSelectionRef — that way an in-page selection change
   // (which doesn't update the URL) isn't undone on the next render.
   useEffect(() => {
+    const carried = carriedSelectionRef.current;
+    if (carried) {
+      if (activeBranch !== carried.branch || isTreeLoading || !nodes.length) return;
+      if (selectedIri === null) {
+        carriedSelectionRef.current = null;
+        void navigateToNode(carried.iri);
+        return;
+      }
+      // Still the old branch's tree, or the reviewer has already moved on.
+      if (selectedIri === carried.iri) return;
+      carriedSelectionRef.current = null;
+    }
     if (!initialSelection || !activeBranch) return;
     const key = `${initialSelection.type}:${initialSelection.iri}`;
     if (consumedSelectionRef.current === key) return;
@@ -1211,11 +1227,13 @@ export default function EditorPage() {
   const [reviewBarHeight, setReviewBarHeight] = useState(0);
   // The review provider writes the URL itself, so this only points the editor at the branch.
   const switchBranchForReview = useCallback((branchName: string) => {
+    // Review's code can load after the tree has opened a link's class; entering keeps that class.
+    carriedSelectionRef.current = selectedIri && branchName === reviewState.head ? { iri: selectedIri, branch: branchName } : null;
     setActiveBranch(branchName);
     resetSourceState();
     // The branch selector follows through `requestedBranch`.
     setReviewBranch(branchName);
-  }, [resetSourceState]);
+  }, [resetSourceState, selectedIri, reviewState.head]);
   const navigateForReview = useCallback((iri: string, type?: string) => {
     entityNavigationRef.current?.(iri, type);
   }, []);
