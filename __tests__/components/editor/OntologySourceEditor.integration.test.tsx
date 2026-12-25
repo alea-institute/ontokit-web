@@ -64,6 +64,20 @@ describe("source editor integration through real TurtleEditor and lint API", () 
     expect(navigate).toHaveBeenCalledExactlyOnceWith(issue.subject_iri);
   });
 
+  it("opens the entity on the clicked line when another has the same problem", async () => {
+    const other = { ...issue, id: "other", subject_iri: "https://example.org/Other" };
+    fetcher.mockResolvedValue(json({ items: [other, issue] }));
+    const navigate = vi.fn();
+    render(<OntologySourceEditor {...props} initialValue={`${content}\nex:Other a <http://www.w3.org/2002/07/owl#Class> .`} onNavigateToClass={navigate} />);
+    await screen.findAllByText(issue.message);
+    await waitFor(() => expect(IndexWorker.instances.at(-1)?.postMessage).toHaveBeenCalledWith(expect.objectContaining({ issues: [expect.objectContaining({ id: "other" }), expect.anything()] })));
+    const worker = IndexWorker.instances.at(-1)!;
+    const message = worker.postMessage.mock.calls.at(-1)![0] as IndexWorkerMessage;
+    act(() => worker.onmessage?.({ data: processMessage(message) } as MessageEvent<IndexWorkerResult>));
+    mountEditor().clickDiagnostic(); // line 2, which defines ex:Thing
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(issue.subject_iri);
+  });
+
   it("orders lint issues by real indexed source lines and navigates the selected issue", async () => {
     vi.stubGlobal("Worker", class {
       onmessage: ((event: MessageEvent<IndexWorkerResult>) => void) | null = null;
