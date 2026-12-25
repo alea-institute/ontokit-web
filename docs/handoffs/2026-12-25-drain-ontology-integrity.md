@@ -9,25 +9,25 @@ lane: "cloud drain"
 
 - **Scope:** Turtle parsing, the class, property, and individual forms, tree moves, and the diff views. Every fix has a test that fails on `dev`.
 - **Open for review:** the pull requests below, all against `dev`. None is merged; nothing is deployed.
-- **Evidence:** each pull request records lint, type-check, and the full Vitest suite on its exact head. A pull request marked pending waits for its full suite to finish.
+- **Evidence:** each pull request records lint, type-check, and the full Vitest suite on its exact head. All thirteen branches merged together also pass lint, types, and the full suite.
 
 ## Pull requests, in suggested merge order
 
 | PR | Fix | Depends on |
 | --- | --- | --- |
-| pending: `claude/drain-1224-branch-switch-form` | Property and individual forms no longer carry one branch's values into another | none |
+| 187 | Property and individual forms no longer carry one branch's values into another | none |
 | 161 | Changed lines whose text starts with `--` or `++` are marked | none |
 | 160 | Hover, Ctrl+Click, and the lint index share one prefix reader | none |
 | 167 | Form saves carry every triple the form does not hold | none |
-| pending: `claude/drain-1224-typed-annotations` | Typed annotation values are shown and edited | 167 |
-| pending: `claude/drain-1224-class-terms` | Class saves keep datatypes, links, and untagged text | pending: `claude/drain-1224-typed-annotations` |
+| 176 | Typed annotation values are shown and edited | 167 |
+| 177 | Class saves keep datatypes, links, and untagged text | 176 |
 | 173 | Escaped names, nested strings, and any-scheme IRIs are read whole | 160, 167 |
-| pending: `claude/drain-1224-stale-form` | An open form keeps changes made elsewhere | none |
-| pending: `claude/drain-1224-undo-parents` | Undoing a class move restores every parent | none |
-| pending: `claude/drain-1224-suggest-again` | A second suggestion on a class keeps the first | pending: `claude/drain-1224-undo-parents` |
+| 186 | An open form keeps changes made elsewhere | none |
+| 178 | Undoing a class move restores every parent | none |
+| 185 | A second suggestion on a class keeps the first | 178 |
 | 168 | Clearing the last value deletes the annotation | none |
-| pending: `claude/drain-1224-proposal-draft` | A failed anonymous proposal keeps its draft | none |
-| pending: `claude/drain-1224-snippet-names` | New entities are written as valid Turtle | none |
+| 174 | A failed anonymous proposal keeps its draft | none |
+| 179 | New entities are written as valid Turtle | none |
 
 ## Constraints
 
