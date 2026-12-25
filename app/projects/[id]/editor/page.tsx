@@ -586,26 +586,27 @@ export default function EditorPage() {
       // Trust gate (R8): the dialog already disables Create, but the confirm
       // path is the one the server would refuse, so it carries the guard too.
       if (trustGate.locked) return;
-      const snippet = generateTurtleSnippet({
+      const snippetFor = (source: string) => generateTurtleSnippet({
         iri: entity.iri,
         label: entity.label,
         entityType: entity.entityType,
         parentIri: entity.parentIri,
-        ontologyPrefix,
-        ontologyNamespace,
+        source,
       });
 
       // The forms read the entity from the source, and the draft marks it as
       // unsaved, so Source offers to save or revert it.
       const addToSource = (content: string, revision: string | null) => {
+        const snippet = snippetFor(content);
         if (canEdit) setSourceDraft({ content: content + snippet, baseContent: content, baseRevision: revision });
         if (content === sourceContent) setSourceContent(content + snippet);
         else setSourceSnapshot(content + snippet, revision!);
       };
 
       if (canEdit && sourceEditorRef.current) {
-        sourceEditorRef.current.insertAtEnd(snippet);
+        sourceEditorRef.current.insertAtEnd(snippetFor(sourceEditorRef.current.getValue()));
       } else if (canEdit && sourceDraft) {
+        const snippet = snippetFor(sourceDraft.content);
         setSourceDraft({ ...sourceDraft, content: sourceDraft.content + snippet });
         // While the draft holds nothing but added entities, the forms read them too.
         if (sourceDraft.content === sourceContent) setSourceContent(sourceContent + snippet);
@@ -640,7 +641,7 @@ export default function EditorPage() {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
       }
     },
-    [canSuggest, trustGate.locked, ontologyPrefix, ontologyNamespace, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
+    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
   );
 
   const generatedEntityAccessToken = session?.accessToken;
