@@ -18,6 +18,14 @@ describe("LabelPreferences", () => {
     ).toBeDefined();
   });
 
+  it("names both menus of a new preference", () => {
+    render(<LabelPreferences preferences={[]} onChange={mockOnChange} />);
+
+    expect(screen.getByRole("group", { name: "Add preference" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "Label property" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "Label language" })).toBeDefined();
+  });
+
   it("shows default message when no preferences are configured", () => {
     render(<LabelPreferences preferences={[]} onChange={mockOnChange} />);
 

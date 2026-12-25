@@ -50,7 +50,8 @@ describe("entity search through real text and semantic clients", () => {
     await search("Person");
     expect(screen.getByText("Person")).toBeDefined();
     await search("broken");
-    expect(screen.getByText("No results found")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe("The search failed, so matches may exist.");
+    expect(screen.queryByText("No results found")).toBeNull();
     expect(screen.queryByText("Person")).toBeNull();
     expect(onSelect).not.toHaveBeenCalled();
     await search("Person again");

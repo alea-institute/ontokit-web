@@ -34,6 +34,7 @@ import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
 import { projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
+import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
 import { generateTurtleSnippet } from "@/lib/ontology/turtleSnippetGenerator";
 import {
@@ -61,6 +62,7 @@ import { KeyboardShortcutDialog } from "@/components/editor/KeyboardShortcutDial
 import { SuggestionSubmitDialog } from "@/components/editor/SuggestionSubmitDialog";
 import { useSuggestionSession } from "@/lib/hooks/useSuggestionSession";
 import { useSuggestionBeacon } from "@/lib/hooks/useSuggestionBeacon";
+import { ResumeFailureBanner } from "@/components/editor/ResumeFailureBanner";
 import { DeleteImpactAnalysis } from "@/components/editor/DeleteImpactAnalysis";
 import { RemoteSyncIndicator } from "@/components/editor/RemoteSyncIndicator";
 import { ShareButton } from "@/components/editor/ShareButton";
@@ -1603,7 +1605,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions`}>
                   <Button variant="ghost" size="sm" className="gap-2 text-amber-700 dark:text-amber-400">
                     <Lightbulb className="h-4 w-4" />
-                    <span className="hidden sm:inline">My Suggestions</span>
+                    <span className="max-sm:sr-only">My Suggestions</span>
                   </Button>
                 </Link>
               )}
@@ -1613,7 +1615,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions/review`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <Eye className="h-4 w-4" />
-                    <span className="hidden sm:inline">Review</span>
+                    <span className="max-sm:sr-only">Review</span>
                     <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
                       {pendingSuggestionCount}
                     </span>
@@ -1668,7 +1670,7 @@ export default function EditorPage() {
                       title="Ontology normalization recommended"
                     >
                       <RefreshCw className="h-4 w-4" />
-                      <span className="hidden sm:inline">Normalize</span>
+                      <span className="max-sm:sr-only">Normalize</span>
                     </Button>
                   </Link>
                 )}
@@ -1681,7 +1683,7 @@ export default function EditorPage() {
                   className="gap-2"
                 >
                   <Activity className="h-4 w-4" />
-                  <span className="hidden sm:inline">Health</span>
+                  <span className="max-sm:sr-only">Health</span>
                   {lintSummary && lintSummary.total_issues > 0 && (
                     <span className={`rounded-full px-1.5 py-0.5 text-xs font-medium ${
                       lintSummary.error_count > 0
@@ -1699,7 +1701,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/pull-requests`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <GitPullRequest className="h-4 w-4" />
-                    <span className="hidden sm:inline">PRs</span>
+                    <span className="max-sm:sr-only">PRs</span>
                     {openPRCount > 0 && (
                       <span className="rounded-full bg-primary-100 px-1.5 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
                         {openPRCount}
@@ -1731,10 +1733,13 @@ export default function EditorPage() {
           </div>
         </div>
 
-        {isResumeReadOnly && suggestionSession.error && (
-          <div role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-            {suggestionSession.error} The editor is read-only. Return to My Suggestions to try again.
-          </div>
+        {isResumeReadOnly && (
+          <ResumeFailureBanner
+            key={resumeSessionParam}
+            error={suggestionSession.error}
+            suggestionsHref={`/projects/${projectId}/suggestions`}
+            onRetry={suggestionSession.retryResume}
+          />
         )}
 
         {/* Review bar — present only in review mode; the panes below give up its height. */}
@@ -1910,7 +1915,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Health Check (available in both modes) */}
           {showHealthCheck && (
-            <div className="w-96 flex-shrink-0">
+            <div className="w-96 flex-shrink-0 max-md:absolute max-md:inset-0 max-md:z-30 max-md:w-full">
               <HealthCheckPanel
                 projectId={projectId}
                 accessToken={session?.accessToken}
@@ -1918,6 +1923,8 @@ export default function EditorPage() {
                 isOpen={showHealthCheck}
                 onClose={() => setShowHealthCheck(false)}
                 onNavigateToClass={(iri, subjectType) => {
+                  // On a phone the panel covers the entity it opens.
+                  if (isSinglePaneViewport()) setShowHealthCheck(false);
                   if (entityNavigationRef.current) {
                     entityNavigationRef.current(iri, subjectType);
                   } else {
