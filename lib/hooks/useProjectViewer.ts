@@ -13,6 +13,8 @@ import { iterateSubjectLines, type IriPosition } from "@/lib/editor/turtleIris";
 export interface UseProjectViewerOptions {
   projectId: string;
   accessToken?: string;
+  /** Who is signed in; the class tree starts over when this changes. */
+  userId?: string;
   sessionStatus: "loading" | "authenticated" | "unauthenticated";
   activeBranch?: string;
   /** Anonymous proposal branch, used only when this project permits proposals. */
@@ -24,6 +26,7 @@ export interface UseProjectViewerOptions {
 export function useProjectViewer({
   projectId,
   accessToken,
+  userId,
   sessionStatus,
   activeBranch,
   proposalBranch,
@@ -121,6 +124,7 @@ export function useProjectViewer({
   const tree = useOntologyTree({
     projectId,
     accessToken,
+    userId,
     branchKey: activeBranch,
   });
 
