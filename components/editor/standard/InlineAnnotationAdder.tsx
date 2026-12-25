@@ -17,6 +17,9 @@ interface InlineAnnotationAdderProps {
   onSaveNeeded?: () => void;
 }
 
+/** Longer than the frame the language picker needs to take focus back. */
+const FOCUS_RETURN_MS = 50;
+
 export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: InlineAnnotationAdderProps) {
   const [selectedProperty, setSelectedProperty] = useState<KnownAnnotationProperty | null>(null);
   const [propertyQuery, setPropertyQuery] = useState("");
@@ -76,6 +79,27 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
     setValue("");
     setLang("en");
     onSaveNeeded?.();
+  };
+
+  const handleCommitRef = useRef(handleCommit);
+  useEffect(() => {
+    handleCommitRef.current = handleCommit;
+  });
+
+  // Commit once focus leaves the value and its language together. A move to the
+  // language picker must not commit, or the author could never choose one.
+  const handleEntryBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    const entry = e.currentTarget;
+    if (entry.contains(e.relatedTarget)) return;
+    if (e.target === valueInputRef.current) {
+      handleCommit();
+      return;
+    }
+    // The picker drops focus while a choice is clicked, then takes it back.
+    setTimeout(() => {
+      const isChoosing = entry.querySelector('[aria-expanded="true"]') !== null;
+      if (entry.isConnected && !isChoosing && !entry.contains(document.activeElement)) handleCommitRef.current();
+    }, FOCUS_RETURN_MS);
   };
 
   const handleValueKeyDown = (e: React.KeyboardEvent) => {
@@ -177,16 +201,13 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
 
       {/* Value + lang + placeholder for delete button */}
       <div className="min-w-0 flex-1">
-        <div className="flex items-start gap-2">
+        <div className="flex items-start gap-2" onBlur={handleEntryBlur}>
           <input
             ref={valueInputRef}
             type="text"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleValueKeyDown}
-            onBlur={() => {
-              if (selectedProperty && value.trim()) handleCommit();
-            }}
             placeholder={selectedProperty ? "Enter value..." : "Select a property first"}
             disabled={!selectedProperty}
             aria-label="Annotation value"

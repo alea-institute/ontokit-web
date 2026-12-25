@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
 import { ANNOTATION_PROPERTIES } from "@/lib/ontology/annotationProperties";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
@@ -72,6 +73,33 @@ describe("inline annotation entry with real language selection and Turtle persis
       { predicate: definitionIri, object: { type: "literal", value: "Saved on blur", lang: "en" } },
     ]);
     expect(screen.getByText("1 saves")).toBeDefined();
+  });
+
+  it.each(["click", "keyboard"])("lets the author choose the language after typing the value (%s)", async how => {
+    render(<><Editor /><button type="button">Elsewhere</button></>); await selectDefinition();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Annotation value"), "Un chien");
+    if (how === "click") {
+      await user.click(screen.getByRole("button", { name: "Language tag: en" }));
+      const search = screen.getByPlaceholderText("Search languages...");
+      await user.type(search, "fr");
+      const option = await screen.findByRole("option", { name: /French\s*Français\s*fr$/ });
+      // A slow click: focus leaves the search box well before the button comes up.
+      await user.pointer({ keys: "[MouseLeft>]", target: option });
+      await new Promise(resolve => setTimeout(resolve, 80));
+      await user.pointer({ keys: "[/MouseLeft]", target: option });
+    } else {
+      await user.tab();
+      await user.keyboard("{Enter}");
+      await user.type(screen.getByPlaceholderText("Search languages..."), "fr{Enter}");
+    }
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Language tag: fr" })));
+    expect(screen.getByText("0 saves")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Elsewhere" }));
+    await screen.findByText("1 saves");
+    expect(triples()?.filter(triple => triple.predicate === definitionIri)).toEqual([
+      { predicate: definitionIri, object: { type: "literal", value: "Un chien", lang: "fr" } },
+    ]);
   });
 
   it("dismisses and reopens filtered properties without saving an annotation", async () => {
