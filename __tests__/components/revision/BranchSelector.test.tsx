@@ -635,6 +635,42 @@ describe("formatSyncTime", () => {
       confirm.mockRestore();
     });
 
+    it("keeps focus in the menu after a delete removes the row that held it", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      const { branches } = mockBranchState;
+      const user = userEvent.setup();
+      const { rerender } = render(<BranchSelector />);
+      mockDeleteBranch.mockImplementationOnce(async () => {
+        mockBranchState = { ...mockBranchState, branches: branches.filter(({ name }) => name !== "feature/test") };
+        rerender(<BranchSelector />);
+      });
+      try {
+        await user.click(trigger());
+        screen.getByRole("button", { name: "Delete branch feature/test" }).focus();
+        await user.keyboard("{Enter}");
+        await waitFor(() => expect(screen.queryByRole("option", { name: /feature\/test/ })).toBeNull());
+        await waitFor(() => expect(screen.getByRole("listbox").contains(document.activeElement)).toBe(true));
+        // Escape still reaches the menu.
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("listbox")).toBeNull();
+        expect(document.activeElement).toBe(trigger());
+      } finally {
+        mockBranchState = { ...mockBranchState, branches };
+        confirm.mockRestore();
+      }
+    });
+
+    it("Escape on the new-branch box's own buttons closes only the box", async () => {
+      const user = userEvent.setup();
+      render(<BranchSelector canCreateBranch />);
+      await user.click(trigger());
+      await user.click(screen.getByRole("button", { name: "Create new branch" }));
+      screen.getByRole("button", { name: "Cancel" }).focus();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("textbox", { name: "New branch name" })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Create new branch" }));
+    });
+
     it("says whether the menu is open, and Escape closes it and returns to the trigger", async () => {
       const user = userEvent.setup();
       render(<BranchSelector canCreateBranch />);

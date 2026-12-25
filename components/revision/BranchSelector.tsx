@@ -80,6 +80,7 @@ export function BranchSelector({
   // The new-branch box replaces the button that opened it; closing it hands focus back.
   const [refocusCreate, setRefocusCreate] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const closeMenu = () => {
     setIsOpen(false);
@@ -170,6 +171,7 @@ export function BranchSelector({
 
   const handleDeleteBranch = async (name: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const deleteButton = e.currentTarget;
 
     if (!confirm(`Are you sure you want to delete branch "${branchDisplayName(name)}"?`)) {
       return;
@@ -178,6 +180,9 @@ export function BranchSelector({
     setError(null);
     try {
       await deleteBranch(name);
+      // The row and its button go away; keep focus in the menu unless it has moved on.
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || focused === deleteButton) listRef.current?.focus();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete branch");
     }
@@ -275,18 +280,21 @@ export function BranchSelector({
 
             {/* Create branch */}
             {canCreateBranch && (isCreating ? (
-              <div className="border-b border-slate-200 p-3 dark:border-slate-700">
+              <div
+                className="border-b border-slate-200 p-3 dark:border-slate-700"
+                onKeyDown={(e) => {
+                  if (e.key !== "Escape") return;
+                  // Leave the menu itself open.
+                  e.stopPropagation();
+                  cancelCreate();
+                }}
+              >
                 <input
                   type="text"
                   value={newBranchName}
                   onChange={(e) => setNewBranchName(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") handleCreateBranch();
-                    if (e.key === "Escape") {
-                      // Leave the menu itself open.
-                      e.stopPropagation();
-                      cancelCreate();
-                    }
                   }}
                   placeholder="feature/my-changes"
                   aria-label="New branch name"
@@ -318,7 +326,7 @@ export function BranchSelector({
             ))}
 
             {/* Branch list */}
-            <div role="listbox" aria-label="Branches" className="max-h-64 overflow-y-auto py-1">
+            <div ref={listRef} tabIndex={-1} role="listbox" aria-label="Branches" className="max-h-64 overflow-y-auto py-1">
               {branches.map((branch) => (
                 <div
                   key={branch.name}
