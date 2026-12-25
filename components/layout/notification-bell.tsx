@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -130,8 +130,7 @@ export function NotificationBell() {
   } = useNotifications();
 
   const { isOpen, setIsOpen, containerRef, triggerRef } = useDismissableMenu();
-  const panelRef = useRef<HTMLDivElement>(null);
-  useKeepOnScreen(panelRef, isOpen);
+  const panelRef = useKeepOnScreen(isOpen);
   const panelId = useId();
   const unreadId = useId();
   const router = useRouter();

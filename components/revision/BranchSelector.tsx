@@ -83,8 +83,7 @@ export function BranchSelector({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const menuRef = useRef<HTMLDivElement>(null);
-  useKeepOnScreen(menuRef, isOpen);
+  const menuRef = useKeepOnScreen(isOpen);
   const [focusRowOnOpen, setFocusRowOnOpen] = useState(false);
 
   /** The current branch's row, or the first row when the list does not name it. */
