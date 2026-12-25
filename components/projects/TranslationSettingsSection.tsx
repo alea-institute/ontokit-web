@@ -13,6 +13,7 @@ import type {
 } from "@/lib/api/translations";
 import { getTranslationErrorMessage, translationsApi } from "@/lib/api/translations";
 import type { ProjectMember } from "@/lib/api/projects";
+import { keepThroughTokenRefresh } from "@/lib/query/tokenRefresh";
 import { useMembers } from "@/lib/hooks/useMembers";
 
 const BCP47_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
@@ -245,6 +246,7 @@ function ReviewerSettings({
   const membersQuery = useMembers(projectId, accessToken);
   const reviewersQuery = useQuery({
     queryKey,
+    placeholderData: keepThroughTokenRefresh(queryKey, accessToken),
     queryFn: () => translationsApi.listReviewers(projectId, accessToken!),
     enabled: !!accessToken,
     retry: false,

@@ -26,7 +26,7 @@ function setup(options: {
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith("/known-models")) return options.registry?.() ?? response(models);
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(new Headers(init?.headers).get("Authorization")).toMatch(/^Bearer (test|refreshed)-token$/);
     if (path.endsWith("/test-connection")) {
       validations.push(new Headers(init?.headers));
       return options.connection?.() ?? response({ success: true });
@@ -45,8 +45,9 @@ function setup(options: {
   vi.stubGlobal("fetch", fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   clients.push(client);
-  render(<QueryClientProvider client={client}><LLMSettingsSection projectId="settings-coverage" accessToken={options.token === null ? undefined : "test-token"} /></QueryClientProvider>);
-  return { updates, validations, fetchMock };
+  const section = (accessToken?: string) => <QueryClientProvider client={client}><LLMSettingsSection projectId="settings-coverage" accessToken={accessToken} /></QueryClientProvider>;
+  const { rerender } = render(section(options.token === null ? undefined : "test-token"));
+  return { updates, validations, fetchMock, change: (next: LLMConfigResponse) => { config = next; }, refresh: () => rerender(section("refreshed-token")) };
 }
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save AI Settings" }));
 const change = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -336,5 +337,38 @@ describe("LLM settings through the real hook, API client, and BYO store", () => 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect((screen.getByLabelText(/Monthly/) as HTMLInputElement).value).toBe("30"));
     expect(updates).toEqual([]);
+  });
+
+  it("keeps edits, and the field they are in, when the session token refreshes", async () => {
+    const { fetchMock, refresh } = setup(); await ready();
+    const budget = screen.getByLabelText(/Monthly/) as HTMLInputElement;
+    fireEvent.change(budget, { target: { value: "75" } }); budget.focus();
+    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/config")).length;
+    const before = reads();
+    refresh();
+    expect(document.activeElement).toBe(budget);
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(budget.isConnected).toBe(true); expect(budget.value).toBe("75");
+  });
+
+  it("shows settings changed elsewhere while the form is untouched", async () => {
+    const { change: changeElsewhere, refresh } = setup(); await ready();
+    changeElsewhere({ ...initialConfig, monthly_budget_usd: 90 });
+    refresh();
+    await waitFor(() => expect((screen.getByLabelText(/Monthly/) as HTMLInputElement).value).toBe("90"));
+  });
+
+  it("keeps edits when the reload after a token refresh fails", async () => {
+    let failed = false;
+    const { refresh, fetchMock } = setup({ load: () => failed ? response({ detail: "Denied" }, 403) : undefined }); await ready();
+    const budget = screen.getByLabelText(/Monthly/) as HTMLInputElement;
+    fireEvent.change(budget, { target: { value: "75" } });
+    failed = true; const before = fetchMock.mock.calls.length;
+    refresh();
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(budget.isConnected).toBe(true); expect(budget.value).toBe("75");
+    expect(screen.queryByText("No AI provider configured")).toBeNull();
   });
 });

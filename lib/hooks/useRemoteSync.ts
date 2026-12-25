@@ -15,6 +15,7 @@ import {
   type SyncEvent,
 } from "@/lib/api/remoteSync";
 import { ApiError } from "@/lib/api/client";
+import { keepThroughTokenRefresh } from "@/lib/query/tokenRefresh";
 
 const JOB_POLL_INTERVAL = 2000; // 2 seconds
 
@@ -76,6 +77,7 @@ export function useRemoteSync({
   // Fetch config via React Query
   const configQuery = useQuery({
     queryKey: remoteSyncQueryKeys.config(projectId, accessToken),
+    placeholderData: keepThroughTokenRefresh(remoteSyncQueryKeys.config(projectId, accessToken), accessToken),
     queryFn: async () => {
       try {
         return await remoteSyncApi.getConfig(projectId, accessToken);
@@ -91,6 +93,7 @@ export function useRemoteSync({
   // Fetch history via React Query (only when config exists and loaded)
   const historyQuery = useQuery({
     queryKey: remoteSyncQueryKeys.history(projectId, accessToken),
+    placeholderData: keepThroughTokenRefresh(remoteSyncQueryKeys.history(projectId, accessToken), accessToken),
     queryFn: async () => {
       const data = await remoteSyncApi.getHistory(projectId, 20, accessToken);
       return data.items;

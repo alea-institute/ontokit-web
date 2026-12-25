@@ -1,11 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { llmApi, type LLMConfigUpdate, type LLMConfigResponse } from "@/lib/api/llm";
+import { keepThroughTokenRefresh } from "@/lib/query/tokenRefresh";
 
 export function useLLMConfig(projectId: string, accessToken?: string) {
   const queryClient = useQueryClient();
 
   const configQuery = useQuery({
     queryKey: ["llm-config", projectId, accessToken ?? null],
+    placeholderData: keepThroughTokenRefresh(["llm-config", projectId, accessToken ?? null], accessToken),
     queryFn: () => llmApi.getConfig(projectId, accessToken!),
     enabled: !!accessToken && !!projectId,
     staleTime: 5 * 60_000, // 5 min — config changes rarely

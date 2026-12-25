@@ -270,6 +270,8 @@ export default function ProjectSettingsPage() {
   const [githubOutputPath, setGithubOutputPath] = useState<string | null>(null);
 
   const isAuthenticated = status === "authenticated";
+  // A refreshed token keeps these sections; another account starts them over.
+  const accountId = session?.user?.id;
   const isLoading = isProjectLoading || status === "loading";
 
   const { canManage } = derivePermissions(project, session?.accessToken);
@@ -356,13 +358,6 @@ export default function ProjectSettingsPage() {
       }
     }
   }, [isLoading]);
-
-  // Remote sync hook
-  const remoteSync = useRemoteSync({
-    projectId,
-    accessToken: session?.accessToken,
-    enabled: canManage ?? false,
-  });
 
   const handleUpdateProject = async (data: { name: string; description?: string; is_public: boolean }) => {
     if (!session?.accessToken || !project) return;
@@ -2109,8 +2104,9 @@ export default function ProjectSettingsPage() {
           {/* Sync from Remote - only for owners/admins */}
           {canManage && (
             <RemoteSyncSection
+              key={`sync-${accountId}`}
               projectId={projectId}
-              remoteSync={remoteSync}
+              accessToken={session?.accessToken}
               githubIntegration={githubIntegration}
             />
           )}
@@ -2144,6 +2140,7 @@ export default function ProjectSettingsPage() {
                 </span>
               </div>
               <LLMSettingsSection
+                key={`llm-${accountId}`}
                 projectId={projectId}
                 accessToken={session?.accessToken}
               />
@@ -2154,12 +2151,14 @@ export default function ProjectSettingsPage() {
                 </h3>
               </div>
               <TranslationSettingsSection
+                key={`translations-${accountId}`}
                 projectId={projectId}
                 accessToken={session?.accessToken}
                 canManage={!!canManage}
               />
               <hr className="my-6 border-slate-200 dark:border-slate-700" />
               <LLMUsageSection
+                key={`usage-${accountId}`}
                 projectId={projectId}
                 accessToken={session?.accessToken}
               />
@@ -2651,11 +2650,11 @@ function formatTimeUntil(dateStr: string): string {
 
 function RemoteSyncSection({
   projectId,
-  remoteSync,
+  accessToken,
   githubIntegration,
 }: {
   projectId: string;
-  remoteSync: ReturnType<typeof useRemoteSync>;
+  accessToken?: string;
   githubIntegration: GitHubIntegration | null;
 }) {
   const {
@@ -2667,7 +2666,7 @@ function RemoteSyncSection({
     triggerCheck,
     saveConfig,
     deleteConfig,
-  } = remoteSync;
+  } = useRemoteSync({ projectId, accessToken });
 
   const [isEditing, setIsEditing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -2692,8 +2691,10 @@ function RemoteSyncSection({
      (!config && !isEditing))
   );
 
-  // Populate form from existing config, or autofill from GitHub integration
+  // Populate form from existing config, or autofill from GitHub integration.
+  // An open form keeps what was typed; closing it brings the saved values back.
   useEffect(() => {
+    if (isEditing) return;
     if (config) {
       setEnabled(config.enabled);
       setRepoOwner(config.repo_owner);
@@ -2712,7 +2713,7 @@ function RemoteSyncSection({
         setFilePath(githubIntegration.ontology_file_path);
       }
     }
-  }, [config, githubIntegration]);
+  }, [config, githubIntegration, isEditing]);
 
   const handleSave = async () => {
     setFormError(null);

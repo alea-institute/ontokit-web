@@ -133,9 +133,22 @@ export function LLMSettingsSection({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const listboxRef = useRef<HTMLUListElement>(null);
 
-  // Sync form state from loaded config
+  // Fill the form from the loaded config. A later load replaces only an untouched form.
+  const baseline = useRef<{ projectId: string; form: string } | null>(null);
   useEffect(() => {
+    const previous = baseline.current;
+    const untouched = previous?.projectId !== projectId ||
+      previous.form === JSON.stringify([provider, model, modelTier, baseUrl, monthlyBudget, dailyCap]);
     if (config) {
+      baseline.current = {
+        projectId,
+        form: JSON.stringify([
+          config.provider, config.model ?? "", config.model_tier, config.base_url ?? "",
+          String(config.monthly_budget_usd ?? ""), String(config.daily_cap_usd ?? ""),
+        ]),
+      };
+    }
+    if (config && untouched) {
       setProvider(config.provider);
       setModel(config.model ?? "");
       setCustomModelOverride(null);
@@ -336,18 +349,24 @@ export function LLMSettingsSection({
     }
   };
 
-  // A 404 means nothing is configured yet. After any other failure the saved
-  // settings are unknown, and saving a blank form would replace them.
-  const isUnknown = !config && !!loadError && !(loadError instanceof ApiError && loadError.status === 404);
-  if (isLoading || isUnknown) {
+  // The last answer about this project. A 404 means nothing is configured yet. After
+  // any other failure the saved settings are unknown, and saving a blank form would
+  // replace them. A later reload that fails leaves the form, and its edits, in place.
+  const [answer, setAnswer] = useState<{ projectId: string; configured: boolean } | null>(null);
+  const isMissing = loadError instanceof ApiError && loadError.status === 404;
+  if ((config || isMissing) && (answer?.projectId !== projectId || answer.configured !== !!config)) {
+    setAnswer({ projectId, configured: !!config });
+  }
+
+  if (answer?.projectId !== projectId && (isLoading || loadError)) {
     return (
-      <Loaded query={{ data: undefined, error: isUnknown ? loadError : null, isFetching, refetch }} message="Could not load the AI settings.">
+      <Loaded query={{ data: undefined, error: loadError, isFetching, refetch }} message="Could not load the AI settings.">
         {null}
       </Loaded>
     );
   }
 
-  const isNoConfig = !config;
+  const isNoConfig = !answer?.configured;
 
   return (
     <div className="space-y-4">
