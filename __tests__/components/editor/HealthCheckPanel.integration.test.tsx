@@ -34,8 +34,8 @@ beforeEach(() => {
     if (url.pathname.endsWith("/lint/issues")) return response({ items: [issue] });
     if (url.pathname.endsWith("/lint/config")) return response({ lint_level: 999, effective_rules: ["missing-label"] });
     if (url.pathname.endsWith("/lint/levels")) return response({ levels: [] });
-    if (url.pathname.endsWith("/quality/issues")) return response({ issues: [] });
-    if (url.pathname.endsWith("/quality/duplicates/latest")) return response({ clusters: [] });
+    if (url.pathname.endsWith("/quality/issues")) return response({ issues: [], checked_at: "2026-10-20T12:00:00Z" });
+    if (url.pathname.endsWith("/quality/duplicates/latest")) return response({ clusters: [], checked_at: "2026-10-20T12:00:00Z" });
     return response({ job_id: "job-1" });
   });
   vi.stubGlobal("fetch", request);
@@ -226,8 +226,8 @@ describe("health panel real API and socket integration", () => {
   });
 
   it.each([
-    { tab: "Consistency", kind: "consistency", idle: "Run Check", job: "/quality/jobs/job-1", result: { issues: [] }, clear: "No consistency issues" },
-    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates", job: "/quality/duplicates/jobs/job-1", result: { clusters: [] }, clear: "No duplicates detected" },
+    { tab: "Consistency", kind: "consistency", idle: "Run Check", job: "/quality/jobs/job-1", result: { issues: [], checked_at: "2026-10-20T12:00:00Z" }, clear: "No consistency issues" },
+    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates", job: "/quality/duplicates/jobs/job-1", result: { clusters: [], checked_at: "2026-10-20T12:00:00Z" }, clear: "No duplicates detected" },
   ])("does not disown this panel's $kind check after polling has shown its result", async ({ tab, kind, idle, job, result, clear }) => {
     route = url => url.pathname.endsWith(job) ? response(result) : undefined;
     render(<HealthCheckPanel {...props} />);

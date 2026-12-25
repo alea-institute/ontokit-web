@@ -77,6 +77,8 @@ type ResultState = "unknown" | "never-checked" | "loaded";
 
 /** A 404 means no check has run yet, which is not a failure. */
 const neverChecked = (err: unknown) => err instanceof ApiError && err.status === 404;
+/** A stored answer with no findings and no check time is the server's blank, not a clean result. */
+const hasRun = (result: { checked_at?: string | null }, found: unknown[]) => found.length > 0 || !!result.checked_at;
 
 /** Longer than this panel polls for its own checks. */
 const UNREPORTED_CHECK_MS = 120_000;
@@ -164,14 +166,14 @@ export function HealthCheckPanel({
     return () => { scopeRef.current = scope + 1; };
   }, [projectId, branch, accessToken, isOpen]);
 
-  const showConsistencyResult = useCallback((found: ConsistencyIssue[]) => {
+  const showConsistencyResult = useCallback((found: ConsistencyIssue[], ran = true) => {
     setConsistencyIssues(found);
-    setConsistencyResult("loaded");
+    setConsistencyResult(ran ? "loaded" : "never-checked");
     setConsistencyLoadError(null);
   }, []);
-  const showDuplicatesResult = useCallback((found: DuplicateCluster[]) => {
+  const showDuplicatesResult = useCallback((found: DuplicateCluster[], ran = true) => {
     setDuplicateClusters(found);
-    setDuplicatesResult("loaded");
+    setDuplicatesResult(ran ? "loaded" : "never-checked");
     setDuplicatesLoadError(null);
   }, []);
 
@@ -495,7 +497,7 @@ export function HealthCheckPanel({
         if (cancelled) return;
         setIsLoadingCachedConsistency(true);
         qualityApi.getConsistencyIssues(projectId, accessToken, branch)
-          .then((r) => { if (!cancelled && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues); })
+          .then((r) => { if (!cancelled && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues, hasRun(r, r.issues)); })
           .catch((err) => {
             console.error("Failed to load cached consistency issues", { projectId, err });
             if (cancelled || consistencyRequest !== consistencyRequestRef.current) return;
@@ -512,7 +514,7 @@ export function HealthCheckPanel({
         if (cancelled) return;
         setIsLoadingCachedDuplicates(true);
         qualityApi.getLatestDuplicates(projectId, accessToken, branch)
-          .then((r) => { if (!cancelled && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters); })
+          .then((r) => { if (!cancelled && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters, hasRun(r, r.clusters)); })
           .catch((err) => {
             console.error("Failed to load cached duplicates", { projectId, err });
             if (cancelled || duplicatesRequest !== duplicatesRequestRef.current) return;
@@ -618,10 +620,10 @@ export function HealthCheckPanel({
           const consistencyRequest = consistencyRequestRef.current;
           const duplicatesRequest = duplicatesRequestRef.current;
           qualityApi.getConsistencyIssues(projectId, accessToken, branch)
-            .then(r => { if (isActive && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues); })
+            .then(r => { if (isActive && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues, hasRun(r, r.issues)); })
             .catch((err) => { if (isActive && consistencyRequest === consistencyRequestRef.current && !neverChecked(err)) setConsistencyLoadError("Failed to recover consistency results"); });
           qualityApi.getLatestDuplicates(projectId, accessToken, branch)
-            .then(r => { if (isActive && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters); })
+            .then(r => { if (isActive && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters, hasRun(r, r.clusters)); })
             .catch((err) => { if (isActive && duplicatesRequest === duplicatesRequestRef.current && !neverChecked(err)) setDuplicatesLoadError("Failed to recover duplicate results"); });
         }
         opened = true;
