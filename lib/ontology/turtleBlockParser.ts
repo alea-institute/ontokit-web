@@ -8,6 +8,7 @@
 import {
   parseDeclarations,
   findBlock,
+  type ParsedDeclarations,
   type PrefixMap,
 } from "@/lib/ontology/turtleUtils";
 
@@ -260,7 +261,35 @@ function tokenizeBlock(text: string): string[] {
   return tokens;
 }
 
+/** Read one object token as an IRI, literal or boolean. */
+function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): ParsedObject {
+  if (tok === "true" || tok === "false") return { type: "boolean", value: tok === "true" };
+  if (tok.startsWith('"') || tok.startsWith("'")) {
+    const literal = parseLiteral(tok);
+    return literal.type === "literal" && literal.datatype
+      ? { ...literal, datatype: resolveIri(literal.datatype, prefixes, base) }
+      : literal;
+  }
+  // Blank nodes and collections surface as their own text (see isStructuralObjectText).
+  if (tok.startsWith("[") || tok.startsWith("(")) return { type: "iri", value: tok };
+  if (tok.startsWith("<") || tok.includes(":")) return { type: "iri", value: resolveIri(tok, prefixes, base) };
+  const numericType = /^[+-]?[0-9]+$/.test(tok) ? "integer"
+    : /^[+-]?[0-9]*\.[0-9]+$/.test(tok) ? "decimal"
+    : /^[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)[eE][+-]?[0-9]+$/.test(tok) ? "double" : null;
+  return numericType
+    ? { type: "literal", value: tok, datatype: `http://www.w3.org/2001/XMLSchema#${numericType}` }
+    : { type: "literal", value: tok };
+}
+
 // ── Public API ────────────────────────────────────────────────────────
+
+/** The full IRI a Turtle term stands for. */
+export { resolveIri as resolveTerm };
+
+/** Parse the text of a single object, ignoring comments around it. */
+export function parseObjectTerm(text: string, prefixes: PrefixMap, base?: string): ParsedObject {
+  return parseObjectToken(tokenizeBlock(text)[0] ?? "", prefixes, base);
+}
 
 /**
  * Parse all predicate-object pairs from a subject block in Turtle source.
@@ -279,8 +308,11 @@ export function parseBlockTriples(
 
   // Extract block text (everything from subject line to terminal .)
   const blockLines = lines.slice(block.startLine, block.endLine + 1);
-  const blockText = blockLines.join("\n");
+  return parseBlockText(blockLines.join("\n"), { prefixes, base });
+}
 
+/** Parse the triples of one subject block, given the document's declarations. */
+export function parseBlockText(blockText: string, { prefixes, base }: ParsedDeclarations): ParsedTriple[] | null {
   // Remove the subject token(s) — find the first predicate position
   // The subject is the first token, so skip past it
   const tokens = tokenizeBlock(blockText);
@@ -322,29 +354,7 @@ export function parseBlockTriples(
       }
       expectPredicate = false;
     } else if (currentPredicate) {
-      // This token is an object
-      let obj: ParsedObject;
-
-      if (tok === "true" || tok === "false") {
-        obj = { type: "boolean", value: tok === "true" };
-      } else if (tok.startsWith('"') || tok.startsWith("'")) {
-        obj = parseLiteral(tok);
-        // Resolve datatype IRI if present
-        if (obj.type === "literal" && obj.datatype) {
-          obj = { ...obj, datatype: resolveIri(obj.datatype, prefixes, base) };
-        }
-      } else if (tok.startsWith("<") || tok.includes(":")) {
-        obj = { type: "iri", value: resolveIri(tok, prefixes, base) };
-      } else {
-        const numericType = /^[+-]?[0-9]+$/.test(tok) ? "integer"
-          : /^[+-]?[0-9]*\.[0-9]+$/.test(tok) ? "decimal"
-          : /^[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)[eE][+-]?[0-9]+$/.test(tok) ? "double" : null;
-        obj = numericType
-          ? { type: "literal", value: tok, datatype: `http://www.w3.org/2001/XMLSchema#${numericType}` }
-          : { type: "literal", value: tok };
-      }
-
-      triples.push({ predicate: currentPredicate, object: obj });
+      triples.push({ predicate: currentPredicate, object: parseObjectToken(tok, prefixes, base) });
     }
   }
 
