@@ -206,9 +206,23 @@ describe("NotificationBell through notification API", () => {
     fetchMock.mockResolvedValueOnce(response({ detail: "Unavailable" }, status)).mockResolvedValueOnce(listing(item()));
     render(<NotificationBell />);
     fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Review update")).toBeDefined();
+    const again = await screen.findByRole("button", { name: "Try again" });
+    again.focus();
+    fireEvent.click(again);
+    const row = (await screen.findByText("Review update")).closest("button");
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("returns focus to the bell when the second try finds nothing", async () => {
+    fetchMock.mockResolvedValueOnce(response({ detail: "Unavailable" }, 403)).mockResolvedValueOnce(response({ items: [], total: 0, unread_count: 0 }));
+    render(<NotificationBell />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const again = await screen.findByRole("button", { name: "Try again" });
+    again.focus();
+    fireEvent.click(again);
+    await screen.findByText("No notifications");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Notifications" }));
   });
 
   it("keeps the list when a later refresh fails", async () => {

@@ -176,6 +176,20 @@ export function NotificationBell() {
     if (row && (!focused || focused === document.body || listRef.current?.contains(focused))) row.focus();
   }, [isLoadingOlder]);
 
+  // "Try again" goes away with the failure, so focus continues at the first row, or at the bell.
+  const isRetryRef = useRef(false);
+  const handleRetry = () => {
+    if (isLoading) return;
+    isRetryRef.current = true;
+    refetch();
+  };
+  useEffect(() => {
+    if (loadState !== "loaded" || !isRetryRef.current) return;
+    isRetryRef.current = false;
+    if (!listRef.current || (document.activeElement && document.activeElement !== document.body)) return;
+    (listRef.current.querySelector<HTMLElement>("[data-notification]") ?? triggerRef.current)?.focus();
+  }, [loadState, triggerRef]);
+
   return (
     <div className="relative" ref={containerRef}>
       <button
@@ -233,7 +247,7 @@ export function NotificationBell() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => { if (!isLoading) refetch(); }}
+                  onClick={handleRetry}
                   aria-disabled={isLoading}
                   className="mt-2 px-3 py-2 text-sm font-medium text-primary-600 hover:underline dark:text-primary-400"
                 >
