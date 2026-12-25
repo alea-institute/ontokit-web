@@ -34,6 +34,7 @@ import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
 import { projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
+import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
 import { generateTurtleSnippet } from "@/lib/ontology/turtleSnippetGenerator";
 import {
@@ -1882,7 +1883,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Health Check (available in both modes) */}
           {showHealthCheck && (
-            <div className="w-96 flex-shrink-0">
+            <div className="w-96 flex-shrink-0 max-md:absolute max-md:inset-0 max-md:z-30 max-md:w-full">
               <HealthCheckPanel
                 projectId={projectId}
                 accessToken={session?.accessToken}
@@ -1890,6 +1891,8 @@ export default function EditorPage() {
                 isOpen={showHealthCheck}
                 onClose={() => setShowHealthCheck(false)}
                 onNavigateToClass={(iri, subjectType) => {
+                  // On a phone the panel covers the entity it opens.
+                  if (isSinglePaneViewport()) setShowHealthCheck(false);
                   if (entityNavigationRef.current) {
                     entityNavigationRef.current(iri, subjectType);
                   } else {
