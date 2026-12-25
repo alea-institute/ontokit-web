@@ -44,6 +44,7 @@ function setupHook(overrides: Partial<ReturnType<typeof useNotifications>> = {})
     notifications: [],
     unreadCount: 0,
     isLoading: false,
+    loadState: "loaded",
     hasOlder: false,
     isLoadingOlder: false,
     olderFailed: false,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -124,12 +124,15 @@ export function NotificationBell() {
   const {
     notifications,
     unreadCount,
+    isLoading,
+    loadState,
     hasOlder,
     isLoadingOlder,
     olderFailed,
     loadOlder,
     markAsRead,
     markAllAsRead,
+    refetch,
   } = useNotifications();
 
   const { isOpen, setIsOpen, containerRef, triggerRef } = useDismissableMenu();
@@ -143,6 +146,13 @@ export function NotificationBell() {
       await markAsRead(id);
     }
     router.push(url);
+  };
+
+  const [markAllState, setMarkAllState] = useState<"idle" | "busy" | "failed">("idle");
+  const handleMarkAll = async () => {
+    if (markAllState === "busy") return;
+    setMarkAllState("busy");
+    setMarkAllState((await markAllAsRead()) === false ? "failed" : "idle");
   };
 
   // Show nothing if no notifications hook data is available
@@ -196,17 +206,41 @@ export function NotificationBell() {
             </p>
             {unreadCount > 0 && (
               <button
-                onClick={() => markAllAsRead()}
+                onClick={() => void handleMarkAll()}
+                aria-disabled={markAllState === "busy"}
                 className="text-xs text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
               >
-                Mark all as read
+                {markAllState === "busy" ? "Marking…" : "Mark all as read"}
               </button>
             )}
           </div>
+          {markAllState === "failed" && unreadCount > 0 && (
+            <p role="alert" className="px-4 pt-3 text-sm text-red-600 dark:text-red-400">
+              Could not mark them as read. Try again.
+            </p>
+          )}
 
           {/* List */}
           <div ref={listRef} className="max-h-80 overflow-y-auto">
-            {totalCount === 0 ? (
+            {totalCount === 0 && loadState === "loading" ? (
+              <p role="status" className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                Loading notifications…
+              </p>
+            ) : totalCount === 0 && loadState === "failed" ? (
+              <div className="px-4 py-6 text-center">
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  Could not load notifications.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { if (!isLoading) refetch(); }}
+                  aria-disabled={isLoading}
+                  className="mt-2 px-3 py-2 text-sm font-medium text-primary-600 hover:underline dark:text-primary-400"
+                >
+                  {isLoading ? "Loading…" : "Try again"}
+                </button>
+              </div>
+            ) : totalCount === 0 ? (
               <p className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 No notifications
               </p>
