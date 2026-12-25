@@ -109,26 +109,30 @@ describe('user settings through real cards, preferences store, and HTTP client',
   });
 
   describe('after the session token refreshes', () => {
-    /** The first load waits for the test; the refreshed token's load succeeds. */
-    function mountWithRefresh() {
+    /** The first load waits for the test; the refreshed token's load succeeds, or waits too with `holdRefresh`. */
+    function mountWithRefresh({ holdRefresh = false, user = session.user }: { holdRefresh?: boolean; user?: Session['user'] } = {}) {
       let answerFirst: (response: Response) => void = () => {};
+      let answerRefresh: (response: Response) => void = () => {};
+      const refreshedLoad = new Promise<Response>(resolve => { answerRefresh = resolve; });
       const firstLoad = new Promise<Response>(resolve => { answerFirst = resolve; });
       const tokens: Array<string | null> = [];
       vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith('/api/auth/session')) return jsonResponse({ ...session, accessToken: 'refreshed-token' });
+        if (url.endsWith('/api/auth/session')) return jsonResponse({ ...session, user, accessToken: 'refreshed-token' });
         if (url.includes('/pr-party/me')) return jsonResponse({ is_reviewer: false });
         if (url.includes('/notifications')) return jsonResponse({ items: [], unread_count: 0 });
         if (url.endsWith('/commit-identity')) {
+          if (init?.method === 'PATCH') return jsonResponse({ ...initialIdentity, ...JSON.parse(String(init.body)) });
           const token = new Headers(init?.headers).get('Authorization');
           tokens.push(token);
-          return token === 'Bearer fixture-token' ? firstLoad : jsonResponse(initialIdentity);
+          if (token === 'Bearer fixture-token') return firstLoad;
+          return holdRefresh ? refreshedLoad : jsonResponse(initialIdentity);
         }
         throw new Error(`Unexpected request: ${url}`);
       }));
       const { wrapper: QueryWrapper } = llmHookHarness();
       render(<SessionProvider session={session}><QueryWrapper><UserSettingsPage /></QueryWrapper></SessionProvider>);
-      return { tokens, answerFirst, refresh: () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); }) };
+      return { tokens, answerFirst, answerRefresh, refresh: () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); }) };
     }
 
     it('drops the load error once the credit settings load', async () => {
@@ -149,6 +153,54 @@ describe('user settings through real cards, preferences store, and HTTP client',
       await act(async () => answerFirst(new Response('Unavailable', { status: 403 })));
       expect(screen.queryByRole('alert')).toBeNull();
       expect(screen.getByText('Fixture Contributor')).toBeDefined();
+    });
+
+    it('keeps the page, its focus, and the credit settings while the new token reloads them', async () => {
+      const { tokens, answerFirst, answerRefresh, refresh } = mountWithRefresh({ holdRefresh: true });
+      await act(async () => answerFirst(jsonResponse(initialIdentity)));
+      await screen.findByText('Fixture Contributor');
+      const toggle = main().getByRole('switch', { name: 'Prefer Edit Mode' });
+      toggle.focus();
+      await refresh();
+      await waitFor(() => expect(tokens).toHaveLength(2));
+      expect(toggle.isConnected).toBe(true);
+      expect(document.activeElement).toBe(toggle);
+      expect(screen.getByText('Fixture Contributor')).toBeDefined();
+      await act(async () => answerRefresh(jsonResponse({ ...initialIdentity, display_name: 'Renamed Contributor' })));
+      expect(await screen.findByText('Renamed Contributor')).toBeDefined();
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it('keeps the credit settings when the reload fails', async () => {
+      const { answerFirst, answerRefresh, refresh } = mountWithRefresh({ holdRefresh: true });
+      await act(async () => answerFirst(jsonResponse(initialIdentity)));
+      await screen.findByText('Fixture Contributor');
+      await refresh();
+      await act(async () => answerRefresh(new Response('Unavailable', { status: 403 })));
+      expect(screen.getByText('Fixture Contributor')).toBeDefined();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('keeps a choice saved while the reload was on its way', async () => {
+      const { tokens, answerFirst, answerRefresh, refresh } = mountWithRefresh({ holdRefresh: true });
+      await act(async () => answerFirst(jsonResponse(initialIdentity)));
+      await screen.findByText('Fixture Contributor');
+      await refresh();
+      await waitFor(() => expect(tokens).toHaveLength(2));
+      fireEvent.click(creditToggle());
+      await screen.findByText('Credit settings updated');
+      await act(async () => answerRefresh(jsonResponse(initialIdentity)));
+      expect(creditToggle().checked).toBe(true);
+    });
+
+    it('does not show one account the credit settings of another', async () => {
+      const { answerFirst, answerRefresh, refresh } = mountWithRefresh({ holdRefresh: true, user: { name: 'Second User', email: 'second@example.invalid' } });
+      await act(async () => answerFirst(jsonResponse(initialIdentity)));
+      await screen.findByText('Fixture Contributor');
+      await refresh();
+      expect(screen.queryByText('Fixture Contributor')).toBeNull();
+      await act(async () => answerRefresh(jsonResponse({ ...initialIdentity, display_name: 'Second Contributor' })));
+      expect(await screen.findByText('Second Contributor')).toBeDefined();
     });
   });
 
