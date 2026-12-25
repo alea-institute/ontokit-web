@@ -51,6 +51,11 @@ export interface TurtleIndividualUpdateData {
   differentFromIris: string[];
   objectPropertyAssertions: PropertyAssertion[];
   dataPropertyAssertions: PropertyAssertion[];
+  /**
+   * Blank nodes, collections, and blank values the author took off the form.
+   * The writer cannot spell these, so it keeps each one not named here.
+   */
+  removedAssertions?: PropertyAssertion[];
   annotations?: AnnotationUpdate[];
   deprecated?: boolean;
   seeAlsoIris?: string[];
@@ -176,6 +181,31 @@ const IRI_FIELDS: Record<string, keyof TurtleIndividualUpdateData> = {
   [IS_DEFINED_BY_IRI]: "isDefinedByIris",
 };
 
+function assertionKey({ propertyIri, targetIri, value, lang, datatype }: PropertyAssertion): string {
+  return JSON.stringify([propertyIri, targetIri ?? null, value ?? null, lang ?? null, datatype ?? null]);
+}
+
+/** Whether the writer leaves this assertion to the existing text. */
+function isCarried({ targetIri, value }: PropertyAssertion): boolean {
+  return targetIri !== undefined ? isStructuralObject(targetIri) : !value?.trim();
+}
+
+/**
+ * The carried assertions of `shown` that the author took off the form.
+ *
+ * A draft may quote a blank node as an older revision wrote it. Such a row
+ * matches nothing here, so its property reports no removals.
+ */
+export function findRemovedAssertions(shown: PropertyAssertion[], listed: PropertyAssertion[]): PropertyAssertion[] {
+  const shownKeys = new Set(shown.map(assertionKey));
+  const listedKeys = new Set(listed.map(assertionKey));
+  const outdated = new Set(listed
+    .filter((row) => isCarried(row) && !shownKeys.has(assertionKey(row)))
+    .map(({ propertyIri }) => propertyIri));
+  return shown.filter((row) =>
+    isCarried(row) && !listedKeys.has(assertionKey(row)) && !outdated.has(row.propertyIri));
+}
+
 /**
  * Which existing triples the form speaks for, and so may change or remove.
  *
@@ -191,9 +221,13 @@ function heldByForm(data: TurtleIndividualUpdateData, detail: ParsedIndividualDe
   const annotated = new Set(data.annotations?.map(({ property_iri }) => property_iri).filter((iri) => !locked.has(iri)));
   const dataProperties = new Set(detail?.dataPropertyAssertions.map(({ propertyIri }) => propertyIri));
 
+  const removed = new Set(data.removedAssertions?.map(assertionKey));
+
   return (predicate: string, object: ParsedObject): boolean => {
-    // The writer skips a blank value, so it has to be carried.
-    if (object.type === "literal" && !object.value.trim()) return false;
+    // The writer skips a blank value, so it stays until the author removes it.
+    if (object.type === "literal" && !object.value.trim()) {
+      return removed.has(assertionKey({ ...object, propertyIri: predicate }));
+    }
     switch (predicate) {
       case LABEL_IRI:
       case COMMENT_IRI:
@@ -203,7 +237,9 @@ function heldByForm(data: TurtleIndividualUpdateData, detail: ParsedIndividualDe
         return data.deprecated !== undefined && (isTrue(object) || data.deprecated);
     }
     if (predicate in IRI_FIELDS) return holdsIri(data[IRI_FIELDS[predicate]] as string[] | undefined, object);
-    if (object.type === "iri") return isNamedIri(object);
+    if (object.type === "iri") {
+      return isNamedIri(object) || removed.has(assertionKey({ propertyIri: predicate, targetIri: object.value }));
+    }
     if (dataProperties.has(predicate)) return true;
     return annotated.has(predicate);
   };

@@ -64,6 +64,21 @@ describe("individual panel real editing chain", () => {
     expect(triples.filter(t => t.predicate === ns + "custom").map(t => t.object)).toEqual(action === "change predicate" ? [{ type: "iri", value: ns + "reference" }] : []);
   });
 
+  it("removes a blank node and an empty value, and keeps the list beside them", async () => {
+    let output = source.replace(':age "42" ;', ':age "42", "" ; :knows [ rdfs:label "Unnamed"@en ], ( :other :friend ) ;');
+    const save = async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); };
+    render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={output} canEdit onUpdateIndividual={save} labelHints={hints} /></ToastProvider></TooltipProvider>);
+    fireEvent.click(within(screen.getByTitle(/Unnamed/).parentElement!).getByTitle("Remove"));
+    const ages = () => screen.getAllByTitle(ns + "age").map(property => property.nextElementSibling as HTMLElement);
+    fireEvent.click(within(ages().find(row => !row.textContent)!).getByTitle("Remove"));
+    await waitFor(() => expect(useDraftStore.getState().getDraft(key)).toMatchObject({ dataPropertyAssertions: [{ value: "42" }] }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved");
+    const parsed = extractIndividualDetail(output, iri)!;
+    expect(parsed.dataPropertyAssertions.map(({ value }) => value)).toEqual(["42"]);
+    expect(parsed.objectPropertyAssertions.map(({ targetIri }) => targetIri)).toEqual([ns + "friend", "( :other :friend )"]);
+  });
+
   it("removes one definition while preserving a second language and other annotations", async () => {
     let output = source.replace('skos:definition "Original definition"@en', 'skos:definition "Original definition"@en, "Définition conservée"@fr');
     const save = async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); };
