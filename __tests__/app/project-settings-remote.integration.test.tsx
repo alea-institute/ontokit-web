@@ -129,19 +129,23 @@ describe('remote tracking settings through the real page, hook and HTTP client',
     expect(scope.getByText(/Remote tracking will only/)).toBeDefined();
   });
   it.each([
-    ['up_to_date', 'Up to date', -60000, 'any moment'],
-    ['idle', 'Idle', 1830000, '30m'],
+    ['up_to_date', 'Up to date', -60000, 'Next check due now'],
+    ['idle', 'Idle', 1830000, 'Next check in 30m'],
     ['checking', 'Checking for remote changes...', 1830000, null],
-    ['update_available', 'Update available from remote', 19800000, '5h'],
-    ['error', 'Sync error', 216000000, '2d'],
+    ['update_available', 'Update available from remote', 19800000, 'Next check in 5h'],
+    ['error', 'Sync error', 216000000, 'Next check in 2d'],
   ] as const)('renders the %s server status with its applicable actions', async (status, label, nextCheckDelay, nextCheckLabel) => {
     mount({ config: { ...config, status, pending_pr_id: 'pr-42', error_message: 'Upstream denied access', last_check_at: '2026-01-01T00:00:00Z', next_check_at: new Date(Date.now() + nextCheckDelay).toISOString() } });
     const scope = await section(); expect(await scope.findByText(new RegExp(label.replaceAll('.', '\\.')))).toBeDefined();
     expect(scope.getByRole('button', { name: 'Check Now' }).hasAttribute('disabled')).toBe(status === 'checking');
     if (status === 'update_available') expect(scope.getByRole('link', { name: 'Review PR' }).getAttribute('href')).toBe('/projects/project/pull-requests/pr-42');
     if (status === 'error') expect(scope.getByText('Upstream denied access')).toBeDefined();
-    if (nextCheckLabel) expect(scope.getByText(`Next check in ${nextCheckLabel}`)).toBeDefined();
-    else expect(scope.queryByText(/Next check in/)).toBeNull();
+    if (nextCheckLabel) expect(scope.getByText(nextCheckLabel)).toBeDefined();
+    else expect(scope.queryByText(/Next check/)).toBeNull();
+  });
+  it.each([[-60_000, 'Next check due now'], [30_000, 'Next check in 1m']])('says when a check is due (%s ms away)', async (delay, text) => {
+    mount({ config: { ...config, next_check_at: new Date(Date.now() + delay).toISOString() } });
+    expect((await (await section()).findByText(/^Next check/)).textContent).toBe(text);
   });
   it('toggles activity with every supported event and displays event details', async () => {
     const types = ['check_no_changes', 'update_found', 'auto_applied', 'pr_created', 'error'] as const;

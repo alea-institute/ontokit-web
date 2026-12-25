@@ -2611,16 +2611,16 @@ const UPDATE_MODE_OPTIONS: { value: SyncUpdateMode; label: string; description: 
   { value: "review_required", label: "Always create PR", description: "Create a pull request for every remote change" },
 ];
 
-function formatTimeUntil(dateStr: string): string {
+function formatNextCheck(dateStr: string): string {
   const date = new Date(dateStr);
   const now = new Date();
   const diffMs = date.getTime() - now.getTime();
-  if (diffMs <= 0) return "any moment";
-  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMs <= 0) return "Next check due now";
+  const diffMin = Math.max(1, Math.floor(diffMs / 60000));
   const diffHrs = Math.floor(diffMs / 3600000);
-  if (diffMin < 60) return `${diffMin}m`;
-  if (diffHrs < 24) return `${diffHrs}h`;
-  return `${Math.floor(diffHrs / 24)}d`;
+  if (diffMin < 60) return `Next check in ${diffMin}m`;
+  if (diffHrs < 24) return `Next check in ${diffHrs}h`;
+  return `Next check in ${Math.floor(diffHrs / 24)}d`;
 }
 
 function RemoteSyncSection({
@@ -2898,7 +2898,7 @@ function RemoteSyncSection({
           {/* Next check info */}
           {config.enabled && config.next_check_at && config.status !== "checking" && !isChecking && (
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Next check in {formatTimeUntil(config.next_check_at)}
+              {formatNextCheck(config.next_check_at)}
             </p>
           )}
 
