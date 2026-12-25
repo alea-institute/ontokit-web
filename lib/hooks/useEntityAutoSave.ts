@@ -63,7 +63,11 @@ export function useEntityAutoSave({
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [restoredDraft, setRestoredDraft] = useState<AnyDraftEntry | null>(null);
+  // Read on the first render: a form whose entity is already loaded fills itself
+  // in before any effect could hand it the draft.
+  const [restoredDraft, setRestoredDraft] = useState<AnyDraftEntry | null>(
+    () => (entityIri && branch && getDraft(draftKey(projectId, branch, entityIri))) || null,
+  );
 
   const scopeKey = JSON.stringify([projectId, branch, entityIri]);
   const scopeRef = useRef({ key: scopeKey });
