@@ -65,6 +65,9 @@ const PROPERTY_TYPE_LABELS: Record<PropertyType, { label: string; letter: string
   annotation: { label: "Annotation Property", letter: "A", color: "bg-amber-100 border-amber-300 text-amber-700 dark:bg-amber-900/30 dark:border-amber-700 dark:text-amber-400" },
 };
 
+/** For a property whose source names none of the three kinds, such as a bare `rdf:Property`. */
+const UNSTATED_KIND_LABEL = { label: "Property", letter: "P", color: "bg-slate-100 border-slate-300 text-slate-700 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-300" };
+
 interface PropertyDetailPanelProps {
   projectId: string;
   propertyIri: string | null;
@@ -686,7 +689,7 @@ function PropertyDetailContent({
     );
   }
 
-  const typeInfo = PROPERTY_TYPE_LABELS[detail.propertyType];
+  const typeInfo = detail.kindAssumed ? UNSTATED_KIND_LABEL : PROPERTY_TYPE_LABELS[detail.propertyType];
   const displayLabel = detail.labels.length > 0 ? detail.labels[0].value : getLocalName(propertyIri);
 
   return (

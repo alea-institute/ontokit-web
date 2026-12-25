@@ -31,7 +31,7 @@ import {
 } from "@/lib/ontology/turtleUtils";
 import { carriedEntries, holdsIri, isNamedIri, isPlainText, isTrue, pruneOrphanedAxioms, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
 import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
-import { entriesOf, parseStatements } from "@/lib/ontology/turtleStatement";
+import { blockText, entriesOf, hasType, parseStatements, type Entry } from "@/lib/ontology/turtleStatement";
 import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractIndividualDetail,
@@ -77,18 +77,19 @@ function genIndividualBlock(
   iri: string,
   data: TurtleIndividualUpdateData,
   rev: Map<string, string>,
+  existing: Entry[],
   carriedPredicateObjects: string[],
 ): string {
   const subject = toTurtle(iri, rev);
   const po: string[] = [];
 
-  // rdf:type — owl:NamedIndividual + user types on same line
-  const typeTokens = [toTurtle(OWL_NAMED_INDIVIDUAL_IRI, rev)];
+  // rdf:type — owl:NamedIndividual, if the source has it, and the user's types on one line
+  const typeTokens = hasType(existing, OWL_NAMED_INDIVIDUAL_IRI) ? [toTurtle(OWL_NAMED_INDIVIDUAL_IRI, rev)] : [];
   for (const t of data.typeIris) {
     if (isStructuralObject(t)) continue;
     typeTokens.push(toTurtle(t, rev));
   }
-  po.push(`a ${typeTokens.join(", ")}`);
+  if (typeTokens.length) po.push(`a ${typeTokens.join(", ")}`);
 
   if (data.deprecated) {
     po.push(`${toTurtle(OWL_DEPRECATED_IRI, rev)} true`);
@@ -153,15 +154,7 @@ function genIndividualBlock(
 
   po.push(...carriedPredicateObjects);
 
-  if (po.length <= 1) {
-    return `${subject} ${po[0]} .`;
-  }
-
-  const lines = [`${subject} ${po[0]} ;`];
-  for (let i = 1; i < po.length; i++) {
-    lines.push(`    ${po[i]}${i === po.length - 1 ? " ." : " ;"}`);
-  }
-  return lines.join("\n");
+  return blockText(subject, po);
 }
 
 // ── Preservation ──────────────────────────────────────────────────────
@@ -236,6 +229,7 @@ export function updateIndividualInTurtle(
     individualIri,
     settled,
     reverseMap(declarations.prefixes),
+    existing,
     carriedEntries(existing, heldByForm(settled, detail)),
   );
 

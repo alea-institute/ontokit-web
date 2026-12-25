@@ -95,6 +95,16 @@ describe.each(KINDS)("a %s save touches only what the author changed", (kind, ty
     });
   });
 
+  it.each([
+    ["on one line", "ex:X rdfs:label \"X\"@en ;; a TYPE ."],
+    ["with a comment between", "ex:X rdfs:label \"X\"@en ; # note\n    ; ;\n    a TYPE ."],
+  ])("leaves valid Turtle when the value before a repeated semicolon goes: %s", (_case, block) => {
+    const source = documentOf(block, type);
+    const saved = saveForm(kind, source, `${NS}X`, (fields) => { fields.labels = []; });
+    expect(graphDiff(source, saved)).toEqual({ lost: [`<${NS}X> <${LABEL}> "X"@en`], gained: [] });
+    if (block.includes("# note")) expect(saved).toContain("# note");
+  });
+
   it("stops at a missing full stop instead of overwriting the next entity", () => {
     const source = `${HEADER}ex:X a ${type} ;\n    rdfs:label "X"@en\n\nex:Next a owl:Class ;\n    rdfs:label "Next"@en .\n`;
     expect(() => relabel(kind, source)).toThrow(
