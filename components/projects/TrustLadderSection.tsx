@@ -9,6 +9,7 @@ import {
   type ProjectTrustSettings,
   type ProjectTrustSettingsUpdate,
 } from "@/lib/api/trust";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
 export const trustSettingsQueryKeys = {
@@ -252,7 +253,7 @@ export function TrustLadderSection({ projectId, accessToken, canManage }: TrustL
           )}
           {mutation.isError && (
             <p className="text-sm text-red-600 dark:text-red-400" role="alert">
-              Couldn&apos;t save the trust settings.
+              Couldn&apos;t save the trust settings. {getApiErrorMessage(mutation.error, "")}
             </p>
           )}
         </div>

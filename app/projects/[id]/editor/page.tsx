@@ -34,7 +34,7 @@ import { ConnectionStatus } from "@/components/ui/ConnectionStatus";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
-import { projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
+import { ApiError, projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
 import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
@@ -47,7 +47,9 @@ import {
   type GeneratedEntityInput,
   type GeneratedEntityPersistenceMode,
 } from "@/lib/editor/generatedEntityPersistence";
+import { saveOpenForms } from "@/lib/editor/openForms";
 import { saveSuggestionUpdate } from "@/lib/editor/suggestionSessionPersistence";
+import { isSameOrDescendant } from "@/lib/ontology/superclasses";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
@@ -1220,6 +1222,13 @@ export default function EditorPage() {
     }
   }, [proposeRequested, isLoading, status, project, canPropose, anonymousSuggestion.isActive, handleProposeEdit, searchParamsString, router, pathname]);
 
+  // A form saves when the author leaves it, so its last edit may still be
+  // waiting. A submission without that edit would be missing it silently.
+  const submitAfterSaving = useCallback(async (openDialog: () => void) => {
+    if (await saveOpenForms()) openDialog();
+    else toast.error("Your last edit is not saved yet", "Check the open form, then submit again.");
+  }, [toast]);
+
   // Handle "Submit Proposal" — called by CreditModal for EVERY exit path
   // (save / skip / dismiss). The honeypot value is forwarded verbatim so the
   // server-side control (filled honeypot -> silent fake success) actually
@@ -1279,6 +1288,24 @@ export default function EditorPage() {
       }
       // Deduplicate
       updatedParentIris = [...new Set(updatedParentIris)];
+    }
+
+    // The tree checks only the rows it has loaded, so a class can look like a
+    // free place to drop while it sits below the moved class out of sight.
+    const parentsOf = (iri: string) =>
+      projectOntologyApi.getClassDetail(projectId, iri, session?.accessToken, classSourceBranch).then(
+        ({ parent_iris }) => parent_iris,
+        (error) => {
+          // A class from another ontology has no detail here, so no parents to follow.
+          if (error instanceof ApiError && error.status === 404) return [];
+          throw error;
+        },
+      );
+    // An undo gives back parents the class had, so it needs no check.
+    for (const parent of restoreParentIris ? [] : updatedParentIris) {
+      if (!detail.parent_iris.includes(parent) && await isSameOrDescendant(parent, classIri, parentsOf)) {
+        throw new Error("A class cannot move below itself. Choose a class outside its own subclasses.");
+      }
     }
 
     // Build ClassUpdatePayload from the fetched detail
@@ -1652,7 +1679,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-amber-600 hover:bg-amber-700"
-                  onClick={() => setSubmitDialogOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setSubmitDialogOpen(true))}
                   disabled={suggestionSession.status === "saving" || suggestionSession.status === "submitting"}
                 >
                   <Lightbulb className="h-4 w-4" />
@@ -1669,7 +1696,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-emerald-600 hover:bg-emerald-700 max-md:min-h-11 max-md:flex-1 max-md:justify-center"
-                  onClick={() => setCreditModalOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setCreditModalOpen(true))}
                 >
                   <Pencil className="h-4 w-4" />
                   Submit Proposal
