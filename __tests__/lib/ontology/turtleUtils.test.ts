@@ -473,6 +473,13 @@ describe("isIriValue", () => {
     expect(isIriValue("hello world")).toBe(false);
   });
 
+  it.each(["https://example.org/a (archived)", "http://example.org/a, page 3", "urn:x y", "https://example.org/<id>", "http://a\nb"])(
+    "returns false for text that opens with an address: %j",
+    (text) => {
+      expect(isIriValue(text)).toBe(false);
+    },
+  );
+
   it("returns false for prefixed names", () => {
     expect(isIriValue("ex:Foo")).toBe(false);
   });
