@@ -238,6 +238,16 @@ describe("branchesApi", () => {
       const [url] = mockFetch.mock.calls[0];
       expect(url).toContain("force=false");
     });
+
+    it("treats a branch that is already gone as deleted", async () => {
+      mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Branch not found" }), { status: 404 }));
+      await expect(branchesApi.delete("p1", "gone", "tok")).resolves.toBeUndefined();
+    });
+
+    it("still reports every other refusal", async () => {
+      mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Branch has an open pull request" }), { status: 409 }));
+      await expect(branchesApi.delete("p1", "busy", "tok")).rejects.toMatchObject({ status: 409 });
+    });
   });
 
   // --- savePreference ---
