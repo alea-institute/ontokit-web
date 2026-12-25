@@ -117,6 +117,31 @@ describe.each(checks)("a failed $tab check", ({ tab, button, clear, unchecked, t
     expect(screen.queryByText(clear)).toBeNull();
   });
 
+  it("drops the load failure once the last result loads", async () => {
+    route = url => url.pathname.endsWith(cached) ? json({ detail: "Quality results are unavailable" }, 403) : undefined;
+    await openTab(tab, loadFailure);
+    route = () => undefined;
+    fireEvent.click(screen.getByRole("button", { name: "Lint" }));
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    expect(await screen.findByText(clear)).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a failed run's reason when an older result loads", async () => {
+    await openTab(tab, clear);
+    await waitFor(() => expect(Socket.instances.some(s => s.url.includes("/quality/ws"))).toBe(true));
+    const ws = Socket.instances.find(s => s.url.includes("/quality/ws"))!;
+    act(() => ws.emit({ type: `${event}_failed`, project_id: "health", branch: "review", error: notReady }));
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes(cached)).length;
+    const before = reads();
+    fireEvent.click(screen.getByRole("button", { name: "Lint" }));
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toContain(notReady);
+    expect(screen.queryByText(clear)).toBeNull();
+  });
+
   it("does not call a project that was never checked clean", async () => {
     route = url => url.pathname.endsWith(cached) ? json({ detail: "No results" }, 404) : undefined;
     await openTab(tab, unchecked);
