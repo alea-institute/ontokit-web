@@ -24,6 +24,7 @@ import { MemberTrustControl } from "@/components/projects/MemberTrustControl";
 import { TrustLadderSection } from "@/components/projects/TrustLadderSection";
 import { AuditLogSection } from "@/components/projects/AuditLogSection";
 import { UserSearchInput } from "@/components/projects/user-search-input";
+import { LoadFailure } from "@/components/projects/LoadFailure";
 import { LabelPreferences } from "@/components/projects/label-preferences";
 import { ApiError, projectOntologyApi, type IndexStatusResponse, type IndexStatus } from "@/lib/api/client";
 import { IndexWebSocketManager, type IndexWebSocketMessage } from "@/lib/api/indexStatus";
@@ -123,7 +124,8 @@ export default function ProjectSettingsPage() {
     isRetiredRedirecting,
     error: projectError,
   } = useProject(projectId, session?.accessToken);
-  const { data: membersData } = useMembers(projectId, session?.accessToken);
+  const membersQuery = useMembers(projectId, session?.accessToken);
+  const membersData = membersQuery.data;
   const members = membersData?.items ?? [];
 
   // Stable query key for optimistic updates via setQueryData
@@ -260,6 +262,7 @@ export default function ProjectSettingsPage() {
   const [repoSearchQuery, setRepoSearchQuery] = useState("");
   const [selectedRepo, setSelectedRepo] = useState<GitHubRepoInfo | null>(null);
   const [isLoadingRepos, setIsLoadingRepos] = useState(false);
+  const [reposError, setReposError] = useState<unknown>(null);
   const repoSearchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [githubOutputPath, setGithubOutputPath] = useState<string | null>(null);
 
@@ -328,10 +331,8 @@ export default function ProjectSettingsPage() {
   useEffect(() => {
     if (githubTokenStatusQuery.data) {
       setHasGithubToken(githubTokenStatusQuery.data.has_token);
-    } else if (githubTokenStatusQuery.isError) {
-      setHasGithubToken(false);
     }
-  }, [githubTokenStatusQuery.data, githubTokenStatusQuery.isError]);
+  }, [githubTokenStatusQuery.data]);
 
   // Handle unauthenticated state
   useEffect(() => {
@@ -617,8 +618,10 @@ export default function ProjectSettingsPage() {
           20
         );
         setGithubRepos(result.items);
-      } catch {
+        setReposError(null);
+      } catch (err) {
         setGithubRepos([]);
+        setReposError(err);
       } finally {
         setIsLoadingRepos(false);
       }
@@ -631,8 +634,8 @@ export default function ProjectSettingsPage() {
       setIsLoadingRepos(true);
       userSettingsApi
         .listGitHubRepos(session.accessToken, undefined, 1, 20)
-        .then((result) => setGithubRepos(result.items))
-        .catch(() => setGithubRepos([]))
+        .then((result) => { setGithubRepos(result.items); setReposError(null); })
+        .catch((err) => { setGithubRepos([]); setReposError(err); })
         .finally(() => setIsLoadingRepos(false));
     }
   }, [showGitHubSetup, hasGithubToken, session?.accessToken]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1562,7 +1565,14 @@ export default function ProjectSettingsPage() {
                 </div>
               </div>
 
-              {joinRequests.length === 0 ? (
+              {joinRequestsQuery.isError && !joinRequestsQuery.data ? (
+                <LoadFailure
+                  message="Could not load the join requests."
+                  error={joinRequestsQuery.error}
+                  isRetrying={joinRequestsQuery.isFetching}
+                  onRetry={() => void joinRequestsQuery.refetch()}
+                />
+              ) : joinRequests.length === 0 ? (
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   No pending join requests.
                 </p>
@@ -1700,7 +1710,14 @@ export default function ProjectSettingsPage() {
               </form>
             )}
 
-            <MemberList
+            {membersQuery.isError && !membersData ? (
+              <LoadFailure
+                message="Could not load the team members."
+                error={membersQuery.error}
+                isRetrying={membersQuery.isFetching}
+                onRetry={() => void membersQuery.refetch()}
+              />
+            ) : <MemberList
               members={members}
               total={membersData?.total}
               currentUserId={session?.user?.id || ""}
@@ -1728,7 +1745,7 @@ export default function ProjectSettingsPage() {
                   />
                 );
               }}
-            />
+            />}
           </section>
 
           {/* Contribution Trust Section — owners and admins */}
@@ -1749,7 +1766,14 @@ export default function ProjectSettingsPage() {
                 </h2>
               </div>
 
-              <div className="space-y-4">
+              {prSettingsQuery.isError && !prSettingsQuery.data ? (
+                <LoadFailure
+                  message="Could not load the pull request settings."
+                  error={prSettingsQuery.error}
+                  isRetrying={prSettingsQuery.isFetching}
+                  onRetry={() => void prSettingsQuery.refetch()}
+                />
+              ) : <div className="space-y-4">
                 <div>
                   <label
                     htmlFor="pr-approval"
@@ -1784,7 +1808,7 @@ export default function ProjectSettingsPage() {
                     </Button>
                   </div>
                 </div>
-              </div>
+              </div>}
             </section>
           )}
 
@@ -1798,7 +1822,14 @@ export default function ProjectSettingsPage() {
                 </h2>
               </div>
 
-              {githubIntegration ? (
+              {prSettingsQuery.isError && !prSettingsQuery.data ? (
+                <LoadFailure
+                  message="Could not load the GitHub connection."
+                  error={prSettingsQuery.error}
+                  isRetrying={prSettingsQuery.isFetching}
+                  onRetry={() => void prSettingsQuery.refetch()}
+                />
+              ) : githubIntegration ? (
                 <div className="space-y-4">
                   <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-700/50">
                     <div className="flex items-center justify-between">
@@ -1934,7 +1965,14 @@ export default function ProjectSettingsPage() {
                 </div>
               ) : showGitHubSetup ? (
                 <div className="space-y-4">
-                  {hasGithubToken === false ? (
+                  {githubTokenStatusQuery.isError && !githubTokenStatusQuery.data ? (
+                    <LoadFailure
+                      message="Could not check your GitHub account."
+                      error={githubTokenStatusQuery.error}
+                      isRetrying={githubTokenStatusQuery.isFetching}
+                      onRetry={() => void githubTokenStatusQuery.refetch()}
+                    />
+                  ) : hasGithubToken === false ? (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/50 dark:bg-amber-900/20">
                       <p className="text-sm text-amber-700 dark:text-amber-300">
                         This project has no GitHub connection yet, so there is
@@ -1974,6 +2012,12 @@ export default function ProjectSettingsPage() {
                           <div className="flex items-center justify-center p-4">
                             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
                           </div>
+                        ) : reposError ? (
+                          <LoadFailure
+                            message="Could not load your repositories."
+                            error={reposError}
+                            onRetry={() => handleSearchRepos(repoSearchQuery)}
+                          />
                         ) : githubRepos.length === 0 ? (
                           <p className="p-4 text-center text-sm text-slate-500 dark:text-slate-400">
                             {repoSearchQuery ? "No repositories found" : "No repositories available"}

@@ -82,7 +82,8 @@ describe('repository connections through settings, the actual output picker and 
   });
 
   it('recovers an initial repository load error through debounced search and clears stale selection', async () => {
-    const h = mount(); h.fail('repos'); const ui = await setup(h); await ui.findByText('No repositories available');
+    const h = mount(); h.fail('repos'); const ui = await setup(h);
+    expect((await ui.findByRole('alert')).textContent).toBe('Could not load your repositories. Repositories refused'); expect(ui.queryByText('No repositories available')).toBeNull();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     h.fail(null); fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'ontology' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
@@ -98,9 +99,10 @@ describe('repository connections through settings, the actual output picker and 
     expect(new URL(String(calls.at(-1)![0])).searchParams.get('q')).toBe('absent');
   });
 
-  it('displays a search error as an empty result and reloads after cancel and reopen', async () => {
+  it('names a failed search and reloads after cancel and reopen', async () => {
     const h = mount(); const ui = await setup(h); await ui.findByRole('button', { name: /example\/ontology/ });
-    h.fail('repos'); fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'query' } }); await ui.findByText('No repositories found');
+    h.fail('repos'); fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'query' } });
+    expect((await ui.findByRole('alert')).textContent).toBe('Could not load your repositories. Repositories refused'); expect(ui.queryByText('No repositories found')).toBeNull();
     fireEvent.click(ui.getByRole('button', { name: 'Cancel' })); h.fail(null);
     fireEvent.click(ui.getByRole('button', { name: 'Connect to GitHub' })); await ui.findByRole('button', { name: /example\/ontology/ });
     expect((ui.getByPlaceholderText('Search by name...') as HTMLInputElement).value).toBe('');
