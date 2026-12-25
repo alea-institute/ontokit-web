@@ -1077,12 +1077,21 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     if (failure === "save") {
       await screen.findByText("Change not saved");
       expect(screen.queryByText('Proposed update to "Anonymous label"')).toBeNull();
+      // The edit stays in the local draft, so a retry can still send it.
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(Object.values(useDraftStore.getState().drafts)[0]?.labels[0].value).toBe("Anonymous label");
+      anonymousFailure = null;
+      fireEvent.click(retry);
+      await screen.findByText('Proposed update to "Anonymous label"');
+      expect(suggestionBodies).toHaveLength(2);
+      expect(suggestionBodies[1].content).toBe(suggestionBodies[0].content);
+      expect(Object.values(useDraftStore.getState().drafts)).toHaveLength(0);
     } else {
       await screen.findByText('Proposed update to "Anonymous label"');
       expect(screen.getByRole("button", { name: /Submit Proposal/ })).toBeDefined();
     }
     expect(savedBodies).toEqual([]);
-    expect(suggestionBodies).toHaveLength(1);
+    expect(suggestionBodies).toHaveLength(failure === "save" ? 2 : 1);
     expect(parseBlockTriples(suggestionBodies[0].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "Anonymous label", lang: "en" } });
     expect(requests.find(r => r.path.endsWith("/anonymous-session/save"))).toMatchObject({ method: "PUT", authorization: null, anonymousToken: "fixture-anonymous-token" });
   });
@@ -1357,6 +1366,36 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     const undone = parseBlockTriples((savedBodies[1] as { content: string }).content, iri)
       ?.filter(t => t.predicate === "http://www.w3.org/2000/01/rdf-schema#subClassOf").map(t => t.object.value);
     expect(undone?.sort()).toEqual([...original].sort());
+  });
+
+  it.each([["standard", false], ["developer", false], ["developer", true]] as const)("keeps a drag to a new parent when the open class form saves next (%s, edit waiting: %s)", async (mode, waiting) => {
+    useEditorModeStore.getState().setEditorMode(mode);
+    const destination = "https://example.test/Destination";
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }, { iri: "https://example.test/Sibling", label: "Sibling", child_count: 0 }];
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    mount(); fireEvent.click(await screen.findByText("Person"));
+    await waitFor(() => expect((screen.getByPlaceholderText("Label text") as HTMLInputElement).value).toBe("Person"));
+    if (waiting) {
+      const label = screen.getByPlaceholderText("Label text");
+      fireEvent.change(label, { target: { value: "Renamed" } }); fireEvent.blur(label);
+    }
+
+    const row = await screen.findByRole("treeitem", { name: /Person/ }); row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    classParents = [destination];
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await screen.findByText('Moved "Person"');
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    await act(async () => {}); // the class reloads
+
+    if (waiting) fireEvent.click(screen.getByText("Sibling"));
+    else await editAndSave(screen.getByPlaceholderText("Label text") as HTMLInputElement, "Renamed");
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    const triples = parseBlockTriples((savedBodies[1] as { content: string }).content, iri);
+    expect(triples).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
+    expect(triples).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "Renamed", lang: "en" } });
   });
 
   it.each([200, 403])("restores a changed class URL after branch initialization (ancestor HTTP %i)", async status => {
@@ -1920,6 +1959,37 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(requests.find(r => r.path.endsWith("/suggestion-session/resubmit"))).toMatchObject({ method: "POST" });
   });
 
+  it("offers a retry and the suggestions list when resuming conflicts", async () => {
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    boundary.search = new URLSearchParams({ resumeSession: "suggestion-session", branch: "suggestion/draft" });
+    extraBranches = [{ name: "suggestion/draft", is_current: false }];
+    const session = { session_id: "suggestion-session", branch: "suggestion/draft", status: "changes-requested", changes_count: 1, entities_modified: ["Person"] };
+    resumableSessions = [session];
+    reopenStatus = 409;
+    mount();
+
+    const banner = (await screen.findByText(/The editor is read-only/)).parentElement!;
+    expect(banner.textContent).toContain("Reopen refused");
+    expect(within(banner).getByRole("link", { name: "My Suggestions" }).getAttribute("href")).toBe("/projects/route-project/suggestions");
+
+    // A second refusal keeps the explanation and the control in place.
+    const reopens = () => requests.filter(r => r.path.endsWith("/suggestion-session/reopen")).length;
+    const retry = within(banner).getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(reopens()).toBe(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" }).getAttribute("aria-disabled")).toBe("false"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText(/The editor is read-only/).textContent).toContain("Reopen refused");
+
+    // Another tab reopened it: retrying adopts the active session.
+    resumableSessions = [{ ...session, status: "active" }];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/The editor is read-only/)).toBeNull());
+    expect(await screen.findByRole("button", { name: /Resubmit Suggestions/ })).toBeDefined();
+    expect(reopens()).toBe(2);
+  });
+
   it.each(["submitted", "missing", "forbidden", "reopen-refused"])("reports an unavailable resumed session (%s) without changing source", async state => {
     projectResponse = { ...projectResponse, user_role: "suggester" };
     boundary.search = new URLSearchParams({ resumeSession: "suggestion-session", branch: "suggestion/draft" });
@@ -2071,6 +2141,22 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+
+  it.each(["suggester", "owner"])("keeps every toolbar control named for a %s when a phone hides its text", async role => {
+    projectResponse = { ...projectResponse, user_role: role };
+    mount();
+    await screen.findByText("Person");
+    // The phone rule behind Tailwind's `hidden sm:inline`, which this DOM would not otherwise apply.
+    const phone = document.createElement("style");
+    phone.textContent = ".hidden { display: none }";
+    document.head.append(phone);
+    try {
+      const names = role === "owner" ? ["Health", "History", "PRs"] : ["Health", "History", "PRs", "My Suggestions"];
+      for (const name of names) expect.soft(screen.queryAllByRole("button", { name: new RegExp(`^${name}`) }), name).toHaveLength(1);
+    } finally {
+      phone.remove();
+    }
+  });
 });
 
 it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {

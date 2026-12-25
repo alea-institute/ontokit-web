@@ -10,7 +10,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 // needs no API, credentials, or network beyond the local dev server.
 export default defineConfig({
   testDir: "./ui-tests",
-  testMatch: ["graph-phone.spec.ts"],
+  testMatch: ["graph-phone.spec.ts", "editor-panels-phone.spec.ts"],
   outputDir: "test-results/graph-phone",
   forbidOnly: true,
   workers: 2,

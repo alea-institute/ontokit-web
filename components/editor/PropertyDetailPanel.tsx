@@ -22,8 +22,11 @@ import {
 } from "lucide-react";
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
+import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
+import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
 import { RelationshipSection, type RelationshipGroup, type RelationshipTarget } from "@/components/editor/standard/RelationshipSection";
@@ -38,7 +41,8 @@ import {
   type ParsedPropertyDetail,
   type PropertyType,
 } from "@/lib/ontology/entityDetailExtractors";
-import { type PropertyDraftEntry } from "@/lib/stores/draftStore";
+import { draftKey, useDraftStore, type PropertyDraftEntry } from "@/lib/stores/draftStore";
+import { useFormRefresh } from "@/lib/hooks/useFormRefresh";
 import { useIriLabels } from "@/lib/hooks/useIriLabels";
 import { useSuggestions } from "@/lib/hooks/useSuggestions";
 import { SuggestionCard, SuggestionSkeleton, SuggestImprovementsButton } from "@/components/editor/suggestions";
@@ -47,7 +51,7 @@ import { provenanceFromSuggestion, type AcceptedSuggestionProvenance } from "@/l
 import { distinctDecisionsApi } from "@/lib/api/duplicateCheck";
 
 /** Ensure an array of localized strings always ends with an empty placeholder row */
-function ensureTrailingEmpty(arr: LocalizedString[]): LocalizedString[] {
+function ensureTrailingEmpty<T extends LocalizedString>(arr: T[]): (T | LocalizedString)[] {
   if (arr.length === 0 || arr[arr.length - 1].value.trim() !== "") {
     return [...arr, { value: "", lang: "en" }];
   }
@@ -216,9 +220,7 @@ function PropertyDetailContent({
       const draft = buildDraftEntry();
       if (!draft) return;
 
-      const cleanAnnotations = draft.annotations
-        .map((a) => ({ ...a, values: a.values.filter((v) => v.value.trim()) }))
-        .filter((a) => a.values.length > 0);
+      const cleanAnnotations = annotationsToSave(draft.annotations, detail?.annotations);
 
       const relationshipAnnotations: AnnotationUpdate[] = draft.relationships
         // Built-in relationships are written only through their dedicated arrays.
@@ -261,17 +263,7 @@ function PropertyDetailContent({
   });
 
   // Initialize edit state from parsed detail
-  const initEditState = useCallback((d: ParsedPropertyDetail) => {
-    setEditPropertyType(d.propertyType);
-    setEditLabels(d.labels.length > 0 ? d.labels.map((l) => ({ ...l })) : [{ value: "", lang: "en" }]);
-    setEditComments(ensureTrailingEmpty(d.comments.map((c) => ({ ...c }))));
-    setEditDefinitions(ensureTrailingEmpty(d.definitions.map((def) => ({ ...def }))));
-    setEditDomainIris([...d.domainIris]);
-    setEditRangeIris([...d.rangeIris]);
-    setEditParentIris([...d.parentIris]);
-    setEditInverseOf(d.inverseOf);
-    setEditCharacteristics([...d.characteristics]);
-
+  const toForm = useCallback((d: ParsedPropertyDetail) => {
     const relationships: RelationshipGroup[] = [];
     if (d.seeAlsoIris.length > 0) {
       relationships.push({
@@ -290,7 +282,6 @@ function PropertyDetailContent({
     if (relationships.length === 0) {
       relationships.push({ property_iri: SEE_ALSO_IRI, property_label: "See Also", targets: [] });
     }
-    setEditRelationships(relationships);
 
     // Annotations: filter out definition (shown in its own section)
     const regularAnnotations = d.annotations
@@ -301,8 +292,54 @@ function PropertyDetailContent({
       // Don't add definition here — it has its own section
     }
 
-    setEditAnnotations(regularAnnotations);
+    return {
+      propertyType: d.propertyType,
+      labels: d.labels.length > 0 ? d.labels.map((l) => ({ ...l })) : [{ value: "", lang: "en" }],
+      comments: ensureTrailingEmpty(d.comments.map((c) => ({ ...c }))),
+      definitions: ensureTrailingEmpty(d.definitions.map((def) => ({ ...def }))),
+      domainIris: [...d.domainIris],
+      rangeIris: [...d.rangeIris],
+      parentIris: [...d.parentIris],
+      inverseOf: d.inverseOf,
+      characteristics: [...d.characteristics],
+      relationships,
+      annotations: regularAnnotations,
+    };
   }, []);
+
+  const applyForm = useCallback((fields: Partial<ReturnType<typeof toForm>>) => {
+    if (fields.propertyType !== undefined) setEditPropertyType(fields.propertyType);
+    if (fields.labels !== undefined) setEditLabels(fields.labels);
+    if (fields.comments !== undefined) setEditComments(fields.comments);
+    if (fields.definitions !== undefined) setEditDefinitions(fields.definitions);
+    if (fields.domainIris !== undefined) setEditDomainIris(fields.domainIris);
+    if (fields.rangeIris !== undefined) setEditRangeIris(fields.rangeIris);
+    if (fields.parentIris !== undefined) setEditParentIris(fields.parentIris);
+    if (fields.inverseOf !== undefined) setEditInverseOf(fields.inverseOf);
+    if (fields.characteristics !== undefined) setEditCharacteristics(fields.characteristics);
+    if (fields.relationships !== undefined) setEditRelationships(fields.relationships);
+    if (fields.annotations !== undefined) setEditAnnotations(fields.annotations);
+  }, []);
+  const initEditState = useCallback((d: ParsedPropertyDetail) => applyForm(toForm(d)), [applyForm, toForm]);
+
+  // Take in changes made outside this form, and keep a waiting draft in step.
+  useFormRefresh({
+    detail,
+    isEditing,
+    form: {
+      propertyType: editPropertyType, labels: editLabels, comments: editComments,
+      definitions: editDefinitions, domainIris: editDomainIris, rangeIris: editRangeIris,
+      parentIris: editParentIris, inverseOf: editInverseOf, characteristics: editCharacteristics,
+      relationships: editRelationships, annotations: editAnnotations,
+    },
+    toForm,
+    apply: (fields) => {
+      applyForm(fields);
+      if (propertyIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", propertyIri))) {
+        requestAnimationFrame(() => triggerSave());
+      }
+    },
+  });
 
   // Flush any pending draft to git when this panel unmounts. The flush
   // closure captures props that can change between mount and unmount, so
@@ -947,6 +984,7 @@ function PropertyDetailContent({
                         propertyIri={ann.property_iri}
                         value={v.value}
                         lang={v.lang}
+                        datatype={v.datatype}
                         onValueChange={(val) => updateAnnotationValue(ann.property_iri, vi, "value", val)}
                         onLangChange={(lang) => updateAnnotationValue(ann.property_iri, vi, "lang", lang)}
                         onRemove={ann.values.filter((x) => x.value.trim()).length > 0 && vi < ann.values.length - 1 ? () => removeAnnotationValue(ann.property_iri, vi) : undefined}
@@ -1001,6 +1039,7 @@ function PropertyDetailContent({
                         <div className="min-w-0 flex-1 flex items-center gap-2">
                           {v.lang && <LanguageFlag lang={v.lang} />}
                           <span className="text-sm text-slate-700 dark:text-slate-300">{v.value}</span>
+                          {v.datatype && <DatatypeTag datatype={v.datatype} />}
                         </div>
                       </div>
                     );
@@ -1149,21 +1188,31 @@ function IriList({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ iri: string; label?: string }[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!query.trim()) { setResults([]); setIsSearching(false); return; }
+    if (!query.trim()) { setResults([]); setIsSearching(false); setSearchFailed(false); return; }
+    let cancelled = false;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
         const { projectOntologyApi } = await import("@/lib/api/client");
         const response = await projectOntologyApi.searchEntities(projectId, query.trim(), accessToken, branch, entityFilter);
+        if (cancelled) return;
         setResults(response.results.filter((r: { iri: string }) => !iris.includes(r.iri)));
-      } catch { setResults([]); } finally { setIsSearching(false); }
+        setSearchFailed(false);
+      } catch { if (!cancelled) { setResults([]); setSearchFailed(true); } } finally { if (!cancelled) setIsSearching(false); }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [query, projectId, accessToken, branch, entityFilter, iris]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, projectId, accessToken, branch, entityFilter, iris, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    containerRef.current?.querySelector("input")?.focus();
+  };
 
   useEffect(() => {
     if (!isFocused) return;
@@ -1216,6 +1265,8 @@ function IriList({
                       </button>
                     ))}
                   </div>
+                ) : searchFailed ? (
+                  <SearchFailure onRetry={retrySearch} />
                 ) : (
                   <p className="py-4 text-center text-sm text-slate-500 dark:text-slate-400">No results found</p>
                 )}
