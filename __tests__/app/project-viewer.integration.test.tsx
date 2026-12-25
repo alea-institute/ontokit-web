@@ -404,4 +404,16 @@ describe("Project viewer route through real providers and API", () => {
     mount(); await screen.findByText("Person");
     expect(screen.queryByTitle("Project settings")).toBeNull();
   });
+
+  it.each([
+    { when: "the class list fails to load", status: 503, shown: null },
+    { when: "one class loads", status: 200, shown: "1 class" },
+  ])("counts classes only when it knows how many there are: $when", async ({ status, shown }) => {
+    authenticate(); projectResponse = { ...projectResponse, source_file_path: "ontology.ttl", git_ontology_path: "ontology.ttl" };
+    useEditorModeStore.getState().setEditorMode("standard"); treeStatus = status;
+    mount();
+    if (status === 200) await screen.findByRole("treeitem", { name: /Person/ });
+    else await screen.findByText("Tree unavailable", undefined, { timeout: 8000 });
+    expect(screen.queryByText(/^\d+ class(es)?$/)?.textContent ?? null).toBe(shown);
+  }, 15_000);
 });

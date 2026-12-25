@@ -27,6 +27,8 @@ export interface TurtleDiagnostic {
   endColumn: number;
   message: string;
   severity: "error" | "warning" | "info" | "hint";
+  /** The lint issue this marker stands for. */
+  issueId?: string;
 }
 
 export interface TurtleEditorProps {
