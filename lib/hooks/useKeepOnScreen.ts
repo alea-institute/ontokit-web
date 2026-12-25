@@ -15,6 +15,9 @@ export function useKeepOnScreen(isOpen: boolean) {
     const menu = menuRef.current;
     if (!isOpen || !menu) return;
 
+    // The reduced-motion rule gives everything a brief transition. The menu would
+    // then be measured on its way, not where it stands.
+    menu.style.transitionProperty = "none";
     const place = () => {
       menu.style.translate = "";
       const { left, right } = menu.getBoundingClientRect();

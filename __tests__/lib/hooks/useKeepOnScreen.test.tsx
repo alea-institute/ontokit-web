@@ -37,6 +37,13 @@ describe("useKeepOnScreen", () => {
     expect(shift()).toBe(expected);
   });
 
+  it("moves the menu at once, so that the next measurement finds it where it stands", () => {
+    left = -90;
+    render(<Menu />);
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByTestId("menu").style.transitionProperty).toBe("none");
+  });
+
   it("places the menu again when the window changes size, and stops once it closes", () => {
     left = -90;
     render(<Menu />);
