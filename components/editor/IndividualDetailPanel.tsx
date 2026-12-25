@@ -140,6 +140,7 @@ function IndividualDetailContent({
 
 
   const editInitializedRef = useRef(false);
+  const loadedFormRef = useRef<object | null>(null);
   const toast = useToast();
 
   const buildDraftEntry = useCallback((): IndividualDraftEntry | null => {
@@ -156,6 +157,7 @@ function IndividualDetailContent({
       annotations: editAnnotations,
       relationships: editRelationships,
       deprecated: detail?.deprecated ?? false,
+      base: loadedFormRef.current ?? undefined,
       updatedAt: Date.now(),
     };
   }, [editLabels, editComments, editDefinitions, editTypeIris, editSameAsIris, editDifferentFromIris, editObjectAssertions, editDataAssertions, editAnnotations, editRelationships, detail]);
@@ -279,6 +281,7 @@ function IndividualDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    loadedRef: loadedFormRef,
     form: {
       labels: editLabels, comments: editComments, definitions: editDefinitions,
       typeIris: editTypeIris, sameAsIris: editSameAsIris, differentFromIris: editDifferentFromIris,
@@ -353,6 +356,7 @@ function IndividualDetailContent({
       setEditDataAssertions(d.dataPropertyAssertions);
       setEditAnnotations(d.annotations);
       setEditRelationships(d.relationships);
+      loadedFormRef.current = d.base ?? null;
       editInitializedRef.current = true;
       setIsEditing(true);
       clearRestoredDraft();

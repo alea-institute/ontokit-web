@@ -75,7 +75,10 @@ describe.each([
     expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", "New comment"));
   });
 
-  it("restores and then saves an edit the browser closed on", async () => {
+  it.each([
+    ["restores and then saves an edit the browser closed on", "Thing", "Old comment"],
+    ["restores such an edit without undoing what others saved since", "Someone else's name", "New comment"],
+  ])("%s", async (_, label, comment) => {
     const source = write("Thing", "Old comment");
     const first = mount(source);
     await screen.findByDisplayValue("Old comment");
@@ -86,11 +89,12 @@ describe.each([
     await waitFor(() => expect(first.onSaved).toHaveBeenCalledOnce());
     useDraftStore.setState({ drafts }); // A closed browser never ran that save.
 
-    const { onSaved, leave } = mount(source);
+    const { onSaved, leave } = mount(write(label, comment));
     await screen.findByDisplayValue("Renamed");
+    await screen.findByDisplayValue(comment);
     leave();
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
-    expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", "Old comment"));
+    expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", comment));
   });
 
   it("keeps text still being typed", async () => {

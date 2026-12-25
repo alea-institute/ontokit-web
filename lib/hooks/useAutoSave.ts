@@ -16,6 +16,8 @@ interface UseAutoSaveOptions {
   branch: string;
   classIri: string | null;
   classDetail: OWLClassDetail | null;
+  /** The form as last loaded, kept with each draft so that a later restore can tell what the author changed. */
+  loadedFormRef?: React.RefObject<object | null>;
   canEdit: boolean;
   onUpdateClass?: (classIri: string, data: ClassUpdatePayload) => Promise<void>;
   onError?: (msg: string) => void;
@@ -54,6 +56,7 @@ export function useAutoSave({
   branch,
   classIri,
   classDetail,
+  loadedFormRef,
   canEdit,
   onUpdateClass,
   onError,
@@ -150,6 +153,7 @@ export function useAutoSave({
       parentLabels: state.parentLabels,
       annotations: state.annotations,
       relationships: state.relationships,
+      base: loadedFormRef?.current ?? undefined,
       updatedAt: Date.now(),
     };
     setDraft(key, entry);
@@ -158,7 +162,7 @@ export function useAutoSave({
 
     // Clear any "saved" fade timer
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-  }, [classIri, branch, projectId, canEdit, saveMode, setDraft]);
+  }, [classIri, branch, projectId, canEdit, saveMode, loadedFormRef, setDraft]);
 
   // Flush draft to git (Tier 2: commit on navigate away)
   // Returns true on success, false on error or no-op
