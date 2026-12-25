@@ -13,6 +13,8 @@ export interface DraftEntry {
   parentLabels: Record<string, string>;
   annotations: AnnotationUpdate[];
   relationships: RelationshipGroup[];
+  /** The form as loaded before these edits. Drafts saved by older versions lack it. */
+  base?: object;
   updatedAt: number;
 }
 
@@ -33,6 +35,8 @@ export interface PropertyDraftEntry {
   deprecated: boolean;
   equivalentIris: string[];
   disjointIris: string[];
+  /** The form as loaded before these edits. Drafts saved by older versions lack it. */
+  base?: object;
   updatedAt: number;
 }
 
@@ -50,6 +54,8 @@ export interface IndividualDraftEntry {
   annotations: AnnotationUpdate[];
   relationships: RelationshipGroup[];
   deprecated: boolean;
+  /** The form as loaded before these edits. Drafts saved by older versions lack it. */
+  base?: object;
   updatedAt: number;
 }
 
@@ -60,8 +66,19 @@ export function draftKey(projectId: string, branch: string, classIri: string): s
   return `${projectId}:${branch}:${classIri}`;
 }
 
+type Drafts = Record<string, AnyDraftEntry>;
+
+/** Holds the drafts written while nobody is signed in. No account has an empty id. */
+const SIGNED_OUT = "";
+
 interface DraftState {
-  drafts: Record<string, AnyDraftEntry>;
+  /** The account whose drafts are open, or null while signed out. */
+  ownerId: string | null;
+  /** That account's drafts. */
+  drafts: Drafts;
+  /** Everyone else's drafts on this browser, by account. They wait here until their author returns. */
+  otherDrafts: Record<string, Drafts>;
+  setOwner: (ownerId: string | null) => void;
   setDraft: (key: string, data: AnyDraftEntry) => void;
   clearDraft: (key: string) => void;
   getDraft: (key: string) => AnyDraftEntry | undefined;
@@ -70,10 +87,24 @@ interface DraftState {
   clearAllDrafts: (projectId: string, branch: string) => void;
 }
 
+function allDrafts({ ownerId, drafts, otherDrafts }: Pick<DraftState, "ownerId" | "drafts" | "otherDrafts">): Record<string, Drafts> {
+  return { ...otherDrafts, [ownerId ?? SIGNED_OUT]: drafts };
+}
+
+function openDrafts(ownerId: string | null, all: Record<string, Drafts>) {
+  const { [ownerId ?? SIGNED_OUT]: drafts = {}, ...otherDrafts } = all;
+  return { ownerId, drafts, otherDrafts };
+}
+
 export const useDraftStore = create<DraftState>()(
   persist(
     (set, get) => ({
+      ownerId: null,
       drafts: {},
+      otherDrafts: {},
+
+      setOwner: (ownerId) =>
+        set((state) => (state.ownerId === ownerId ? state : openDrafts(ownerId, allDrafts(state)))),
 
       setDraft: (key, data) =>
         set((state) => ({
@@ -110,6 +141,18 @@ export const useDraftStore = create<DraftState>()(
     {
       name: "ontokit-drafts",
       storage: createJSONStorage(() => localStorage),
+      // The owner is not kept: a reload shows an account's drafts only once its session is known.
+      partialize: (state) => {
+        const { drafts, otherDrafts } = openDrafts(null, allDrafts(state));
+        return { drafts, otherDrafts };
+      },
+      merge: (persisted, current) => {
+        const kept = persisted as Partial<DraftState> | undefined;
+        return {
+          ...current,
+          ...openDrafts(current.ownerId, allDrafts({ ownerId: null, drafts: kept?.drafts ?? {}, otherDrafts: kept?.otherDrafts ?? {} })),
+        };
+      },
     },
   ),
 );

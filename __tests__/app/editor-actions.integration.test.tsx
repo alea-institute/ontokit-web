@@ -13,7 +13,7 @@ import { useSuggestionStore, storeKey } from "@/lib/stores/suggestionStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 
 const boundary = vi.hoisted(() => ({
-  session: { data: null as null | { accessToken: string; user: { email: string } }, status: "unauthenticated" },
+  session: { data: null as null | { accessToken: string; user: { id?: string; email: string } }, status: "unauthenticated" },
   replace: vi.fn(), push: vi.fn(), signIn: vi.fn(),
   search: new URLSearchParams(),
   monacoProps: {} as Record<string, unknown>,
@@ -61,6 +61,7 @@ let generationBodies: unknown[];
 let generatedDefinition: string | undefined;
 let generatedModel: string | undefined;
 let extraTreeNodes: object[];
+let destinationParents: string[] | null;
 let nestPerson: boolean;
 let classParents: string[];
 let classAnnotations: object[];
@@ -180,7 +181,7 @@ beforeEach(() => {
   boundary.syncMonacoValue = null;
   boundary.search = new URLSearchParams(); ancestorStatus = 200; revisionStatus = 200; lintStatus = null; lintIssues = []; extraBranches = []; featureSource = null;
   sessionStorage.removeItem("ontokit:branch:route-project");
-  llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; nestPerson = false; classParents = [];
+  llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; destinationParents = []; nestPerson = false; classParents = [];
   generationStatus = 200;
   classAnnotations = [];
   generatedDefinition = undefined; generatedModel = "fixture-model"; generatedLabel = "Generated child";
@@ -248,6 +249,8 @@ beforeEach(() => {
       return json({ iri, labels: [{ value: suggested || 'Person', lang: 'en' }], comments: [], parent_iris: classParents, parent_labels: {}, annotations: classAnnotations, deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     }
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/OldParent"))) return json({ parent_iris: [] });
+    if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Destination"))) return destinationParents ? json({ parent_iris: destinationParents }) : json({ detail: "Not in this ontology" }, 404);
+    if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Hidden"))) return json({ parent_iris: [iri] });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Sibling"))) return json({ iri: "https://example.test/Sibling", labels: [{ value: "Sibling", lang: "en" }], comments: [], parent_iris: [], parent_labels: {}, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Generated"))) return json({ iri: "https://example.test/Generated", labels: [{ value: "Generated child", lang: "en" }], comments: [], parent_iris: [iri], parent_labels: { [iri]: "Person" }, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Child"))) return json({ detail: "Not persisted yet" }, 404);
@@ -927,6 +930,100 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+  describe("an entity added while Source is closed", () => {
+    async function addClass(label: string, name: string) {
+      fireEvent.keyDown(document, { key: "n", ctrlKey: true });
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Label"), { target: { value: label } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+      fireEvent.change(within(dialog).getByLabelText("IRI"), { target: { value: `https://example.test/${name}` } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    const openSource = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Source" }));
+      return await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
+    };
+    const saveButton = () => screen.getByRole("button", { name: "Save" });
+
+    it.each([false, true])("is unsaved work that Save commits (source loaded first: %s)", async loaded => {
+      mount(); await screen.findByText("Person");
+      if (loaded) {
+        await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });
+        await waitFor(() => expect(requests.some(r => r.path.endsWith("/revisions/file"))).toBe(true));
+      }
+      await addClass("First new", "NewEntity");
+      await addClass("Second new", "Child");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toContain('"Second new"'));
+      expect(screen.getByText("Unsaved changes")).toBeDefined();
+      fireEvent.click(saveButton());
+      const dialog = await screen.findByRole("dialog", { name: "Save Changes" });
+      fireEvent.change(within(dialog).getByPlaceholderText("Describe your changes..."), { target: { value: "Add two" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save & Commit" }));
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      const { content, base_revision } = savedBodies[0] as { content: string; base_revision: string };
+      expect(base_revision).toBe("base-commit");
+      expect(content.startsWith(originalSource)).toBe(true);
+      for (const name of ["NewEntity", "Child"]) expect(parseBlockTriples(content, `https://example.test/${name}`)).toHaveLength(2);
+      await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    });
+
+    it("is valid Turtle in a file that declares no owl: or rdfs:", async () => {
+      const owlClass = "http://www.w3.org/2002/07/owl#Class";
+      sourceContent = `<https://example.test/Old> a <${owlClass}> .\n`;
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toContain("NewEntity"));
+      expect(parseBlockTriples(source.value, "https://example.test/NewEntity")).toContainEqual({
+        predicate: "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", object: { type: "iri", value: owlClass },
+      });
+    });
+
+    it.each([null, "save"] as const)("goes straight to a suggester's session (server refuses: %s)", async refuses => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      suggestionFailure = refuses;
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      const [{ content, entity_iri, entity_label }] = suggestionBodies;
+      expect([entity_iri, entity_label]).toEqual(["https://example.test/NewEntity", "New entity"]);
+      expect(content.startsWith(originalSource)).toBe(true);
+      expect(parseBlockTriples(content, entity_iri)).toHaveLength(2);
+      if (refuses) {
+        await screen.findByText("Entity not added");
+        expect(screen.queryByRole("treeitem", { name: /New entity/ })).toBeNull();
+      } else {
+        await screen.findByText('Suggested new entity "New entity"');
+        await screen.findByRole("treeitem", { name: /New entity/ });
+      }
+      expect(savedBodies).toEqual([]);
+    });
+
+    it("leaves with Revert", async () => {
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toContain('"New entity"'));
+      fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+      await waitFor(() => expect(source.value).toBe(originalSource));
+      expect(screen.queryByText("Unsaved changes")).toBeNull();
+    });
+
+    it("is saved with the next form edit, which leaves nothing unsaved", async () => {
+      const label = await openEntityForm("property");
+      await addClass("New entity", "NewEntity");
+      await editAndSave(label, "Changed entity");
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      expect((savedBodies[0] as { content: string }).content).toContain('"New entity"');
+      await screen.findByText('Updated "Changed entity"');
+      const source = await openSource();
+      expect(source.value).toBe((savedBodies[0] as { content: string }).content);
+      expect(screen.queryByText("Unsaved changes")).toBeNull();
+    });
+  });
+
   it("reports a source-load failure without adding an optimistic class or overwriting source", async () => {
     sourceStatus = 403; mount(); await screen.findByText("Person");
     fireEvent.keyDown(document, { key: "n", ctrlKey: true });
@@ -1343,6 +1440,26 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     }
   });
 
+  it.each([
+    ["refuses to move a class below a descendant the tree does not show", ["https://example.test/Hidden"], 0],
+    ["moves a class below one from another ontology", null, 1],
+  ] as const)("%s", async (_name, parents, saves) => {
+    const destination = "https://example.test/Destination";
+    destinationParents = parents && [...parents];
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }];
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    mount();
+    const row = await screen.findByRole("treeitem", { name: /Person/ });
+    row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await screen.findByText(saves ? 'Moved "Person"' : "A class cannot move below itself. Choose a class outside its own subclasses.");
+    expect(savedBodies).toHaveLength(saves);
+    expect(screen.getByRole("treeitem", { name: /Person/ }).classList.contains("tree-item-root")).toBe(!saves);
+  });
+
   it.each(["move", "add", "add-existing", "root", "changed-parent"] as const)("reconciles authoritative parents through a real nested keyboard drag (%s)", async mode => {
     const destination = "https://example.test/Destination";
     const oldParent = "https://example.test/OldParent";
@@ -1552,6 +1669,28 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(screen.queryByText(/History unavailable/)).toBeNull();
   });
 
+  it("closes the open commit when the session changes to someone else", async () => {
+    boundary.session = { data: { accessToken: "first-token", user: { id: "first", email: "first@example.test" } }, status: "authenticated" };
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let refuse = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (!/\/revisions(\/diff)?$/.test(pathname)) return answer(input, init);
+      if (refuse) return json({ detail: "History unavailable" }, 400);
+      if (pathname.endsWith("/diff")) return json({ from_version: "a", to_version: "b", files_changed: 1, changes: [{ path: "first-reader.ttl", change_type: "M", additions: 1, deletions: 0, patch: "+ex:Lease a owl:Class ." }] });
+      return json({ commits: [{ hash: "bbbbbbbbbb", short_hash: "bbbbbbb", message: "Define lease", author_name: "Ada", author_email: "ada@example.test", timestamp: "2026-09-19T12:00:00Z", parent_hashes: ["aaaaaaaaaa"], is_merge: false }], refs: {} });
+    });
+    const view = mount(); await screen.findByText("Person");
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(await screen.findByText("Define lease"));
+    await screen.findByText("first-reader.ttl");
+    refuse = true;
+    boundary.session = { data: { accessToken: "second-token", user: { id: "second", email: "second@example.test" } }, status: "authenticated" };
+    view.rerender(<EditorPage />);
+    expect(await screen.findByText("History unavailable")).toBeDefined();
+    expect(screen.queryByText("first-reader.ttl")).toBeNull();
+  });
+
   it("opens the real health panel and returns to the editor after closing it", async () => {
     lintStatus = { total_issues: 0, error_count: 0, warning_count: 0, info_count: 0, last_run: null };
     mount(); await screen.findByText("Person");
@@ -1597,6 +1736,46 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     await waitFor(() => expect(suggestionBodies).toHaveLength(2));
     expect(parseBlockTriples(suggestionBodies[1].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
     expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
+  });
+
+  describe("an edit still waiting in the open form", () => {
+    const editAgain = async (label: HTMLInputElement) => {
+      fireEvent.change(label, { target: { value: "Second edit" } }); fireEvent.blur(label);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
+    };
+
+    it.each(["class", "property"] as const)("joins the suggestions a contributor submits (%s)", async type => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      const label = await openSuggestionForm(type);
+      await editAndSave(label, "First edit");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      await editAgain(await screen.findByDisplayValue("First edit") as HTMLInputElement);
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Suggestions/ }));
+      const dialog = await screen.findByRole("dialog", { name: "Submit Suggestions" });
+      expect(suggestionBodies).toHaveLength(2);
+      expect(suggestionBodies[1].content).toContain('"Second edit"@en');
+      expect(within(dialog).getByText("Second edit")).toBeDefined();
+    });
+
+    it("joins a visitor's proposal", async () => {
+      await saveAnonymousProposal();
+      await editAgain(await screen.findByDisplayValue("Anonymous label") as HTMLInputElement);
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Proposal/ }));
+      await screen.findByRole("dialog");
+      expect(suggestionBodies.at(-1)!.content).toContain('"Second edit"@en');
+    });
+
+    it("holds the submission back when it cannot be saved", async () => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      await editAndSave(await openSuggestionForm("class"), "First edit");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      await editAgain(await screen.findByDisplayValue("First edit") as HTMLInputElement);
+      suggestionFailure = "save";
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Suggestions/ }));
+      await screen.findByText("Your last edit is not saved yet");
+      expect(screen.queryByRole("dialog", { name: "Submit Suggestions" })).toBeNull();
+      expect(screen.getByDisplayValue("Second edit")).toBeDefined();
+    });
   });
 
   it("discards an active suggestion session when switching the editor branch", async () => {
@@ -2131,6 +2310,7 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     { pattern: "named", subjects: ["Existing"], hint: "Derived from label", expected: "NewConcept" },
     { pattern: "base declaration", base: true, subjects: ["Existing"], hint: "Derived from label", expected: "NewConcept" },
     { pattern: "numeric", subjects: ["9", "42"], hint: "Sequential numeric IRI (next: 43)", expected: "43" },
+    { pattern: "padded numeric", subjects: ["Term_0009", "Term_0042"], hint: "Sequential numeric IRI (next: Term_0043)", expected: "Term_0043" },
   ])("derives a $pattern IRI from loaded ontology source and preserves its namespace", async ({ subjects, hint, expected, base = false }) => {
     const namespace = "https://vocabulary.test/custom#";
     sourceContent = '@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n' + (base ? '@base <' : '@prefix custom: <') + namespace + '> .\n' + subjects.map(name => '<' + namespace + name + '> a owl:Class .').join("\n");
@@ -2181,6 +2361,35 @@ describe('editor route real tree actions and keyboard orchestration', () => {
       phone.remove();
     }
   });
+});
+
+it("gives each of two entities added in a row its own number", async () => {
+  const namespace = "https://vocabulary.test/custom#";
+  sourceContent = `@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix custom: <${namespace}> .
+custom:Term_0041 a owl:Class .
+custom:Term_0042 a owl:Class .
+`;
+  mount(); await screen.findByText("Person");
+  await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });
+  for (const [label, name] of [["First", "Term_0043"], ["Second", "Term_0044"]]) {
+    fireEvent.keyDown(document, { key: "n", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Add Entity" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+    await within(dialog).findByText(`Sequential numeric IRI (next: ${name})`);
+    fireEvent.change(within(dialog).getByLabelText("Label"), { target: { value: label } });
+    fireEvent.change(within(dialog).getByLabelText("Type"), { target: { value: "objectProperty" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Entity" })).toBeNull());
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  const source = await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
+  for (const [label, name] of [["First", "Term_0043"], ["Second", "Term_0044"]]) {
+    expect(parseBlockTriples(source.value, namespace + name)).toContainEqual({
+      predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: label, lang: "en" },
+    });
+  }
 });
 
 it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {

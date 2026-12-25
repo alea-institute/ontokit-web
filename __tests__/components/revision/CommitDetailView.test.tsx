@@ -391,6 +391,19 @@ describe("CommitDetailView", () => {
 
   // --- Change type labels ---
 
+  it.each([
+    ["added", "Added"], ["deleted", "Deleted"], ["modified", "Modified"], ["renamed", "Renamed"],
+  ])("reads the change type %s as its letter", async (change_type, label) => {
+    mockGetDiff.mockResolvedValue({
+      ...mockDiffResponse,
+      files_changed: 1,
+      changes: [{ path: "terms.ttl", change_type, old_path: "ontology.ttl", additions: 0, deletions: 0 }],
+    });
+    render(<CommitDetailView {...defaultProps} />);
+    expect(await screen.findByText(label)).toBeDefined();
+    expect(!!screen.queryByText("renamed from ontology.ttl")).toBe(change_type === "renamed");
+  });
+
   it("handles all change type labels including delete and rename", async () => {
     mockGetDiff.mockResolvedValue({
       ...mockDiffResponse,
@@ -427,5 +440,18 @@ describe("CommitDetailView", () => {
     await waitFor(() => {
       expect(screen.getByText(/renamed from old\.ttl/)).toBeDefined();
     });
+  });
+
+  it("keeps the diff, and its closed files closed, when the session token refreshes", async () => {
+    mockGetDiff.mockImplementation(async () => ({ from_version: "a", to_version: "b", files_changed: 1, changes: [{ path: "ontology.ttl", change_type: "M", additions: 1, deletions: 0, patch: "+ex:Lease a owl:Class ." }] }));
+    const view = render(<CommitDetailView commit={mockCommit} projectId="p" accessToken="old" onBack={vi.fn()} commits={[]} />);
+    const file = (await screen.findByText("ontology.ttl")).closest("button")!;
+    fireEvent.click(file);
+    expect(screen.queryByText("+ex:Lease a owl:Class .")).toBeNull();
+    view.rerender(<CommitDetailView commit={mockCommit} projectId="p" accessToken="new" onBack={vi.fn()} commits={[]} />);
+    expect(file.isConnected).toBe(true);
+    await act(async () => {});
+    expect(mockGetDiff.mock.calls.at(-1)![3]).toBe("new");
+    expect(screen.queryByText("+ex:Lease a owl:Class .")).toBeNull();
   });
 });

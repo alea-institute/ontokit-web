@@ -54,6 +54,7 @@ describe("SourceRevisionConflictBanner", () => {
 
     expect(await screen.findByText("Latest source is unavailable")).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toMatch(/draft is preserved/i);
+    const alerts = screen.getAllByRole("alert").map(alert => alert.textContent);
+    expect(alerts).toEqual([expect.stringMatching(/draft is preserved/i), "Latest source is unavailable"]);
   });
 });

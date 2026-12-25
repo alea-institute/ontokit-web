@@ -683,6 +683,49 @@ describe("formatSyncTime", () => {
       expect(document.activeElement).toBe(trigger());
     });
 
+    it("ArrowDown on the trigger opens the menu on the current branch", async () => {
+      const user = userEvent.setup();
+      mockBranchState = { ...mockBranchState, currentBranch: "feature/test" };
+      render(<BranchSelector canCreateBranch />);
+      screen.getByRole("button", { name: /feature\/test/ }).focus();
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(screen.getByRole("option", { name: /feature\/test/ }));
+      expect(mockSwitchBranch).not.toHaveBeenCalled();
+    });
+
+    it("arrow keys, Home, and End move through the menu and stop at its ends", async () => {
+      const user = userEvent.setup();
+      render(<BranchSelector canCreateBranch />);
+      const trigger = screen.getByRole("button", { name: /main/ });
+      trigger.focus();
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(trigger);
+      await user.keyboard("{ArrowDown}");
+      const create = screen.getByRole("button", { name: "Create new branch" });
+      const [main, feature] = screen.getAllByRole("option");
+      expect(document.activeElement).toBe(main);
+      for (const [key, item] of [["ArrowDown", feature], ["ArrowDown", feature], ["ArrowUp", main], ["ArrowUp", create], ["ArrowUp", create], ["End", feature], ["Home", create]] as const) {
+        await user.keyboard(`{${key}}`);
+        expect(document.activeElement).toBe(item);
+      }
+      await user.keyboard("{End}{Enter}");
+      expect(mockSwitchBranch).toHaveBeenCalledExactlyOnceWith("feature/test");
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+    });
+
+    it("arrow keys leave a row's delete button for the next row, and stay with the text in the new-branch box", async () => {
+      const user = userEvent.setup();
+      render(<BranchSelector canCreateBranch />);
+      await user.click(screen.getByRole("button", { name: /main/ }));
+      screen.getByRole("button", { name: "Delete branch feature/test" }).focus();
+      await user.keyboard("{ArrowUp}");
+      expect(document.activeElement).toBe(screen.getAllByRole("option")[0]);
+      await user.click(screen.getByRole("button", { name: "Create new branch" }));
+      const box = screen.getByRole("textbox", { name: "New branch name" });
+      await user.type(box, "draft{ArrowDown}{Home}");
+      expect(document.activeElement).toBe(box);
+    });
+
     it("Escape in the new-branch box leaves the menu open, on the button that opened the box", async () => {
       const user = userEvent.setup();
       render(<BranchSelector canCreateBranch />);
@@ -691,6 +734,43 @@ describe("formatSyncTime", () => {
       await user.type(screen.getByRole("textbox", { name: "New branch name" }), "draft{Escape}");
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Create new branch" }));
       expect(screen.getByRole("listbox", { name: "Branches" })).toBeDefined();
+    });
+
+    it.each(["switch", "create"])("leaves focus where the person is typing when a slow %s finishes", async (kind) => {
+      let finish = () => {};
+      const slow = () => new Promise<never>((resolve) => { finish = () => resolve({ name: "feature/new" } as never); });
+      const user = userEvent.setup();
+      render(<><BranchSelector canCreateBranch /><input aria-label="Definition" /></>);
+      await user.click(trigger());
+      if (kind === "switch") {
+        mockSwitchBranch.mockImplementationOnce(slow);
+        await user.click(screen.getByRole("option", { name: /feature\/test/ }));
+      } else {
+        mockCreateBranch.mockImplementationOnce(slow);
+        await user.click(screen.getByRole("button", { name: "Create new branch" }));
+        await user.keyboard("feature/new{Enter}");
+      }
+      const field = screen.getByRole("textbox", { name: "Definition" });
+      field.focus();
+      await user.keyboard("A le");
+      await act(async () => { finish(); });
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(document.activeElement).toBe(field);
+      await user.keyboard("ase");
+      expect((field as HTMLInputElement).value).toBe("A lease");
+    });
+
+    it("returns to the trigger when closing the menu left focus on nothing", async () => {
+      let finish = () => {};
+      mockSwitchBranch.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+      const user = userEvent.setup();
+      render(<BranchSelector />);
+      await user.click(trigger());
+      await user.click(screen.getByRole("option", { name: /feature\/test/ }));
+      (document.activeElement as HTMLElement).blur();
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => { finish(); });
+      expect(document.activeElement).toBe(trigger());
     });
 
     it("returns to the trigger after a switch and announces a failed one", async () => {

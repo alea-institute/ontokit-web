@@ -19,12 +19,12 @@ const checks = [
   {
     tab: "Consistency", button: "Run Check", clear: "No consistency issues", unchecked: "Not checked yet",
     trigger: "/quality/check", job: "/quality/jobs/job-1", cached: "/quality/issues", failure: "Consistency check failed",
-    event: "consistency", empty: { issues: [] }, loadFailure: /Could not load the last consistency check/,
+    event: "consistency", empty: { issues: [], checked_at: "2026-10-20T12:00:00Z" }, loadFailure: /Could not load the last consistency check/,
   },
   {
     tab: "Duplicates", button: "Find Duplicates", clear: "No duplicates detected", unchecked: "Not checked for duplicates yet",
     trigger: "/quality/duplicates", job: "/quality/duplicates/jobs/job-1", cached: "/quality/duplicates/latest", failure: "Duplicate detection failed",
-    event: "duplicates", empty: { clusters: [] }, loadFailure: /Could not load the last duplicate check/,
+    event: "duplicates", empty: { clusters: [], checked_at: "2026-10-20T12:00:00Z" }, loadFailure: /Could not load the last duplicate check/,
   },
 ];
 const notReady = "The search index isn't ready. Reindex the project, then try again.";
@@ -42,8 +42,8 @@ beforeEach(() => {
     if (url.pathname.endsWith("/lint/issues")) return json({ items: [] });
     if (url.pathname.endsWith("/lint/config")) return json({ lint_level: null, effective_rules: [] });
     if (url.pathname.endsWith("/lint/levels")) return json({ levels: [] });
-    if (url.pathname.endsWith("/quality/issues")) return json({ issues: [] });
-    if (url.pathname.endsWith("/quality/duplicates/latest")) return json({ clusters: [] });
+    if (url.pathname.endsWith("/quality/issues")) return json({ issues: [], checked_at: "2026-10-20T12:00:00Z" });
+    if (url.pathname.endsWith("/quality/duplicates/latest")) return json({ clusters: [], checked_at: "2026-10-20T12:00:00Z" });
     if (init?.method === "POST") return json({ job_id: "job-1" });
     throw new Error(`Unhandled test request: ${url}`);
   }));
@@ -52,7 +52,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resto
 
 async function openTab(tab: string, settled: string | RegExp) {
   const view = render(<HealthCheckPanel {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: tab }));
+  fireEvent.click(screen.getByRole("tab", { name: tab }));
   await screen.findByText(settled);
   return view;
 }
@@ -121,8 +121,8 @@ describe.each(checks)("a failed $tab check", ({ tab, button, clear, unchecked, t
     route = url => url.pathname.endsWith(cached) ? json({ detail: "Quality results are unavailable" }, 403) : undefined;
     await openTab(tab, loadFailure);
     route = () => undefined;
-    fireEvent.click(screen.getByRole("button", { name: "Lint" }));
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: "Lint" }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     expect(await screen.findByText(clear)).toBeDefined();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -134,8 +134,8 @@ describe.each(checks)("a failed $tab check", ({ tab, button, clear, unchecked, t
     act(() => ws.emit({ type: `${event}_failed`, project_id: "health", branch: "review", error: notReady }));
     const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes(cached)).length;
     const before = reads();
-    fireEvent.click(screen.getByRole("button", { name: "Lint" }));
-    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("tab", { name: "Lint" }));
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
     await waitFor(() => expect(reads()).toBe(before + 1));
     await act(async () => {});
     expect(screen.getByRole("alert").textContent).toContain(notReady);
@@ -148,4 +148,17 @@ describe.each(checks)("a failed $tab check", ({ tab, button, clear, unchecked, t
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(clear)).toBeNull();
   });
+
+  it.each([{ when: "absent", checked: { checked_at: undefined } }, { when: "null", checked: { checked_at: null } }, { when: "empty", checked: { checked_at: "" } }])(
+    "does not call an empty answer clean when its check time is $when", async ({ checked }) => {
+      route = url => url.pathname.endsWith(cached) ? json({ ...empty, ...checked }) : undefined;
+      await openTab(tab, unchecked);
+      expect(screen.queryByText(clear)).toBeNull();
+      // A check that finishes settles it, whatever its answer says about time.
+      route = url => url.pathname.endsWith(job) ? json(empty) : undefined;
+      vi.useFakeTimers();
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: button })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(screen.getByText(clear)).toBeDefined();
+    });
 });

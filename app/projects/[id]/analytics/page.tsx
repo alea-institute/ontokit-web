@@ -57,9 +57,12 @@ export default function ProjectAnalyticsPage() {
           </Link>
         </div>
 
-        <h1 className="mb-8 text-2xl font-bold text-slate-900 dark:text-white">
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
           Project Analytics
         </h1>
+        <p className="mb-8 mt-1 text-sm text-slate-600 dark:text-slate-400">
+          Counts edits on the project&apos;s default branch.
+        </p>
 
         {/* Activity Chart */}
         <section className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-900">
@@ -80,16 +83,17 @@ export default function ProjectAnalyticsPage() {
               <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
             </div>
           ) : activity ? (
-            <div className="flex h-40 items-end gap-1">
+            <div data-testid="activity-chart" className="flex h-40 items-end gap-1">
               {activity.daily_counts.map((day) => (
                 <div
                   key={day.date}
-                  className="group relative flex flex-1 flex-col items-center"
+                  className="group relative flex h-full flex-1 flex-col items-center justify-end"
                 >
                   <div
+                    data-testid="activity-bar"
                     className="w-full rounded-t bg-primary-500 transition-colors hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500"
                     style={{
-                      height: `${Math.max((day.count / maxDailyCount) * 100, 2)}%`,
+                      height: `${(day.count / maxDailyCount) * 100}%`,
                       minHeight: day.count > 0 ? 4 : 1,
                     }}
                   />

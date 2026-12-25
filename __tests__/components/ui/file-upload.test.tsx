@@ -131,6 +131,7 @@ describe("FileUpload", () => {
       />
     );
     expect(screen.getByText("Upload failed")).toBeDefined();
+    expect(screen.getByText("Upload failed").closest('[role="alert"]')).not.toBeNull();
   });
 
   it("names the remove button after the selected file", () => {

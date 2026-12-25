@@ -63,14 +63,16 @@ describe("RelationshipSection with real children and API client", () => {
     expect((screen.getByRole("button", { name: "New" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it.each(["properties", "entities"])("renders an empty state after %s search fails and recovers on a new query", async kind => {
+  it.each(["properties", "entities"])("names a failed %s search and recovers on a new query", async kind => {
     fetchBoundary.mockResolvedValueOnce(new Response("forbidden", { status: 403 })).mockResolvedValueOnce(response([{ iri: "https://example.test/Recovered", label: "Recovered", entity_type: "property" }]));
     edit();
     if (kind === "properties") propertySearch("missing"); else entitySearch("missing");
     await debounce();
-    expect(screen.getByText(kind === "properties" ? "No matching properties" : "No results found")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe("The search failed, so matches may exist.");
+    expect(screen.queryByText(kind === "properties" ? "No matching properties" : "No results found")).toBeNull();
     fireEvent.change(screen.getByPlaceholderText(kind === "properties" ? "Search properties..." : "Search entities to add..."), { target: { value: "Recovered" } });
     await debounce();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Recovered")).toBeDefined();
   });
 
@@ -87,7 +89,7 @@ describe("RelationshipSection with real children and API client", () => {
   });
 
   it("closes each picker on Escape and outside clicks, while inside clicks retain the property picker", async () => {
-    fetchBoundary.mockResolvedValue(response([]));
+    fetchBoundary.mockImplementation(async () => response([]));
     edit();
     propertySearch("none");
     await debounce();

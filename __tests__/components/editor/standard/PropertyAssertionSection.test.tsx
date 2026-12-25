@@ -522,7 +522,8 @@ describe("PropertyAssertionSection", () => {
       fireEvent.change(propInput, { target: { value: "fail" } });
 
       await waitFor(() => {
-        expect(screen.getByText("No properties found")).not.toBeNull();
+        expect(screen.getByText("The search failed, so matches may exist.")).not.toBeNull();
+        expect(screen.queryByText("No properties found")).toBeNull();
       });
     });
 
@@ -743,7 +744,8 @@ describe("PropertyAssertionSection", () => {
       fireEvent.change(valueInput, { target: { value: "fail" } });
 
       await waitFor(() => {
-        expect(screen.getByText("No results")).not.toBeNull();
+        expect(screen.getByText("The search failed, so matches may exist.")).not.toBeNull();
+        expect(screen.queryByText("No results")).toBeNull();
       });
     });
   });

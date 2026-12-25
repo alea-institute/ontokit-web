@@ -396,9 +396,29 @@ describe("PRList", () => {
       await act(async () => { open.resolve(makeListResponse([makePR({ id: "o", title: "Open PR" })], 7)); });
       expect(container.querySelector(".animate-spin")).not.toBeNull();
       expect(screen.queryByTestId("pr-item-o")).toBeNull();
+      expect(screen.queryByText(/^\d+ pull requests?$/)).toBeNull();
 
       await act(async () => { merged.resolve(makeListResponse([], 0)); });
       expect(container.querySelector(".animate-spin")).toBeNull();
+      expect(screen.getByText("0 pull requests")).toBeDefined();
     });
+  });
+
+  it("keeps the list on screen when the session token refreshes", async () => {
+    mockList.mockResolvedValue(makeListResponse([makePR()], 1));
+    const view = render(<PRList projectId="proj-1" accessToken="old" />);
+    const row = await screen.findByTestId("pr-item-pr-1");
+    view.rerender(<PRList projectId="proj-1" accessToken="new" />);
+    expect(row.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Merged" }));
+    await waitFor(() => expect(mockList.mock.calls.at(-1)![1]).toBe("new"));
+  });
+
+  it("loads again with the new token after a failed load", async () => {
+    mockList.mockRejectedValueOnce(new Error("Token expired")).mockResolvedValue(makeListResponse([makePR()], 1));
+    const view = render(<PRList projectId="proj-1" accessToken="old" />);
+    await screen.findByRole("alert");
+    view.rerender(<PRList projectId="proj-1" accessToken="new" />);
+    expect(await screen.findByTestId("pr-item-pr-1")).toBeDefined();
   });
 });

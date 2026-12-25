@@ -7,7 +7,14 @@
 
 import type { EntityType } from "./iriGeneration";
 import { DEFINITION_IRI } from "./annotationProperties";
-import { assertSafeTurtleIri, iriTurtleForms, literal } from "./turtleUtils";
+import {
+  assertSafeTurtleIri,
+  iriTurtleForms,
+  literal,
+  OWL_CLASS_IRI,
+  parseDeclarations,
+  type PrefixMap,
+} from "./turtleUtils";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -54,25 +61,37 @@ export interface TurtleSnippetOptions {
   ontologyPrefix?: string;
   /** The ontology namespace (e.g., "http://example.org/ont#") */
   ontologyNamespace?: string;
+  /**
+   * The Turtle text the snippet joins. Its own prefixes then write every name.
+   * If it never declares `owl:` or `rdfs:`, the snippet does.
+   */
+  source?: string;
   /** If provided, persists PROV-O provenance triples on the new entity */
   provenance?: SnippetProvenance;
 }
 
 // ── Mappings ─────────────────────────────────────────────────────────
 
+const OWL_NAMESPACE = "http://www.w3.org/2002/07/owl#";
+const RDFS_NAMESPACE = "http://www.w3.org/2000/01/rdf-schema#";
+const RDFS_LABEL_IRI = `${RDFS_NAMESPACE}label`;
+
+/** Used when the caller does not say which text the snippet joins. */
+const CONVENTIONAL_PREFIXES: PrefixMap = { owl: OWL_NAMESPACE, rdfs: RDFS_NAMESPACE };
+
 const OWL_TYPE: Record<EntityType, string> = {
-  class: "owl:Class",
-  objectProperty: "owl:ObjectProperty",
-  dataProperty: "owl:DatatypeProperty",
-  annotationProperty: "owl:AnnotationProperty",
-  individual: "owl:NamedIndividual",
+  class: OWL_CLASS_IRI,
+  objectProperty: `${OWL_NAMESPACE}ObjectProperty`,
+  dataProperty: `${OWL_NAMESPACE}DatatypeProperty`,
+  annotationProperty: `${OWL_NAMESPACE}AnnotationProperty`,
+  individual: `${OWL_NAMESPACE}NamedIndividual`,
 };
 
 const PARENT_PREDICATE: Record<EntityType, string> = {
-  class: "rdfs:subClassOf",
-  objectProperty: "rdfs:subPropertyOf",
-  dataProperty: "rdfs:subPropertyOf",
-  annotationProperty: "rdfs:subPropertyOf",
+  class: `${RDFS_NAMESPACE}subClassOf`,
+  objectProperty: `${RDFS_NAMESPACE}subPropertyOf`,
+  dataProperty: `${RDFS_NAMESPACE}subPropertyOf`,
+  annotationProperty: `${RDFS_NAMESPACE}subPropertyOf`,
   individual: "a", // `rdf:type` would need an rdf: prefix the document may not declare
 };
 
@@ -118,20 +137,17 @@ function escapeTurtleString(s: string): string {
 }
 
 /**
- * Convert a full IRI to a prefixed name if the ontology prefix/namespace
- * are available and Turtle can write the IRI that way.  Falls back to
- * `<full-IRI>` syntax.
+ * Convert a full IRI to a prefixed name if one of `prefixes` allows it and
+ * Turtle can write the IRI that way.  Falls back to `<full-IRI>` syntax.
  */
 function toPrefixedOrFull(
   iri: string,
-  ontologyPrefix?: string,
-  ontologyNamespace?: string,
+  prefixes: PrefixMap,
 ): string {
   assertSafeTurtleIri(iri);
-  if (!ontologyPrefix || !ontologyNamespace) return `<${iri}>`;
   // A prefixed form exists only when the rest of the IRI is a legal local
   // name. In `ex:lib#Book` the `#` would comment out the rest of the line.
-  const [full, prefixed] = iriTurtleForms(iri, { [ontologyPrefix]: ontologyNamespace });
+  const [full, prefixed] = iriTurtleForms(iri, prefixes);
   return prefixed ?? full;
 }
 
@@ -140,12 +156,12 @@ function toPrefixedOrFull(
  * Returned WITHOUT leading indentation on the first line (the caller
  * indents predicate lines uniformly).
  */
-function provenanceBlock(model: string, promptTemplate?: string): string {
+function provenanceBlock(model: string, rdfsLabel: string, promptTemplate?: string): string {
   const inner: string[] = [
     "        a prov:Activity ;",
     "        prov:wasAssociatedWith [",
     "            a prov:SoftwareAgent ;",
-    `            rdfs:label "${escapeTurtleString(model)}"`,
+    `            ${rdfsLabel} "${escapeTurtleString(model)}"`,
     "        ]",
   ];
   if (promptTemplate) {
@@ -154,7 +170,7 @@ function provenanceBlock(model: string, promptTemplate?: string): string {
     inner.push(
       "        prov:used [",
       "            a prov:Plan ;",
-      `            rdfs:label "${plan}"`,
+      `            ${rdfsLabel} "${plan}"`,
       "        ]",
     );
   }
@@ -182,15 +198,24 @@ export function generateTurtleSnippet(options: TurtleSnippetOptions): string {
     parentIri,
     ontologyPrefix,
     ontologyNamespace,
+    source,
     provenance,
   } = options;
 
-  const subject = toPrefixedOrFull(iri, ontologyPrefix, ontologyNamespace);
-  const owlType = OWL_TYPE[entityType];
+  const declared: PrefixMap = source !== undefined ? parseDeclarations(source).prefixes : {
+    ...CONVENTIONAL_PREFIXES,
+    ...(ontologyPrefix && ontologyNamespace ? { [ontologyPrefix]: ontologyNamespace } : {}),
+  };
+  const missing = Object.entries(CONVENTIONAL_PREFIXES)
+    .filter(([alias, namespace]) => !(alias in declared) && !Object.values(declared).includes(namespace));
+  const prefixes = { ...declared, ...Object.fromEntries(missing) };
+  const name = (target: string) => toPrefixedOrFull(target, prefixes);
+  const subject = name(iri);
+  const owlType = name(OWL_TYPE[entityType]);
   const language = "en";
 
   // Predicate list (joined with ";", terminated with ".")
-  const predicates: string[] = [`rdfs:label ${literal(label, language)}`];
+  const predicates: string[] = [`${name(RDFS_LABEL_IRI)} ${literal(label, language)}`];
   // The appended snippet must work with any binding (or absence) of skos:.
   if (definition?.trim()) {
     predicates.push(`<${DEFINITION_IRI}> ${literal(definition, language)}`);
@@ -198,15 +223,14 @@ export function generateTurtleSnippet(options: TurtleSnippetOptions): string {
 
   if (parentIri) {
     const predicate = PARENT_PREDICATE[entityType];
-    const parentRef = toPrefixedOrFull(parentIri, ontologyPrefix, ontologyNamespace);
-    predicates.push(`${predicate} ${parentRef}`);
+    predicates.push(`${predicate === "a" ? predicate : name(predicate)} ${name(parentIri)}`);
   }
 
   if (provenance?.model) {
-    predicates.push(provenanceBlock(provenance.model, provenance.promptTemplate));
+    predicates.push(provenanceBlock(provenance.model, name(RDFS_LABEL_IRI), provenance.promptTemplate));
   }
 
-  const lines: string[] = [];
+  const lines = missing.map(([alias, namespace]) => `@prefix ${alias}: <${namespace}> .`);
 
   if (provenance?.model && provenance.declarePrefix !== false) {
     lines.push(PROV_PREFIX_DIRECTIVE);

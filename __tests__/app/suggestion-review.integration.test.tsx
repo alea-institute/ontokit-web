@@ -403,6 +403,64 @@ describe("a suggestion whose pull request was already decided", () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/pending"))).toHaveLength(2);
   });
 
+  describe("after the reviewer moves to another queue tab", () => {
+    let queues: Record<string, SuggestionSessionSummary[]>;
+    let reads: string[];
+    let answerAction: () => void;
+    const moveOn = async (outcome: () => Response) => {
+      queues = { triage: [suggestion("Ada")], review: [suggestion("Bea"), suggestion("Cy")] };
+      reads = [];
+      const answer = fetchMock.getMockImplementation() as (input: string, init?: RequestInit) => Promise<Response>;
+      const gate = new Promise<void>(resolve => { answerAction = resolve; });
+      fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith("/pending")) {
+          const queue = url.searchParams.get("queue") ?? "all";
+          reads.push(queue);
+          return json({ items: queues[queue] ?? [] });
+        }
+        if (init?.method !== "POST") return answer(input, init);
+        await gate;
+        return outcome();
+      });
+      mount(); await ready();
+      fireEvent.click(screen.getByRole("button", { name: "Triage" }));
+      await screen.findByRole("button", { name: /Ada.*1 change/ }); open("Ada");
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      fireEvent.click(screen.getByRole("button", { name: "Trusted" }));
+      await screen.findByRole("button", { name: /Bea.*1 change/ }); open("Bea");
+      reads.length = 0;
+      await act(async () => { answerAction(); });
+    };
+    const expectTrustedTabUntouched = () => {
+      expect(screen.getAllByRole("button", { name: /1 change/ }).map(row => /Bea|Cy|Ada/.exec(row.textContent!)![0])).toEqual(["Bea", "Cy"]);
+      expect(screen.getByRole("tabpanel")).toBeDefined();
+      expect(reads).not.toContain("review");
+    };
+
+    it("checks the queue the decision was made in and leaves the visible one alone", async () => {
+      await moveOn(() => { queues.triage = []; return json({ detail: "Pull request is already merged" }, 400); });
+      expect(await screen.findByText("Someone already decided the suggestion from Ada.")).toBeDefined();
+      expect(reads).toEqual(["triage"]);
+      expectTrustedTabUntouched();
+    });
+
+    it("names the suggestion when the refusal stands, because its row is out of sight", async () => {
+      await moveOn(() => json({ detail: "Review conflict" }, 409));
+      expect((await screen.findByRole("alert")).textContent).toBe("The suggestion from Ada was not changed. Review conflict");
+      expect(reads).toEqual(["triage"]);
+      expectTrustedTabUntouched();
+    });
+
+    it("leaves the visible queue alone after a decision that went through", async () => {
+      await moveOn(() => { queues.triage = []; return json({}); });
+      await waitFor(() => expect(posted()).toHaveLength(1));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+      expectTrustedTabUntouched();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
   it("counts the bulk items that left the queue before the action reached them", async () => {
     bulk = () => { items = []; return json({ succeeded: ["Bea"], failed: [{ session_id: "Ada", reason: "Pull request is already merged" }] }); };
     mount(); await ready();
@@ -449,6 +507,19 @@ it("uses one tab stop and manual keyboard activation before loading Files", asyn
   await user.keyboard("{End}");
   await waitFor(() => expect(document.activeElement).toBe(files));
   expect(summary.getAttribute("aria-selected")).toBe("true");
+});
+
+it("says what a renamed file was called before", async () => {
+  items = [{ ...suggestion("Ada"), pr_number: 7 }];
+  diffResponse = () => json({ files_changed: 2, total_additions: 0, total_deletions: 0, files: [
+    { path: "terms.ttl", change_type: "renamed", old_path: "ontology.ttl", additions: 0, deletions: 0 },
+    { path: "notes.ttl", change_type: "added", additions: 0, deletions: 0 },
+  ] });
+  mount(); await ready();
+  fireEvent.click(screen.getByRole("button", { name: /Ada.*1 change/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+  expect((await screen.findByRole("button", { name: /terms\.ttl/ })).textContent).toContain("renamed from ontology.ttl");
+  expect(screen.getByRole("button", { name: /notes\.ttl/ }).textContent).not.toContain("renamed from");
 });
 
 it("renders a linked PR diff and retries its visible HTTP failure", async () => {

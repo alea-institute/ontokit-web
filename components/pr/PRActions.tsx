@@ -374,6 +374,7 @@ export function PRActions({
             value={reviewBody}
             onChange={(e) => setReviewBody(e.target.value)}
             placeholder="Leave a comment (optional)"
+            aria-label="Review comment"
             rows={3}
             className="mb-3 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden dark:border-slate-600 dark:bg-slate-700"
           />

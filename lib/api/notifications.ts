@@ -54,12 +54,12 @@ export interface NotificationListResponse {
 export const notificationsApi = {
   /**
    * List notifications for the current user.
-   * Optionally filter to unread only.
+   * Optionally filter to unread only, or skip the newest `skip` of them.
    */
-  list: (token: string, unreadOnly?: boolean) =>
+  list: (token: string, unreadOnly?: boolean, skip?: number) =>
     api.get<NotificationListResponse>("/api/v1/notifications", {
       headers: { Authorization: `Bearer ${token}` },
-      params: { unread_only: unreadOnly },
+      params: { unread_only: unreadOnly, skip },
     }),
 
   /**
