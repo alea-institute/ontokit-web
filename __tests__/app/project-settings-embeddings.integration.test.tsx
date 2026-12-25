@@ -58,7 +58,7 @@ function mount(options: { config?: EmbeddingConfig | null; status?: EmbeddingSta
   vi.stubGlobal('fetch', fetcher);
   const { wrapper: QueryWrapper } = llmHookHarness();
   const view = render(<SessionProvider session={session} refetchOnWindowFocus={options.refetchOnFocus ?? false}><RefreshSession /><QueryWrapper><ToastProvider><ProjectSettingsPage /></ToastProvider></QueryWrapper></SessionProvider>);
-  return { ...view, fetcher, failSave: (value: boolean) => { saveFailure = value; }, failGeneration: (value: boolean) => { generationFailure = value; }, failStatus: (value: boolean) => { statusFailure = value; }, setStatus: (value: EmbeddingStatus) => { currentStatus = value; } };
+  return { ...view, fetcher, failSave: (value: boolean) => { saveFailure = value; }, failGeneration: (value: boolean) => { generationFailure = value; }, failStatus: (value: boolean) => { statusFailure = value; }, setConfig: (value: EmbeddingConfig) => { currentConfig = value; }, setStatus: (value: EmbeddingStatus) => { currentStatus = value; } };
 }
 async function section() {
   const heading = await screen.findByRole('heading', { name: 'Intelligence Features' });
@@ -137,6 +137,46 @@ describe('embedding settings through the settings route and real HTTP client', (
     await waitFor(() => expect(statusReads(harness.fetcher)).toBe(before + 1));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     expect((screen.getByPlaceholderText('Enter API key') as HTMLInputElement).value).toBe('unsaved-fixture-key');
+  });
+
+  it.each([{ pick: true, saved: 'voyage' as const }, { pick: false, saved: 'openai' as const }])('keeps a typed key with its provider when a late load brings in other settings (provider picked: $pick)', async ({ pick, saved }) => {
+    const options = { loadFailure: pick, refetchOnFocus: true, config: { ...config, provider: saved, api_key_set: true, auto_embed_on_save: true } };
+    const h = mount(options); const ui = await section();
+    if (pick) fireEvent.click(ui.getByRole('button', { name: /OpenAI/ }));
+    fireEvent.change(ui.getByPlaceholderText(/Enter (API|new) key/), { target: { value: 'openai-fixture-key' } });
+    options.loadFailure = false;
+    h.setConfig({ ...options.config, provider: 'voyage' });
+    const before = statusReads(h.fetcher);
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(statusReads(h.fetcher)).toBe(before + 1));
+    await waitFor(() => expect(ui.queryByRole('alert')).toBeNull());
+    await waitFor(() => expect((ui.getByRole('checkbox', { name: /Auto-embed/ }) as HTMLInputElement).checked).toBe(true));
+    expect(ui.getByRole('button', { name: /OpenAI/ }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(ui.getByRole('button', { name: 'Save Configuration' }));
+    await ui.findByText('Embedding configuration saved');
+    // The late settings still fill in what nobody touched.
+    expect(JSON.parse(String(writes(h.fetcher)[0][1]?.body))).toMatchObject({ provider: 'openai', api_key: 'openai-fixture-key', auto_embed_on_save: true });
+  });
+
+  it('says a key is set only for the provider that holds it', async () => {
+    mount({ config: { ...config, provider: 'openai', api_key_set: true } }); const ui = await section();
+    expect(ui.getByText('(key set)')).toBeDefined();
+    fireEvent.click(ui.getByRole('button', { name: /Voyage AI/ }));
+    expect(ui.queryByText('(key set)')).toBeNull();
+    expect(ui.getByPlaceholderText('Enter API key')).toBeDefined();
+  });
+
+  it('clears a typed key when the provider changes', async () => {
+    const h = mount(); const ui = await section();
+    fireEvent.click(ui.getByRole('button', { name: /OpenAI/ }));
+    fireEvent.change(ui.getByPlaceholderText('Enter API key'), { target: { value: 'openai-fixture-key' } });
+    fireEvent.click(ui.getByRole('button', { name: /Voyage AI/ }));
+    expect((ui.getByPlaceholderText('Enter API key') as HTMLInputElement).value).toBe('');
+    fireEvent.click(ui.getByRole('button', { name: 'Save Configuration' }));
+    expect(await ui.findByText('API key is required for the selected provider')).toBeDefined();
+    fireEvent.click(ui.getByRole('button', { name: /OpenAI/ }));
+    expect((ui.getByPlaceholderText('Enter API key') as HTMLInputElement).value).toBe('');
+    expect(writes(h.fetcher)).toHaveLength(0);
   });
 
   it.each(['new', 'resumed'])('stops waiting for a %s job once its status stays unreachable', async kind => {

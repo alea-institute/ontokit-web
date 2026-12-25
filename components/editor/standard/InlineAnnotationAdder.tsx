@@ -192,7 +192,7 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
             disabled={!selectedProperty}
             aria-label="Annotation value"
             className={cn(
-              "flex-1 rounded-md border px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500",
+              "min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500",
               selectedProperty
                 ? "border-dashed border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                 : "border-dashed border-slate-200 bg-slate-50 text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500"
