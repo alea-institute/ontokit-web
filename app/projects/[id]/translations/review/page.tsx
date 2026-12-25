@@ -185,6 +185,6 @@ export default function TranslationReviewPage() {
   const params = useParams();
   const projectId = params.id as string;
   return <BranchProvider projectId={projectId} accessToken={session?.accessToken}>
-    <TranslationReviewContent projectId={projectId} token={session?.accessToken} />
+    <TranslationReviewContent key={session?.user?.id} projectId={projectId} token={session?.accessToken} />
   </BranchProvider>;
 }

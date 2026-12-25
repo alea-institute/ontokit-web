@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { translationsApi, type ProvisionalTranslationRecord } from "@/lib/api/translations";
+import { keepThroughTokenRefresh } from "@/lib/query/tokenRefresh";
 
 export const translationReviewKeys = {
   queue: (projectId: string, branch: string) => ["translation-review-queue", projectId, branch] as const,
@@ -10,6 +11,7 @@ export function useTranslationReview(projectId: string, branch: string, canManag
   const queueKey = translationReviewKeys.queue(projectId, branch);
   const queueQuery = useQuery({
     queryKey: [...queueKey, canManage, accessToken ?? null],
+    placeholderData: keepThroughTokenRefresh([...queueKey, canManage, accessToken ?? null], accessToken),
     enabled: !!projectId && !!branch && !!accessToken,
     retry: false,
     queryFn: async () => {

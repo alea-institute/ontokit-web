@@ -208,7 +208,7 @@ export default function TranslationCoveragePage() {
   const projectId = params.id as string;
   return (
     <BranchProvider projectId={projectId} accessToken={session?.accessToken}>
-      <TranslationCoverageContent projectId={projectId} token={session?.accessToken} />
+      <TranslationCoverageContent key={session?.user?.id} projectId={projectId} token={session?.accessToken} />
     </BranchProvider>
   );
 }
