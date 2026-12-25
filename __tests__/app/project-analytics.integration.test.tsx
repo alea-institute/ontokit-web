@@ -53,6 +53,13 @@ describe('project analytics route with real query hooks and HTTP transport', () 
     }
   });
 
+  it('says which edits the numbers count, even before or without any', async () => {
+    empty = true; mount();
+    expect(screen.getByText("Counts edits on the project's default branch.")).toBeDefined();
+    expect(await screen.findByText('0 total edits')).toBeDefined();
+    expect(screen.getByText("Counts edits on the project's default branch.")).toBeDefined();
+  });
+
   it.each(['Person label', 'hasName', 'Alice'])('opens the selected entity from its label or IRI fallback: %s', async label => {
     mount(); fireEvent.click(await screen.findByRole('button', { name: new RegExp(label) }));
     const iri = label === 'Person label' ? 'https://example.org/#Person' : label === 'hasName' ? 'https://example.org/hasName' : 'https://example.org/#Alice';
