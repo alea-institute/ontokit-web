@@ -264,6 +264,8 @@ export default function ProjectSettingsPage() {
   const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   const [reposError, setReposError] = useState<unknown>(null);
   const repoSearchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Only the newest repository request may fill the list.
+  const latestRepoRequest = useRef(0);
   const [githubOutputPath, setGithubOutputPath] = useState<string | null>(null);
 
   const isAuthenticated = status === "authenticated";
@@ -620,6 +622,7 @@ export default function ProjectSettingsPage() {
       clearTimeout(repoSearchTimeout.current);
     }
 
+    const request = ++latestRepoRequest.current;
     repoSearchTimeout.current = setTimeout(async () => {
       if (!session?.accessToken) return;
 
@@ -631,13 +634,15 @@ export default function ProjectSettingsPage() {
           1,
           20
         );
+        if (request !== latestRepoRequest.current) return;
         setGithubRepos(result.items);
         setReposError(null);
       } catch (err) {
+        if (request !== latestRepoRequest.current) return;
         setGithubRepos([]);
         setReposError(err);
       } finally {
-        setIsLoadingRepos(false);
+        if (request === latestRepoRequest.current) setIsLoadingRepos(false);
       }
     }, 300);
   };
@@ -645,12 +650,14 @@ export default function ProjectSettingsPage() {
   // Load initial repos when setup panel opens
   useEffect(() => {
     if (showGitHubSetup && hasGithubToken && githubRepos.length === 0 && session?.accessToken) {
+      const request = ++latestRepoRequest.current;
+      const isLatest = () => request === latestRepoRequest.current;
       setIsLoadingRepos(true);
       userSettingsApi
-        .listGitHubRepos(session.accessToken, undefined, 1, 20)
-        .then((result) => { setGithubRepos(result.items); setReposError(null); })
-        .catch((err) => { setGithubRepos([]); setReposError(err); })
-        .finally(() => setIsLoadingRepos(false));
+        .listGitHubRepos(session.accessToken, repoSearchQuery || undefined, 1, 20)
+        .then((result) => { if (!isLatest()) return; setGithubRepos(result.items); setReposError(null); })
+        .catch((err) => { if (!isLatest()) return; setGithubRepos([]); setReposError(err); })
+        .finally(() => { if (isLatest()) setIsLoadingRepos(false); });
     }
   }, [showGitHubSetup, hasGithubToken, session?.accessToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2070,6 +2077,10 @@ export default function ProjectSettingsPage() {
                         <Button
                           variant="outline"
                           onClick={() => {
+                            // A search still on its way must not fill the list the next opening shows.
+                            if (repoSearchTimeout.current) clearTimeout(repoSearchTimeout.current);
+                            latestRepoRequest.current++;
+                            setIsLoadingRepos(false);
                             setShowGitHubSetup(false);
                             setSelectedRepo(null);
                             setGithubRepos([]);

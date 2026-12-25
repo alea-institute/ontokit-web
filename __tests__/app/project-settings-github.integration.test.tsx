@@ -13,13 +13,14 @@ const integration = { id: 'github', repo_owner: repo.owner, repo_name: repo.name
 function mount(options: { token?: boolean; connected?: boolean; syncStatus?: string; legacy?: boolean; ontologyFilePath?: string | null } = {}) {
   let failure: 'repos' | 'scan' | 'connect' | 'remove' | null = null;
   let repos = [repo];
+  let slowSearch: (query: string | null) => Promise<Response> | undefined = () => undefined;
   class Socket extends EventTarget { static OPEN = 1; static CONNECTING = 0; readyState = 1; close = vi.fn(); }
   vi.stubGlobal('WebSocket', Socket);
   const confirm = vi.fn().mockReturnValue(true); vi.stubGlobal('confirm', confirm);
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     if (path.includes('github')) expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
-    if (path.endsWith('/github-repos')) return failure === 'repos' ? new Response('Repositories refused', { status: 403 }) : jsonResponse({ items: repos, total: repos.length });
+    if (path.endsWith('/github-repos')) return failure === 'repos' ? new Response('Repositories refused', { status: 403 }) : (await slowSearch(new URL(String(input)).searchParams.get('q'))) ?? jsonResponse({ items: repos, total: repos.length });
     if (path.endsWith('/github/scan-files')) return failure === 'scan' ? new Response('Scan refused', { status: 403 }) : jsonResponse({ items: [{ path: 'source.ttl', size: 12, format: 'turtle' }], total: 1 });
     if (path.endsWith('/github-integration')) {
       if (init?.method === 'POST') return failure === 'connect' ? new Response('Connect refused', { status: 403 }) : jsonResponse(integration);
@@ -38,7 +39,7 @@ function mount(options: { token?: boolean; connected?: boolean; syncStatus?: str
   vi.stubGlobal('fetch', fetcher);
   const { wrapper: QueryWrapper, client } = llmHookHarness();
   const view = render(<SessionProvider session={session} refetchOnWindowFocus={false}><QueryWrapper><ToastProvider><ProjectSettingsPage /></ToastProvider></QueryWrapper></SessionProvider>);
-  return { ...view, client, fetcher, confirm, fail: (value: typeof failure) => { failure = value; }, repos: (value: typeof repos) => { repos = value; } };
+  return { ...view, client, fetcher, confirm, fail: (value: typeof failure) => { failure = value; }, repos: (value: typeof repos) => { repos = value; }, slowSearch: (value: typeof slowSearch) => { slowSearch = value; } };
 }
 async function section() { const heading = await screen.findByRole('heading', { name: 'GitHub Integration' }); return within(heading.closest('section')!); }
 async function setup(harness: ReturnType<typeof mount>) {
@@ -107,6 +108,31 @@ describe('repository connections through settings, the actual output picker and 
     fireEvent.click(ui.getByRole('button', { name: 'Connect to GitHub' })); await ui.findByRole('button', { name: /example\/ontology/ });
     expect((ui.getByPlaceholderText('Search by name...') as HTMLInputElement).value).toBe('');
     expect(ui.getByRole('button', { name: 'Connect Repository' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('keeps the newest search on screen when an older one answers last', async () => {
+    const h = mount(); const ui = await setup(h); await ui.findByText(repo.full_name);
+    let answerOld: (response: Response) => void = () => {};
+    h.slowSearch(query => query === 'ont' ? new Promise(resolve => { answerOld = resolve; }) : undefined);
+    const search = ui.getByPlaceholderText('Search by name...');
+    fireEvent.change(search, { target: { value: 'ont' } });
+    await waitFor(() => expect(String(h.fetcher.mock.calls.at(-1)![0])).toContain('q=ont'));
+    h.repos([{ ...repo, full_name: 'example/court' }]); fireEvent.change(search, { target: { value: 'court' } });
+    await waitFor(() => expect(String(h.fetcher.mock.calls.at(-1)![0])).toContain('q=court'));
+    await act(async () => answerOld(jsonResponse({ items: [repo], total: 1 })));
+    expect(await ui.findByText('example/court')).toBeDefined(); expect(ui.queryByText(repo.full_name)).toBeNull();
+  });
+
+  it('opens with the full list after a search is cancelled on its way', async () => {
+    const h = mount(); let ui = await setup(h); await ui.findByText(repo.full_name);
+    let answer: (response: Response) => void = () => {};
+    h.slowSearch(query => query === 'ont' ? new Promise(resolve => { answer = resolve; }) : undefined);
+    fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'ont' } });
+    await waitFor(() => expect(String(h.fetcher.mock.calls.at(-1)![0])).toContain('q=ont'));
+    fireEvent.click(ui.getByRole('button', { name: 'Cancel' }));
+    await act(async () => answer(jsonResponse({ items: [{ ...repo, full_name: 'example/ont' }], total: 1 })));
+    ui = await setup(h);
+    expect(await ui.findByText(repo.full_name)).toBeDefined(); expect(ui.queryByText('example/ont')).toBeNull();
   });
 
   it('prevents connecting when the repository scan fails', async () => {
