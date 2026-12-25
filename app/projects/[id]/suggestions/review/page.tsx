@@ -154,6 +154,13 @@ const submitterLabel = (s: SuggestionSessionSummary) =>
 const isStateRefusal = (err: unknown) => err instanceof ApiError && (err.status === 400 || err.status === 409);
 
 export default function SuggestionReviewPage() {
+  const { data: session } = useSession();
+  // A renewed token keeps the reviewer's place; a new session starts over.
+  const reviewer = session?.accessToken ? session.user?.id ?? "signed-in" : "anonymous";
+  return <ReviewQueue key={reviewer} />;
+}
+
+function ReviewQueue() {
   const { data: session, status } = useSession();
   const params = useParams();
   const projectId = params.id as string;

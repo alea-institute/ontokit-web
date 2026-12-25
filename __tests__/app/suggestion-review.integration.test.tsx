@@ -7,8 +7,8 @@ import SuggestionReviewPage from "@/app/projects/[id]/suggestions/review/page";
 import type { SuggestionSessionSummary } from "@/lib/api/suggestions";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
 
-const auth = vi.hoisted(() => ({ token: "review-token" as string | undefined }));
-vi.mock("next-auth/react", () => ({ useSession: () => ({ data: auth.token ? { accessToken: auth.token } : null, status: "authenticated" }) }));
+const auth = vi.hoisted(() => ({ token: "review-token" as string | undefined, userId: "reviewer-one" }));
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: auth.token ? { accessToken: auth.token, user: { id: auth.userId } } : null, status: "authenticated" }) }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "project-review" }), useSearchParams: () => new URLSearchParams() }));
 // Site chrome has separate notification/auth queries unrelated to the review workflow.
 vi.mock("@/components/layout/header", () => ({ Header: () => <header>Site header</header> }));
@@ -36,7 +36,7 @@ async function ready() {
 }
 function posted() { return fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"); }
 beforeEach(() => {
-  auth.token = "review-token"; actionGate = undefined;
+  auth.token = "review-token"; auth.userId = "reviewer-one"; actionGate = undefined;
   diffResponse = () => json({ files_changed: 1, total_additions: 1, total_deletions: 0, files: [{ path: "ontology.ttl", change_type: "modified", additions: 1, deletions: 0, patch: "+:Person a owl:Class ." }] });
   items = [suggestion("Ada"), suggestion("Bea")]; role = "editor"; projectStatus = 200; pendingStatus = 200; actionStatus = 200;
   bulk = () => { items = []; return json({ succeeded: ["Ada", "Bea"], failed: [] }); };
@@ -374,6 +374,24 @@ describe("a suggestion whose pull request was already decided", () => {
     const notice = screen.getByText("Someone already decided the suggestion from Ada.").closest('[role="alert"]')!;
     expect(notice.textContent).toContain("Your message was not sent:");
     expect(notice.textContent).toContain("Please keep the lease term.");
+  });
+
+  it("keeps the unsent words through a token renewal, and starts over when the session changes", async () => {
+    refuse(["Ada"]); const view = mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Reason for rejection"), { target: { value: "Please keep the lease term." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText("Please keep the lease term.")).toBeDefined();
+    const rerender = async () => {
+      view.rerender(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
+      await ready(); await screen.findByRole("button", { name: /Bea.*1 change/ });
+    };
+    auth.token = "renewed-token"; await rerender();
+    expect(screen.getByText("Please keep the lease term.")).toBeDefined();
+    auth.token = "next-account-token"; auth.userId = "reviewer-two"; await rerender();
+    expect(screen.queryByText("Please keep the lease term.")).toBeNull();
+    expect(screen.queryByText(/Someone already decided/)).toBeNull();
   });
 
   it("keeps the reviewer's place when the refreshed queue still lists the suggestion", async () => {
