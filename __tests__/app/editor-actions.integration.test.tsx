@@ -978,6 +978,26 @@ describe('editor route real tree actions and keyboard orchestration', () => {
       });
     });
 
+    it.each([null, "save"] as const)("goes straight to a suggester's session (server refuses: %s)", async refuses => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      suggestionFailure = refuses;
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      const [{ content, entity_iri, entity_label }] = suggestionBodies;
+      expect([entity_iri, entity_label]).toEqual(["https://example.test/NewEntity", "New entity"]);
+      expect(content.startsWith(originalSource)).toBe(true);
+      expect(parseBlockTriples(content, entity_iri)).toHaveLength(2);
+      if (refuses) {
+        await screen.findByText("Entity not added");
+        expect(screen.queryByRole("treeitem", { name: /New entity/ })).toBeNull();
+      } else {
+        await screen.findByText('Suggested new entity "New entity"');
+        await screen.findByRole("treeitem", { name: /New entity/ });
+      }
+      expect(savedBodies).toEqual([]);
+    });
+
     it("leaves with Revert", async () => {
       mount(); await screen.findByText("Person");
       await addClass("New entity", "NewEntity");
