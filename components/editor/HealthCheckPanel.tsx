@@ -78,6 +78,9 @@ type ResultState = "unknown" | "never-checked" | "loaded";
 /** A 404 means no check has run yet, which is not a failure. */
 const neverChecked = (err: unknown) => err instanceof ApiError && err.status === 404;
 
+/** Longer than this panel polls for its own checks. */
+const UNREPORTED_CHECK_MS = 120_000;
+
 export function HealthCheckPanel({
   projectId,
   accessToken,
@@ -126,6 +129,15 @@ export function HealthCheckPanel({
   const lintRequestRef = useRef(0);
   const consistencyRequestRef = useRef(0);
   const duplicatesRequestRef = useRef(0);
+  // Checks this panel started end by polling; those started elsewhere only by a message.
+  const ownChecksRef = useRef({ consistency: false, duplicates: false });
+  // One per announced check, own ones included: the socket announces those too.
+  const endTimersRef = useRef<Partial<Record<"consistency" | "duplicates", ReturnType<typeof setTimeout>>>>({});
+  const checkEnded = useCallback((kind: "consistency" | "duplicates") => {
+    clearTimeout(endTimersRef.current[kind]);
+    delete endTimersRef.current[kind];
+    ownChecksRef.current[kind] = false;
+  }, []);
 
   // Invalidate all work when its project, branch, credentials or panel changes.
   useEffect(() => {
@@ -146,6 +158,7 @@ export function HealthCheckPanel({
     setDuplicatesError(null);
     setIsCheckingConsistency(false);
     setIsDetectingDuplicates(false);
+    ownChecksRef.current = { consistency: false, duplicates: false };
     setIsLoadingCachedConsistency(false);
     setIsLoadingCachedDuplicates(false);
     return () => { scopeRef.current = scope + 1; };
@@ -338,6 +351,7 @@ export function HealthCheckPanel({
   const handleRunConsistencyCheck = async () => {
     if (!accessToken) return;
     setIsCheckingConsistency(true);
+    ownChecksRef.current.consistency = true;
     setConsistencyError(null);
     setConsistencyLoadError(null);
     const scope = scopeRef.current;
@@ -355,6 +369,7 @@ export function HealthCheckPanel({
       if (!isCurrent()) return;
       setConsistencyError(getApiErrorMessage(err, "Consistency check failed"));
       setIsCheckingConsistency(false);
+      checkEnded("consistency");
       return;
     }
 
@@ -382,6 +397,7 @@ export function HealthCheckPanel({
         }
         showConsistencyResult(completed.issues);
         setIsCheckingConsistency(false);
+        checkEnded("consistency");
         consistencyRequestRef.current++;
         return;
       }
@@ -392,6 +408,7 @@ export function HealthCheckPanel({
       }
     } finally {
       if (isCurrent()) {
+        checkEnded("consistency");
         setIsCheckingConsistency(false);
       }
     }
@@ -402,6 +419,7 @@ export function HealthCheckPanel({
   const handleDetectDuplicates = async () => {
     if (!accessToken) return;
     setIsDetectingDuplicates(true);
+    ownChecksRef.current.duplicates = true;
     setDuplicatesError(null);
     setDuplicatesLoadError(null);
     const scope = scopeRef.current;
@@ -419,6 +437,7 @@ export function HealthCheckPanel({
       if (!isCurrent()) return;
       setDuplicatesError(getApiErrorMessage(err, "Duplicate detection failed"));
       setIsDetectingDuplicates(false);
+      checkEnded("duplicates");
       return;
     }
 
@@ -446,6 +465,7 @@ export function HealthCheckPanel({
         }
         showDuplicatesResult(completed.clusters);
         setIsDetectingDuplicates(false);
+        checkEnded("duplicates");
         duplicatesRequestRef.current++;
         return;
       }
@@ -456,6 +476,7 @@ export function HealthCheckPanel({
       }
     } finally {
       if (isCurrent()) {
+        checkEnded("duplicates");
         setIsDetectingDuplicates(false);
       }
     }
@@ -514,6 +535,25 @@ export function HealthCheckPanel({
 
     const resolvedBranch = branch ?? "main";
 
+    // A check started elsewhere can lose its end message; it must not hold the panel.
+    const timers = endTimersRef.current;
+    const release = (kind: "consistency" | "duplicates") => {
+      clearTimeout(timers[kind]);
+      if (!timers[kind] || ownChecksRef.current[kind]) return false;
+      delete timers[kind];
+      if (kind === "consistency") setIsCheckingConsistency(false);
+      else setIsDetectingDuplicates(false);
+      return true;
+    };
+    const awaitEnd = (kind: "consistency" | "duplicates") => {
+      clearTimeout(timers[kind]);
+      timers[kind] = setTimeout(() => {
+        if (!release(kind)) return;
+        const setCheckError = kind === "consistency" ? setConsistencyError : setDuplicatesError;
+        setCheckError("A check started elsewhere did not report back. Run a new one to see the current state.");
+      }, UNREPORTED_CHECK_MS);
+    };
+
     const handleQualityMessage = (message: QualityWebSocketMessage) => {
       if (!isActive) return;
       // Ignore events for other branches (backend filters by project, not branch)
@@ -521,7 +561,9 @@ export function HealthCheckPanel({
 
       if (message.type === "consistency_started") {
         setIsCheckingConsistency(true);
+        awaitEnd("consistency");
       } else if (message.type === "consistency_complete") {
+        checkEnded("consistency");
         // A new run replaces the last one's failure. Loading an older result does not.
         setConsistencyError(null);
         setConsistencyLoadError(null);
@@ -535,13 +577,16 @@ export function HealthCheckPanel({
           })
           .finally(() => { if (isCurrent()) setIsCheckingConsistency(false); });
       } else if (message.type === "consistency_failed") {
+        checkEnded("consistency");
         consistencyRequestRef.current++;
 
         setIsCheckingConsistency(false);
         setConsistencyError(message.error ?? "Consistency check failed");
       } else if (message.type === "duplicates_started") {
         setIsDetectingDuplicates(true);
+        awaitEnd("duplicates");
       } else if (message.type === "duplicates_complete") {
+        checkEnded("duplicates");
         setDuplicatesError(null);
         setDuplicatesLoadError(null);
         const request = ++duplicatesRequestRef.current;
@@ -554,6 +599,7 @@ export function HealthCheckPanel({
           })
           .finally(() => { if (isCurrent()) setIsDetectingDuplicates(false); });
       } else if (message.type === "duplicates_failed") {
+        checkEnded("duplicates");
         duplicatesRequestRef.current++;
 
         setIsDetectingDuplicates(false);
@@ -580,15 +626,25 @@ export function HealthCheckPanel({
         }
         opened = true;
       },
+      undefined,
+      () => {
+        if (!isActive) return;
+        release("consistency");
+        release("duplicates");
+      },
     );
     const timeoutId = setTimeout(() => manager.connect(), 100);
 
     return () => {
       isActive = false;
       clearTimeout(timeoutId);
+      clearTimeout(timers.consistency);
+      clearTimeout(timers.duplicates);
+      delete timers.consistency;
+      delete timers.duplicates;
       manager.disconnect();
     };
-  }, [isOpen, projectId, accessToken, branch, showConsistencyResult, showDuplicatesResult]);
+  }, [isOpen, projectId, accessToken, branch, checkEnded, showConsistencyResult, showDuplicatesResult]);
 
   // Dismiss an issue
   const handleDismissIssue = async (issueId: string) => {
