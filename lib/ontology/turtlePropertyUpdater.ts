@@ -24,7 +24,7 @@ import {
   OWL_DEPRECATED_IRI,
   RDF_TYPE_IRI,
 } from "@/lib/ontology/turtleUtils";
-import { carriedEntries, isNamedIri, isPlainText, isTrue } from "@/lib/ontology/carriedTriples";
+import { carriedEntries, holdsIri, isPlainText, isTrue } from "@/lib/ontology/carriedTriples";
 import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractPropertyDetail,
@@ -221,9 +221,9 @@ function heldByForm(data: TurtlePropertyUpdateData, detail: ParsedPropertyDetail
       case OWL_DEPRECATED_IRI:
         return isTrue(object) || !!data.deprecated;
       case OWL_INVERSE_OF_IRI:
-        return isNamedIri(object) && object.value === detail?.inverseOf;
+        return object.value === detail?.inverseOf && holdsIri(data.inverseOf ? [data.inverseOf] : [], object);
     }
-    if (predicate in IRI_FIELDS) return data[IRI_FIELDS[predicate]] !== undefined && isNamedIri(object);
+    if (predicate in IRI_FIELDS) return holdsIri(data[IRI_FIELDS[predicate]] as string[] | undefined, object);
     return annotated.has(predicate);
   };
 }
