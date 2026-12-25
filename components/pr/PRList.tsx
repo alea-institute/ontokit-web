@@ -6,6 +6,7 @@ import {
   type PRStatus,
   type PullRequest,
 } from "@/lib/api/pullRequests";
+import { isAccessRefused } from "@/lib/api/client";
 import { PRListItem } from "./PRListItem";
 import { cn } from "@/lib/utils";
 import { GitPullRequest } from "lucide-react";
@@ -35,13 +36,22 @@ export function PRList({
   // while an earlier request is in flight must not let it land last.
   const latestRequest = useRef(0);
 
+  // What the list on screen answers. A refreshed token asks the same thing again,
+  // so that load runs behind the list and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
+
   const loadPRs = useCallback(async () => {
     if (!projectId) return;
     const request = ++latestRequest.current;
     const isLatest = () => request === latestRequest.current;
 
-    setIsLoading(true);
-    setError(null);
+    const asked = JSON.stringify([projectId, !!accessToken, statusFilter, skip]);
+    const isBehind = shownRef.current === asked;
+    if (!isBehind) {
+      shownRef.current = null;
+      setIsLoading(true);
+      setError(null);
+    }
 
     try {
       const status = statusFilter === "all" ? undefined : statusFilter;
@@ -59,10 +69,12 @@ export function PRList({
         setSkip(Math.max(0, Math.ceil(response.total / limit) - 1) * limit);
         return;
       }
+      shownRef.current = asked;
       setPrs(response.items);
       setTotal(response.total);
     } catch (err) {
-      if (!isLatest()) return;
+      if (!isLatest() || (isBehind && !isAccessRefused(err))) return;
+      shownRef.current = null;
       const message =
         err instanceof Error ? err.message : "Failed to load pull requests";
       setError(message);

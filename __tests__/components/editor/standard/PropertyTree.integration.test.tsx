@@ -8,9 +8,9 @@ const fetchBoundary = vi.fn<typeof fetch>();
 const objectProperty = { iri: "https://example.test#related", label: "Related", property_kind: "object", deprecated: false };
 const dataProperty = { iri: "https://example.test#age", label: "", property_kind: "data", deprecated: true };
 const json = (results: unknown[]) => new Response(JSON.stringify({ results }), { status: 200 });
-function Harness({ branch = "main", onNodesLoaded }: { branch?: string; onNodesLoaded?: (nodes: { iri: string; label: string }[]) => void }) {
+function Harness({ branch = "main", token = "fixture-token", onNodesLoaded }: { branch?: string; token?: string; onNodesLoaded?: (nodes: { iri: string; label: string }[]) => void }) {
   const [selectedIri, onSelect] = useState<string | null>(null);
-  return <PropertyTree projectId="ontology" accessToken="fixture-token" branch={branch} selectedIri={selectedIri} onSelect={onSelect} onNodesLoaded={onNodesLoaded} />;
+  return <PropertyTree projectId="ontology" accessToken={token} branch={branch} selectedIri={selectedIri} onSelect={onSelect} onNodesLoaded={onNodesLoaded} />;
 }
 beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); fetchBoundary.mockReset(); vi.stubGlobal("fetch", fetchBoundary); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -105,5 +105,16 @@ describe("property grouping through the real API and entity tree", () => {
     expect(screen.getByRole("treeitem", { name: "Related" }).getAttribute("aria-selected")).toBe("true");
     await userEvent.tab();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("keeps the groups as they were when the session token refreshes", async () => {
+    fetchBoundary.mockImplementation(async () => json([objectProperty, dataProperty]));
+    const view = render(<Harness />);
+    const objects = await screen.findByRole("treeitem", { name: /^Object Properties/ });
+    fireEvent.click(objects);
+    view.rerender(<Harness token="refreshed-token" />);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(objects.isConnected).toBe(true);
+    expect(screen.queryByRole("treeitem", { name: "Related" })).toBeNull();
   });
 });
