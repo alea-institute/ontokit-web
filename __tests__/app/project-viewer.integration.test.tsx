@@ -7,7 +7,7 @@ import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 
 const boundary = vi.hoisted(() => ({
-  session: { data: null as null | { accessToken: string; user: { email: string } }, status: "unauthenticated" },
+  session: { data: null as null | { accessToken: string; user: { id?: string; email: string } }, status: "unauthenticated" },
   replace: vi.fn(), push: vi.fn(), signIn: vi.fn(),
   search: new URLSearchParams(),
 }));
@@ -381,5 +381,27 @@ describe("Project viewer route through real providers and API", () => {
     projectResponse = { ...projectResponse, source_file_path: "ontology.ttl" };
     mount(); await screen.findByText("Person");
     expect(screen.queryByTitle("Project settings")).toBeNull();
+  });
+
+  it.each([
+    ["standard", "Properties"], ["standard", "Individuals"],
+    ["developer", "Properties"], ["developer", "Individuals"],
+  ] as const)("starts the %s %s list over when the session changes to someone else", async (mode, tab) => {
+    boundary.session = { data: { accessToken: "first-token", user: { id: "first", email: "first@example.test" } }, status: "authenticated" };
+    projectResponse = { ...projectResponse, source_file_path: "ontology.ttl", git_ontology_path: "ontology.ttl" };
+    searchResults = [{ iri: "https://example.test/Entry", label: "First reader's entry", entity_type: tab === "Properties" ? "property" : "individual", property_kind: "object" }];
+    useEditorModeStore.getState().setEditorMode(mode);
+    const view = mount(); await screen.findByText("Person");
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    await screen.findByText("First reader's entry");
+
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes("/ontology/search") ? json({ detail: "Search unavailable" }, 400) : answer(input, init));
+    boundary.session = { data: { accessToken: "second-token", user: { id: "second", email: "second@example.test" } }, status: "authenticated" };
+    view.rerender(<ViewerPage />);
+    expect(screen.queryByText("First reader's entry")).toBeNull();
+    expect(await screen.findByText("Search unavailable")).toBeDefined();
+    expect(screen.queryByText("First reader's entry")).toBeNull();
   });
 });

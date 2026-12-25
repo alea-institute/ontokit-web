@@ -1750,6 +1750,7 @@ export default function EditorPage() {
                 <DeveloperEditorLayout
                   projectId={projectId}
                   accessToken={session?.accessToken}
+                  userId={session?.user?.id}
                   activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                   classSourceBranch={reviewActive ? undefined : classSourceBranch}
                   canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1837,6 +1838,7 @@ export default function EditorPage() {
               <StandardEditorLayout
                 projectId={projectId}
                 accessToken={session?.accessToken}
+                userId={session?.user?.id}
                 activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                 classSourceBranch={reviewActive ? undefined : classSourceBranch}
                 canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1931,6 +1933,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Revision History (available in both modes) */}
           <RevisionHistoryPanel
+            key={session?.user?.id}
             projectId={projectId}
             accessToken={session?.accessToken}
             isOpen={showHistory}
