@@ -134,7 +134,8 @@ export function NotificationBell() {
   } = useNotifications();
 
   const { isOpen, setIsOpen, containerRef, triggerRef } = useDismissableMenu();
-  const panelRef = useKeepOnScreen(isOpen);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(panelRef, isOpen);
   const panelId = useId();
   const unreadId = useId();
   const router = useRouter();

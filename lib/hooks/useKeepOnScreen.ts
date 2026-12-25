@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 
 const EDGE_GAP = 8;
 
@@ -7,10 +7,8 @@ const EDGE_GAP = 8;
  *
  * A menu lines up with its button. On a phone the button can sit so close to
  * the other edge that the menu does not fit, and no fixed side suits both.
- * Put the ref it returns on the menu.
  */
-export function useKeepOnScreen(isOpen: boolean) {
-  const menuRef = useRef<HTMLDivElement>(null);
+export function useKeepOnScreen(menuRef: RefObject<HTMLElement | null>, isOpen: boolean) {
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!isOpen || !menu) return;
@@ -29,6 +27,5 @@ export function useKeepOnScreen(isOpen: boolean) {
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [isOpen]);
-  return menuRef;
+  }, [menuRef, isOpen]);
 }

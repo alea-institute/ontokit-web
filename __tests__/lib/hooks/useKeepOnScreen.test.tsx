@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useKeepOnScreen } from "@/lib/hooks/useKeepOnScreen";
@@ -10,7 +10,8 @@ let windowWidth = 412;
 
 function Menu() {
   const [isOpen, setIsOpen] = useState(false);
-  const ref = useKeepOnScreen(isOpen);
+  const ref = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(ref, isOpen);
   return <><button onClick={() => setIsOpen(!isOpen)}>Toggle</button>{isOpen && <div ref={ref} data-testid="menu" />}</>;
 }
 const shift = () => screen.getByTestId("menu").style.translate;
