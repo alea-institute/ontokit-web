@@ -166,6 +166,7 @@ export async function persistGeneratedEntity(
     ...entity,
     ontologyPrefix,
     ontologyNamespace,
+    source,
     provenance: entity.provenance
       ? { ...entity.provenance, declarePrefix: !isProvPrefixBoundToProvO(source) }
       : undefined,

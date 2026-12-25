@@ -2262,20 +2262,6 @@ export default function ProjectSettingsPage() {
 
 type WebhookStatus = "unknown" | "checking" | "configured" | "created" | "manual_required" | "no_scope" | "no_token" | "error";
 
-function extractErrorDetail(err: unknown): string {
-  if (err instanceof ApiError) {
-    try {
-      const parsed = JSON.parse(err.rawBody);
-      if (parsed?.detail) return String(parsed.detail);
-      return err.rawBody;
-    } catch {
-      return err.message || "An unexpected error occurred.";
-    }
-  }
-  if (err instanceof Error) return err.message;
-  return String(err) || "An unexpected error occurred.";
-}
-
 function WebhookConfigPanel({
   projectId,
   githubIntegration,
@@ -2345,7 +2331,7 @@ function WebhookConfigPanel({
       }
     } catch (err) {
       setWebhookStatus("error");
-      setWebhookMessage(extractErrorDetail(err));
+      setWebhookMessage(getApiErrorMessage(err, "An unexpected error occurred."));
     }
   };
 
@@ -2389,13 +2375,13 @@ function WebhookConfigPanel({
             }
           } catch (err) {
             setWebhookStatus("error");
-            setWebhookMessage(extractErrorDetail(err));
+            setWebhookMessage(getApiErrorMessage(err, "An unexpected error occurred."));
           }
         }, 100);
         return;
       }
     } catch (err) {
-      setError(extractErrorDetail(err));
+      setError(getApiErrorMessage(err, "An unexpected error occurred."));
       // Show manual setup only when attempting to enable webhooks
       if (!githubIntegration.webhooks_enabled) {
         setShowManualFallback(true);
@@ -2635,16 +2621,16 @@ const UPDATE_MODE_OPTIONS: { value: SyncUpdateMode; label: string; description: 
   { value: "review_required", label: "Always create PR", description: "Create a pull request for every remote change" },
 ];
 
-function formatTimeUntil(dateStr: string): string {
+function formatNextCheck(dateStr: string): string {
   const date = new Date(dateStr);
   const now = new Date();
   const diffMs = date.getTime() - now.getTime();
-  if (diffMs <= 0) return "any moment";
-  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMs <= 0) return "Next check due now";
+  const diffMin = Math.max(1, Math.floor(diffMs / 60000));
   const diffHrs = Math.floor(diffMs / 3600000);
-  if (diffMin < 60) return `${diffMin}m`;
-  if (diffHrs < 24) return `${diffHrs}h`;
-  return `${Math.floor(diffHrs / 24)}d`;
+  if (diffMin < 60) return `Next check in ${diffMin}m`;
+  if (diffHrs < 24) return `Next check in ${diffHrs}h`;
+  return `Next check in ${Math.floor(diffHrs / 24)}d`;
 }
 
 function RemoteSyncSection({
@@ -2922,7 +2908,7 @@ function RemoteSyncSection({
           {/* Next check info */}
           {config.enabled && config.next_check_at && config.status !== "checking" && !isChecking && (
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Next check in {formatTimeUntil(config.next_check_at)}
+              {formatNextCheck(config.next_check_at)}
             </p>
           )}
 
