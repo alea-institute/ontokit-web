@@ -121,6 +121,8 @@ function OrdinaryIndividualList({
   return (
     <EntityTree
       nodes={entityNodes}
+      label="Individuals"
+      enableKeyboardNav
       selectedIri={selectedIri}
       onSelect={onSelect}
       onExpand={() => {}}

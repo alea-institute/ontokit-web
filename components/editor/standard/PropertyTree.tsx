@@ -204,6 +204,8 @@ function OrdinaryPropertyTree({
   return (
     <EntityTree
       nodes={entityNodes}
+      label="Properties"
+      enableKeyboardNav
       selectedIri={selectedIri}
       onSelect={onSelect}
       onExpand={handleExpand}

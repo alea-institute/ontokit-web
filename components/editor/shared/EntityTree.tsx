@@ -203,6 +203,11 @@ export function EntityTree({
           const iriToSelect = focusedIri || currentIri;
           const chosen = iriToSelect ? findNode(nodes, iriToSelect) : null;
           if (chosen) {
+            if (chosen.isGroupHeader) {
+              if (chosen.isExpanded) onCollapse(chosen.iri);
+              else onExpand(chosen.iri);
+              break;
+            }
             if (chosen.rowId === undefined) onSelect(chosen.iri);
             else onSelect(chosen.iri, chosen.rowId);
             setFocusedIri(null);
@@ -226,7 +231,7 @@ export function EntityTree({
       tabIndex={enableKeyboardNav ? 0 : undefined}
       onKeyDown={enableKeyboardNav ? handleKeyDown : undefined}
       onBlur={() => setFocusedIri(null)}
-      className={onSuggest || rowMenus ? "py-2 focus-visible:outline-2 focus-visible:outline-primary-600 dark:focus-visible:outline-primary-400" : "py-2 outline-hidden"}
+      className="py-2 focus-visible:outline-2 focus-visible:outline-primary-600 dark:focus-visible:outline-primary-400"
     >
       {nodes.map((node, index) => (
         <EntityTreeNodeRow

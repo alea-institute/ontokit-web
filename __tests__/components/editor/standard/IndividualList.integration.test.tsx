@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IndividualList } from "@/components/editor/standard/IndividualList";
 
@@ -11,7 +12,7 @@ function Harness({ branch = "main" }: { branch?: string }) {
   const [selectedIri, onSelect] = useState<string | null>(null);
   return <IndividualList projectId="people" accessToken="fixture-token" branch={branch} selectedIri={selectedIri} onSelect={onSelect} />;
 }
-beforeEach(() => { fetchBoundary.mockReset(); vi.stubGlobal("fetch", fetchBoundary); });
+beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); fetchBoundary.mockReset(); vi.stubGlobal("fetch", fetchBoundary); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("individual list through the real API and entity tree", () => {
@@ -65,5 +66,17 @@ describe("individual list through the real API and entity tree", () => {
     view.rerender(<Harness branch="populated" />);
     await screen.findByRole("treeitem", { name: "Alice" });
     expect(screen.queryByText("No individuals found in this ontology")).toBeNull();
+  });
+
+  it("opens an individual from the keyboard alone", async () => {
+    fetchBoundary.mockResolvedValue(json([alice, bob]));
+    render(<Harness />);
+    const bobRow = await screen.findByRole("treeitem", { name: "Bob" });
+    const tree = screen.getByRole("tree", { name: "Individuals" });
+    await userEvent.tab();
+    expect(document.activeElement).toBe(tree);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(bobRow.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tree);
   });
 });
