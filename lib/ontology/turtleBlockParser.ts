@@ -268,6 +268,8 @@ function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): Pars
       ? { ...literal, datatype: resolveIri(literal.datatype, prefixes, base) }
       : literal;
   }
+  // An empty collection is no blank node: it is the IRI `rdf:nil`.
+  if (/^\(\s*\)$/.test(tok)) return { type: "iri", value: "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil" };
   // Blank nodes and collections surface as their own text (see isStructuralObjectText).
   if (tok.startsWith("[") || tok.startsWith("(")) return { type: "iri", value: tok };
   if (tok.startsWith("<") || tok.includes(":")) return { type: "iri", value: resolveIri(tok, prefixes, base) };
