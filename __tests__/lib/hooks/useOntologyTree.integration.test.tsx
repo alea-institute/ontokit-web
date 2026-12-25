@@ -40,6 +40,43 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("ontology tree through the real API client", () => {
+  it("keeps the open class and expanded branches when a session refresh replaces the token", async () => {
+    const { result, rerender } = renderHook(
+      ({ accessToken }) => useOntologyTree({ projectId: "project", accessToken, branchKey: "main" }),
+      { initialProps: { accessToken: "first-token" as string | undefined } },
+    );
+    await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+    await act(async () => { await result.current.navigateToNode(leaf); });
+    const nodes = result.current.nodes;
+    transport.mockClear();
+
+    rerender({ accessToken: "refreshed-token" });
+    expect(result.current.selectedIri).toBe(leaf);
+    expect(result.current.nodes).toBe(nodes);
+    expect(transport).not.toHaveBeenCalled();
+
+    // Later requests carry the new token.
+    await act(async () => { await result.current.expandNode(sibling); });
+    expect(new Headers(transport.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer refreshed-token");
+
+    // Signing out is a change of reader, so the tree starts over.
+    rerender({ accessToken: undefined });
+    await waitFor(() => expect(result.current.selectedIri).toBeNull());
+  });
+
+  it("reloads a tree that an expired token was refused once a new token arrives", async () => {
+    transport.mockImplementationOnce(async () => new Response("Token expired", { status: 401 }));
+    const { result, rerender } = renderHook(
+      ({ accessToken }) => useOntologyTree({ projectId: "project", accessToken, branchKey: "main" }),
+      { initialProps: { accessToken: "expired-token" } },
+    );
+    await waitFor(() => expect(result.current.error).toBe("Token expired"));
+    rerender({ accessToken: "refreshed-token" });
+    await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+    expect(result.current.error).toBeNull();
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
   it('preserves a newer selection when an older navigation completes', async () => {
     const { result } = await loadedTree();
     let finish!: (value: Response) => void;

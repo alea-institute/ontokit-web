@@ -119,15 +119,22 @@ export function useOntologyTree({
   const navigationRef = useRef(0);
   const [isExpandingAll, setIsExpandingAll] = useState(false);
 
+  // A session refresh replaces the token every so often, usually as the reader
+  // returns to the tab. That is the same reader looking at the same tree, so only
+  // signing in or out counts as a change; requests read the newest token here.
+  const isSignedIn = !!accessToken;
+  const accessTokenRef = useRef(accessToken);
+  useLayoutEffect(() => { accessTokenRef.current = accessToken; }, [accessToken]);
+
   // Save handlers may keep a tree callback across a branch switch.
-  const treeScope = useMemo(() => ({ projectId, accessToken, branchKey }), [projectId, accessToken, branchKey]);
+  const treeScope = useMemo(() => ({ projectId, isSignedIn, branchKey }), [projectId, isSignedIn, branchKey]);
   const activeTreeScope = useRef<typeof treeScope | null>(null);
   useLayoutEffect(() => {
     activeTreeScope.current = treeScope;
     return () => { activeTreeScope.current = null; };
   }, [treeScope]);
 
-  // Reset tree state when branch changes
+  // Reset tree state when the project, the branch or the sign-in state changes
   useEffect(() => {
     const scope = ++scopeRef.current;
     setNodes([]);
@@ -137,13 +144,13 @@ export function useOntologyTree({
     setIsLoading(false);
     setIsExpandingAll(false);
     return () => { scopeRef.current = scope + 1; };
-  }, [projectId, accessToken, branchKey]);
+  }, [treeScope]);
 
   /**
    * Load root classes
    */
   const loadRootClasses = useCallback(async () => {
-    if (!projectId) return;
+    if (!treeScope.projectId) return;
     const scope = scopeRef.current;
     const request = ++rootRequestRef.current;
     const isCurrent = () => scope === scopeRef.current && request === rootRequestRef.current;
@@ -152,7 +159,7 @@ export function useOntologyTree({
     setError(null);
 
     try {
-      const response = await projectOntologyApi.getRootClasses(projectId, accessToken, branchKey);
+      const response = await projectOntologyApi.getRootClasses(treeScope.projectId, accessTokenRef.current, treeScope.branchKey);
       if (!isCurrent()) return;
       setNodes(response.nodes.map(apiNodeToTreeNode));
       setTotalClasses(response.total_classes);
@@ -163,7 +170,7 @@ export function useOntologyTree({
     } finally {
       if (isCurrent()) setIsLoading(false);
     }
-  }, [projectId, accessToken, branchKey]);
+  }, [treeScope]);
 
   /**
    * Expand a node and load its children
@@ -180,7 +187,7 @@ export function useOntologyTree({
       );
 
       try {
-        const response = await projectOntologyApi.getClassChildren(projectId, iri, accessToken, branchKey);
+        const response = await projectOntologyApi.getClassChildren(treeScope.projectId, iri, accessTokenRef.current, treeScope.branchKey);
         if (scope !== scopeRef.current) return;
         const children = response.nodes.map(apiNodeToTreeNode);
 
@@ -205,7 +212,7 @@ export function useOntologyTree({
         console.error("Failed to expand node:", err);
       }
     },
-    [projectId, accessToken, branchKey]
+    [treeScope]
   );
 
   /**
@@ -238,7 +245,7 @@ export function useOntologyTree({
       const isCurrent = () => scope === scopeRef.current && navigation === navigationRef.current;
       try {
         // Fetch the ancestor path
-        const response = await projectOntologyApi.getClassAncestors(projectId, iri, accessToken, branchKey);
+        const response = await projectOntologyApi.getClassAncestors(treeScope.projectId, iri, accessTokenRef.current, treeScope.branchKey);
         if (!isCurrent()) return;
         const ancestorNodes = response.nodes;
 
@@ -258,7 +265,7 @@ export function useOntologyTree({
         setSelectedIri(iri);
       }
     },
-    [projectId, accessToken, branchKey, expandNode]
+    [treeScope, expandNode]
   );
 
   /**
@@ -293,7 +300,7 @@ export function useOntologyTree({
         // Expanding a parent whose children were never fetched would show the
         // new node alone, so fetch the rest and keep nodes the server lacks.
         if (parentUnloaded) {
-          void projectOntologyApi.getClassChildren(treeScope.projectId, parentIri, treeScope.accessToken, treeScope.branchKey).then((response) => {
+          void projectOntologyApi.getClassChildren(treeScope.projectId, parentIri, accessTokenRef.current, treeScope.branchKey).then((response) => {
             if (activeTreeScope.current !== treeScope) return;
             const fetched = response.nodes.map(apiNodeToTreeNode);
             const fetchedIris = new Set(fetched.map((child) => child.iri));
@@ -542,6 +549,13 @@ export function useOntologyTree({
   useEffect(() => {
     loadRootClasses();
   }, [loadRootClasses]);
+
+  // A load refused for an expired token gets another try once a new one arrives.
+  const loadFailedRef = useRef(false);
+  loadFailedRef.current = error !== null;
+  useEffect(() => {
+    if (accessToken && loadFailedRef.current) loadRootClasses();
+  }, [accessToken, loadRootClasses]);
 
   return {
     nodes,
