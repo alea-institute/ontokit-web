@@ -836,7 +836,9 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
                 classDetail
               ) : activeTab === "properties" ? (
                 <PropertyDetailPanel
-                  key={selectedPropertyIri ?? "no-property"}
+                  // The selection outlives a branch switch; the edit fields must not,
+                  // or a save would write the old branch's values to the new one.
+                  key={`${activeBranch ?? ""}|${selectedPropertyIri ?? "no-property"}`}
                   projectId={projectId}
                   propertyIri={selectedPropertyIri}
                   sourceContent={sourceContent || ""}
@@ -864,7 +866,7 @@ export function DeveloperEditorLayout(props: DeveloperEditorLayoutProps) {
                 />
               ) : (
                 <IndividualDetailPanel
-                  key={selectedIndividualIri ?? "no-individual"}
+                  key={`${activeBranch ?? ""}|${selectedIndividualIri ?? "no-individual"}`}
                   projectId={projectId}
                   individualIri={selectedIndividualIri}
                   sourceContent={sourceContent || ""}

@@ -72,6 +72,7 @@ let revisionStatus: number;
 let lintStatus: object | null;
 let lintIssues: object[];
 let extraBranches: object[];
+let featureSource: string | null;
 let projectResponse: object;
 let trustStatus: number;
 let trustCapabilities: { tier: string; can_mint_entities: boolean; accepted_count: number; promotion_threshold: number };
@@ -177,7 +178,7 @@ beforeEach(() => {
   boundary.monacoProps = {};
   boundary.mountMonaco = null;
   boundary.syncMonacoValue = null;
-  boundary.search = new URLSearchParams(); ancestorStatus = 200; revisionStatus = 200; lintStatus = null; lintIssues = []; extraBranches = [];
+  boundary.search = new URLSearchParams(); ancestorStatus = 200; revisionStatus = 200; lintStatus = null; lintIssues = []; extraBranches = []; featureSource = null;
   sessionStorage.removeItem("ontokit:branch:route-project");
   llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; nestPerson = false; classParents = [];
   generationStatus = 200;
@@ -269,6 +270,7 @@ beforeEach(() => {
     if (path.endsWith("/suggestions/pending")) return json({ items: [] });
     if (path.endsWith("/branches")) return json({ items: [{ name: "main", is_current: true }, ...extraBranches], current_branch: "main", default_branch: "main" });
     if (path.endsWith("/normalization/status")) return json({ needs_normalization: false });
+    if (path.endsWith("/revisions/file") && featureSource && String(input).includes("version=feature")) return json({ content: featureSource, revision: "feature-commit", filename: "ontology.ttl" });
     if (path.endsWith("/revisions/file")) return sourceStatus === 200 ? json({ content: sourceContent, revision: sourceRevision, filename: "ontology.ttl" }) : json({ detail: "Source unavailable" }, sourceStatus);
     if (path.endsWith("/source")) {
       savedBodies.push(JSON.parse(String(init?.body)));
@@ -1512,6 +1514,39 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(sessionStorage.getItem("ontokit:branch:route-project")).toBe("feature");
     expect(savedBodies).toEqual([]);
   });
+
+  it.each([
+    ["standard", "property"], ["standard", "individual"], ["developer", "property"], ["developer", "individual"],
+  ] as const)("keeps each branch's own values when the branch changes under an open form (%s, %s)", async (mode, type) => {
+    extraBranches = [{ name: "feature", is_current: false }];
+    const label = await openEntityForm(type);
+    act(() => useEditorModeStore.getState().setEditorMode(mode));
+    if (mode === "standard") {
+      fireEvent.click(await screen.findByRole("button", { name: type === "property" ? "Properties" : "Individuals" }));
+      fireEvent.click(await screen.findByText("Original entity"));
+    }
+    const onMain = (mode === "standard" ? await screen.findByDisplayValue("Original entity") : label) as HTMLInputElement;
+    featureSource = sourceContent.replace("Original entity", "Feature entity").replace("Preserved comment", "Feature comment");
+
+    // An edit not yet saved belongs to the branch it was made on.
+    fireEvent.change(onMain, { target: { value: "Edited on main" } }); fireEvent.blur(onMain);
+    fireEvent.click(screen.getByRole("button", { name: "main" }));
+    fireEvent.click(await screen.findByRole("option", { name: "feature" }));
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    expect(requests.find(r => r.path.endsWith("/source"))?.search).toBe("?branch=main");
+    expect(savedBodies[0]).toMatchObject({ base_revision: "base-commit" });
+    expect((savedBodies[0] as { content: string }).content).toContain("Edited on main");
+
+    // The background preload brings the new branch's source after two seconds.
+    const onFeature = await screen.findByDisplayValue("Feature entity", {}, { timeout: 5000 }) as HTMLInputElement;
+    await editAndSave(onFeature, "Renamed on feature");
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    expect(requests.filter(r => r.path.endsWith("/source"))[1].search).toBe("?branch=feature");
+    expect(savedBodies[1]).toMatchObject({ base_revision: "feature-commit" });
+    const saved = (savedBodies[1] as { content: string }).content;
+    expect(saved).toContain('"Feature comment"@en');
+    expect(saved).not.toContain("Preserved comment");
+  }, 15000);
 
   it.each([false, true])("creates a subclass under its selected tree parent (nested: %s)", async nested => {
     nestPerson = nested;
