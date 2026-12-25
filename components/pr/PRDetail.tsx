@@ -529,10 +529,10 @@ export function PRDetail({
 
       {/* Tabs */}
       <div className="border-b border-slate-200 dark:border-slate-700">
-        <div className="flex gap-4">
+        <div className="flex gap-4 overflow-x-auto">
           <button
             className={cn(
-              "flex items-center gap-2 border-b-2 px-1 pb-2 text-sm font-medium",
+              "flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-1 pb-2 text-sm font-medium",
               activeTab === "conversation"
                 ? "border-primary-600 text-primary-700 dark:border-primary-400 dark:text-primary-300"
                 : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -550,7 +550,7 @@ export function PRDetail({
           </button>
           <button
             className={cn(
-              "flex items-center gap-2 border-b-2 px-1 pb-2 text-sm font-medium",
+              "flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-1 pb-2 text-sm font-medium",
               activeTab === "commits"
                 ? "border-primary-600 text-primary-700 dark:border-primary-400 dark:text-primary-300"
                 : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -568,7 +568,7 @@ export function PRDetail({
           </button>
           <button
             className={cn(
-              "flex items-center gap-2 border-b-2 px-1 pb-2 text-sm font-medium",
+              "flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-1 pb-2 text-sm font-medium",
               activeTab === "files"
                 ? "border-primary-600 text-primary-700 dark:border-primary-400 dark:text-primary-300"
                 : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
