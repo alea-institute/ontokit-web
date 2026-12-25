@@ -44,6 +44,7 @@ import {
   type GeneratedEntityInput,
   type GeneratedEntityPersistenceMode,
 } from "@/lib/editor/generatedEntityPersistence";
+import { saveOpenForms } from "@/lib/editor/openForms";
 import { saveSuggestionUpdate } from "@/lib/editor/suggestionSessionPersistence";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
@@ -1120,6 +1121,13 @@ export default function EditorPage() {
     }
   }, [proposeRequested, isLoading, status, project, canPropose, anonymousSuggestion.isActive, handleProposeEdit, searchParamsString, router, pathname]);
 
+  // A form saves when the author leaves it, so its last edit may still be
+  // waiting. A submission without that edit would be missing it silently.
+  const submitAfterSaving = useCallback(async (openDialog: () => void) => {
+    if (await saveOpenForms()) openDialog();
+    else toast.error("Your last edit is not saved yet", "Check the open form, then submit again.");
+  }, [toast]);
+
   // Handle "Submit Proposal" — called by CreditModal for EVERY exit path
   // (save / skip / dismiss). The honeypot value is forwarded verbatim so the
   // server-side control (filled honeypot -> silent fake success) actually
@@ -1553,7 +1561,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-amber-600 hover:bg-amber-700"
-                  onClick={() => setSubmitDialogOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setSubmitDialogOpen(true))}
                   disabled={suggestionSession.status === "saving" || suggestionSession.status === "submitting"}
                 >
                   <Lightbulb className="h-4 w-4" />
@@ -1570,7 +1578,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-emerald-600 hover:bg-emerald-700 max-md:min-h-11 max-md:flex-1 max-md:justify-center"
-                  onClick={() => setCreditModalOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setCreditModalOpen(true))}
                 >
                   <Pencil className="h-4 w-4" />
                   Submit Proposal

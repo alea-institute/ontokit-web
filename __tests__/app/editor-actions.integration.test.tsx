@@ -1587,6 +1587,46 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
   });
 
+  describe("an edit still waiting in the open form", () => {
+    const editAgain = async (label: HTMLInputElement) => {
+      fireEvent.change(label, { target: { value: "Second edit" } }); fireEvent.blur(label);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
+    };
+
+    it.each(["class", "property"] as const)("joins the suggestions a contributor submits (%s)", async type => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      const label = await openSuggestionForm(type);
+      await editAndSave(label, "First edit");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      await editAgain(await screen.findByDisplayValue("First edit") as HTMLInputElement);
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Suggestions/ }));
+      const dialog = await screen.findByRole("dialog", { name: "Submit Suggestions" });
+      expect(suggestionBodies).toHaveLength(2);
+      expect(suggestionBodies[1].content).toContain('"Second edit"@en');
+      expect(within(dialog).getByText("Second edit")).toBeDefined();
+    });
+
+    it("joins a visitor's proposal", async () => {
+      await saveAnonymousProposal();
+      await editAgain(await screen.findByDisplayValue("Anonymous label") as HTMLInputElement);
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Proposal/ }));
+      await screen.findByRole("dialog");
+      expect(suggestionBodies.at(-1)!.content).toContain('"Second edit"@en');
+    });
+
+    it("holds the submission back when it cannot be saved", async () => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      await editAndSave(await openSuggestionForm("class"), "First edit");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      await editAgain(await screen.findByDisplayValue("First edit") as HTMLInputElement);
+      suggestionFailure = "save";
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Suggestions/ }));
+      await screen.findByText("Your last edit is not saved yet");
+      expect(screen.queryByRole("dialog", { name: "Submit Suggestions" })).toBeNull();
+      expect(screen.getByDisplayValue("Second edit")).toBeDefined();
+    });
+  });
+
   it("discards an active suggestion session when switching the editor branch", async () => {
     extraBranches = [{ name: "feature", is_current: false }];
     projectResponse = { ...projectResponse, user_role: "suggester" };
