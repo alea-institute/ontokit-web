@@ -34,6 +34,7 @@ import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
 import { projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
+import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
 import { generateTurtleSnippet } from "@/lib/ontology/turtleSnippetGenerator";
 import {
@@ -49,7 +50,7 @@ import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
-import { matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
+import { iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
   type IriSuffixPattern,
@@ -61,9 +62,11 @@ import { KeyboardShortcutDialog } from "@/components/editor/KeyboardShortcutDial
 import { SuggestionSubmitDialog } from "@/components/editor/SuggestionSubmitDialog";
 import { useSuggestionSession } from "@/lib/hooks/useSuggestionSession";
 import { useSuggestionBeacon } from "@/lib/hooks/useSuggestionBeacon";
+import { ResumeFailureBanner } from "@/components/editor/ResumeFailureBanner";
 import { DeleteImpactAnalysis } from "@/components/editor/DeleteImpactAnalysis";
 import { RemoteSyncIndicator } from "@/components/editor/RemoteSyncIndicator";
 import { ShareButton } from "@/components/editor/ShareButton";
+import type { ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
 import { useAnonymousSuggestion } from "@/lib/hooks/useAnonymousSuggestion";
 import { CreditModal } from "@/components/suggestions/CreditModal";
 import { ProposalSubmittedDialog } from "@/components/editor/ProposalSubmittedDialog";
@@ -109,6 +112,9 @@ export default function EditorPage() {
   // `${type}:${iri}` is consumed at most once per page-instance — if the URL
   // changes mid-session, we apply the new key, but we never re-apply a key.
   const consumedSelectionRef = useRef<string | null>(null);
+  // The class on screen when review moves the editor to its draft. The tree resets with the
+  // branch, so the class is selected again once the draft's tree is in.
+  const carriedSelectionRef = useRef<{ iri: string; branch: string } | null>(null);
   const initialBranch = resumeBranchParam
     || (() => { try { return sessionStorage.getItem(`ontokit:branch:${projectId}`); } catch { return null; } })()
     || undefined;
@@ -157,6 +163,7 @@ export default function EditorPage() {
   const viewer = useProjectViewer({
     projectId,
     accessToken: session?.accessToken,
+    userId: session?.user?.id,
     sessionStatus: status,
     activeBranch,
     proposalBranch: authMode !== "required" && anonymousSuggestion.isActive ? anonymousSuggestion.branch ?? undefined : undefined,
@@ -241,6 +248,18 @@ export default function EditorPage() {
   // most once via consumedSelectionRef — that way an in-page selection change
   // (which doesn't update the URL) isn't undone on the next render.
   useEffect(() => {
+    const carried = carriedSelectionRef.current;
+    if (carried) {
+      if (activeBranch !== carried.branch || isTreeLoading || !nodes.length) return;
+      if (selectedIri === null) {
+        carriedSelectionRef.current = null;
+        void navigateToNode(carried.iri);
+        return;
+      }
+      // Still the old branch's tree, or the reviewer has already moved on.
+      if (selectedIri === carried.iri) return;
+      carriedSelectionRef.current = null;
+    }
     if (!initialSelection || !activeBranch) return;
     const key = `${initialSelection.type}:${initialSelection.iri}`;
     if (consumedSelectionRef.current === key) return;
@@ -502,7 +521,8 @@ export default function EditorPage() {
     const prefixMap = new Map<string, string>();
     const externalNamespaces = new Set(commonPrefixes.map((p) => p.namespace));
 
-    for (const line of sourceContent.split("\n")) {
+    for (const { text: line, inLiteral } of iterateCodeLines(sourceContent)) {
+      if (inLiteral) continue;
       const base = matchBaseDeclaration(line);
       if (base) {
         internalNamespaces.add(base);
@@ -1026,9 +1046,11 @@ export default function EditorPage() {
     if (!saved) {
       // A concurrent save was in flight (or the save failed — errors already
       // toast via onError). Do NOT report success or update local state for a
-      // change that never reached the session branch.
-      toast.error("Change not saved", "A previous save was still in progress or the save failed — please retry.");
-      return;
+      // change that never reached the session branch. Throwing keeps the
+      // author's draft: returning would tell the form it was saved.
+      const reason = "A previous save was still in progress or the save failed — please retry.";
+      toast.error("Change not saved", reason);
+      throw new Error(reason);
     }
 
     setSourceContent(modifiedSource);
@@ -1115,23 +1137,29 @@ export default function EditorPage() {
     await anonymousSuggestion.submitSession(note || undefined, name ?? undefined, email ?? undefined, website);
   }, [anonymousSuggestion]);
 
+  // Where to read a class from while proposing changes: the session's branch
+  // once it holds a save. Every class save rewrites all of the class's values,
+  // so values read from the base branch would undo what was already suggested.
+  const classSourceBranch = isAnonymousProposalMode && anonymousSuggestion.branch
+    ? anonymousSuggestion.branch
+    : isSuggestionMode && suggestionSession.changesCount > 0 && suggestionSession.branch
+    ? suggestionSession.branch
+    : activeBranch;
+
   // Handle drag-and-drop reparent class
   // Fetches full class detail, modifies parent_iris, then routes through the appropriate save handler
-  const handleReparentClass = useCallback(async (
-    classIri: string,
-    _oldParentIris: string[],
-    newParentIris: string[],
-    mode: "move" | "add",
-  ) => {
+  const handleReparentClass = useCallback<ReparentHandler>(async (classIri, _oldParentIris, newParentIris, mode, restoreParentIris) => {
     if (!isAnonymousProposalMode && !isSuggestionMode && !canWrite) throw new Error("Not authenticated");
     if (isSuggestionMode && !session?.accessToken) throw new Error("Not authenticated");
 
     // Fetch the full class detail to get authoritative parent_iris
-    const detail = await projectOntologyApi.getClassDetail(projectId, classIri, session?.accessToken, activeBranch);
+    const detail = await projectOntologyApi.getClassDetail(projectId, classIri, session?.accessToken, classSourceBranch);
 
     // Build new parent list based on mode
     let updatedParentIris: string[];
-    if (newParentIris.length === 0) {
+    if (restoreParentIris) {
+      updatedParentIris = restoreParentIris;
+    } else if (newParentIris.length === 0) {
       // Dropped on root zone — remove all parents
       updatedParentIris = [];
     } else if (mode === "add") {
@@ -1175,7 +1203,8 @@ export default function EditorPage() {
       ? handleSuggestClassUpdate
       : handleUpdateClass;
     await saveHandler(classIri, payload);
-  }, [session, canWrite, projectId, activeBranch, isAnonymousProposalMode, isSuggestionMode, handleUpdateClass, handleSuggestClassUpdate, handleAnonymousClassUpdate]);
+    return detail.parent_iris;
+  }, [session, canWrite, projectId, classSourceBranch, isAnonymousProposalMode, isSuggestionMode, handleUpdateClass, handleSuggestClassUpdate, handleAnonymousClassUpdate]);
 
   // Handle branch change
   const handleBranchChange = useCallback((branchName: string) => {
@@ -1203,11 +1232,13 @@ export default function EditorPage() {
   const [reviewBarHeight, setReviewBarHeight] = useState(0);
   // The review provider writes the URL itself, so this only points the editor at the branch.
   const switchBranchForReview = useCallback((branchName: string) => {
+    // Review's code can load after the tree has opened a link's class; entering keeps that class.
+    carriedSelectionRef.current = selectedIri && branchName === reviewState.head ? { iri: selectedIri, branch: branchName } : null;
     setActiveBranch(branchName);
     resetSourceState();
     // The branch selector follows through `requestedBranch`.
     setReviewBranch(branchName);
-  }, [resetSourceState]);
+  }, [resetSourceState, selectedIri, reviewState.head]);
   const navigateForReview = useCallback((iri: string, type?: string) => {
     entityNavigationRef.current?.(iri, type);
   }, []);
@@ -1567,7 +1598,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions`}>
                   <Button variant="ghost" size="sm" className="gap-2 text-amber-700 dark:text-amber-400">
                     <Lightbulb className="h-4 w-4" />
-                    <span className="hidden sm:inline">My Suggestions</span>
+                    <span className="max-sm:sr-only">My Suggestions</span>
                   </Button>
                 </Link>
               )}
@@ -1577,7 +1608,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions/review`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <Eye className="h-4 w-4" />
-                    <span className="hidden sm:inline">Review</span>
+                    <span className="max-sm:sr-only">Review</span>
                     <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
                       {pendingSuggestionCount}
                     </span>
@@ -1632,7 +1663,7 @@ export default function EditorPage() {
                       title="Ontology normalization recommended"
                     >
                       <RefreshCw className="h-4 w-4" />
-                      <span className="hidden sm:inline">Normalize</span>
+                      <span className="max-sm:sr-only">Normalize</span>
                     </Button>
                   </Link>
                 )}
@@ -1645,7 +1676,7 @@ export default function EditorPage() {
                   className="gap-2"
                 >
                   <Activity className="h-4 w-4" />
-                  <span className="hidden sm:inline">Health</span>
+                  <span className="max-sm:sr-only">Health</span>
                   {lintSummary && lintSummary.total_issues > 0 && (
                     <span className={`rounded-full px-1.5 py-0.5 text-xs font-medium ${
                       lintSummary.error_count > 0
@@ -1663,7 +1694,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/pull-requests`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <GitPullRequest className="h-4 w-4" />
-                    <span className="hidden sm:inline">PRs</span>
+                    <span className="max-sm:sr-only">PRs</span>
                     {openPRCount > 0 && (
                       <span className="rounded-full bg-primary-100 px-1.5 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
                         {openPRCount}
@@ -1695,10 +1726,13 @@ export default function EditorPage() {
           </div>
         </div>
 
-        {isResumeReadOnly && suggestionSession.error && (
-          <div role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-            {suggestionSession.error} The editor is read-only. Return to My Suggestions to try again.
-          </div>
+        {isResumeReadOnly && (
+          <ResumeFailureBanner
+            key={resumeSessionParam}
+            error={suggestionSession.error}
+            suggestionsHref={`/projects/${projectId}/suggestions`}
+            onRetry={suggestionSession.retryResume}
+          />
         )}
 
         {/* Review bar — present only in review mode; the panes below give up its height. */}
@@ -1717,6 +1751,7 @@ export default function EditorPage() {
                   projectId={projectId}
                   accessToken={session?.accessToken}
                   activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
+                  classSourceBranch={reviewActive ? undefined : classSourceBranch}
                   canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
                   reviewView={reviewView}
                   onReviewViewChange={setReviewView}
@@ -1803,6 +1838,7 @@ export default function EditorPage() {
                 projectId={projectId}
                 accessToken={session?.accessToken}
                 activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
+                classSourceBranch={reviewActive ? undefined : classSourceBranch}
                 canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
                   reviewView={reviewView}
                   onReviewViewChange={setReviewView}
@@ -1872,7 +1908,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Health Check (available in both modes) */}
           {showHealthCheck && (
-            <div className="w-96 flex-shrink-0">
+            <div className="w-96 flex-shrink-0 max-md:absolute max-md:inset-0 max-md:z-30 max-md:w-full">
               <HealthCheckPanel
                 projectId={projectId}
                 accessToken={session?.accessToken}
@@ -1880,6 +1916,8 @@ export default function EditorPage() {
                 isOpen={showHealthCheck}
                 onClose={() => setShowHealthCheck(false)}
                 onNavigateToClass={(iri, subjectType) => {
+                  // On a phone the panel covers the entity it opens.
+                  if (isSinglePaneViewport()) setShowHealthCheck(false);
                   if (entityNavigationRef.current) {
                     entityNavigationRef.current(iri, subjectType);
                   } else {

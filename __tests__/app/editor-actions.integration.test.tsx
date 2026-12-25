@@ -72,6 +72,7 @@ let revisionStatus: number;
 let lintStatus: object | null;
 let lintIssues: object[];
 let extraBranches: object[];
+let featureSource: string | null;
 let projectResponse: object;
 let trustStatus: number;
 let trustCapabilities: { tier: string; can_mint_entities: boolean; accepted_count: number; promotion_threshold: number };
@@ -177,7 +178,7 @@ beforeEach(() => {
   boundary.monacoProps = {};
   boundary.mountMonaco = null;
   boundary.syncMonacoValue = null;
-  boundary.search = new URLSearchParams(); ancestorStatus = 200; revisionStatus = 200; lintStatus = null; lintIssues = []; extraBranches = [];
+  boundary.search = new URLSearchParams(); ancestorStatus = 200; revisionStatus = 200; lintStatus = null; lintIssues = []; extraBranches = []; featureSource = null;
   sessionStorage.removeItem("ontokit:branch:route-project");
   llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; nestPerson = false; classParents = [];
   generationStatus = 200;
@@ -242,7 +243,9 @@ beforeEach(() => {
       // The API serves no project-scoped class write (alea#56); any non-GET here is a regression.
       if (init?.method && init.method !== 'GET') { unexpected.push(init.method + ' ' + path); return json({ detail: 'Method Not Allowed' }, 405); }
       if (classDetailReady) await classDetailReady;
-      return json({ iri, labels: [{ value: 'Person', lang: 'en' }], comments: [], parent_iris: classParents, parent_labels: {}, annotations: classAnnotations, deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
+      const onDraft = String(input).includes(encodeURIComponent("suggestion/draft")) && suggestionBodies.at(-1);
+      const suggested = onDraft && parseBlockTriples(onDraft.content, iri)?.find(t => t.predicate.endsWith("#label"))?.object.value;
+      return json({ iri, labels: [{ value: suggested || 'Person', lang: 'en' }], comments: [], parent_iris: classParents, parent_labels: {}, annotations: classAnnotations, deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     }
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/OldParent"))) return json({ parent_iris: [] });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Sibling"))) return json({ iri: "https://example.test/Sibling", labels: [{ value: "Sibling", lang: "en" }], comments: [], parent_iris: [], parent_labels: {}, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
@@ -269,6 +272,7 @@ beforeEach(() => {
     if (path.endsWith("/suggestions/pending")) return json({ items: [] });
     if (path.endsWith("/branches")) return json({ items: [{ name: "main", is_current: true }, ...extraBranches], current_branch: "main", default_branch: "main" });
     if (path.endsWith("/normalization/status")) return json({ needs_normalization: false });
+    if (path.endsWith("/revisions/file") && featureSource && String(input).includes("version=feature")) return json({ content: featureSource, revision: "feature-commit", filename: "ontology.ttl" });
     if (path.endsWith("/revisions/file")) return sourceStatus === 200 ? json({ content: sourceContent, revision: sourceRevision, filename: "ontology.ttl" }) : json({ detail: "Source unavailable" }, sourceStatus);
     if (path.endsWith("/source")) {
       savedBodies.push(JSON.parse(String(init?.body)));
@@ -1073,12 +1077,21 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     if (failure === "save") {
       await screen.findByText("Change not saved");
       expect(screen.queryByText('Proposed update to "Anonymous label"')).toBeNull();
+      // The edit stays in the local draft, so a retry can still send it.
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(Object.values(useDraftStore.getState().drafts)[0]?.labels[0].value).toBe("Anonymous label");
+      anonymousFailure = null;
+      fireEvent.click(retry);
+      await screen.findByText('Proposed update to "Anonymous label"');
+      expect(suggestionBodies).toHaveLength(2);
+      expect(suggestionBodies[1].content).toBe(suggestionBodies[0].content);
+      expect(Object.values(useDraftStore.getState().drafts)).toHaveLength(0);
     } else {
       await screen.findByText('Proposed update to "Anonymous label"');
       expect(screen.getByRole("button", { name: /Submit Proposal/ })).toBeDefined();
     }
     expect(savedBodies).toEqual([]);
-    expect(suggestionBodies).toHaveLength(1);
+    expect(suggestionBodies).toHaveLength(failure === "save" ? 2 : 1);
     expect(parseBlockTriples(suggestionBodies[0].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "Anonymous label", lang: "en" } });
     expect(requests.find(r => r.path.endsWith("/anonymous-session/save"))).toMatchObject({ method: "PUT", authorization: null, anonymousToken: "fixture-anonymous-token" });
   });
@@ -1344,6 +1357,15 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(parents?.sort()).toEqual((mode === "root" ? [] : mode.startsWith("add") ? [oldParent, otherParent, destination] : [otherParent, destination]).sort());
     await screen.findByText('Moved "Person"');
     expect(savedBodies[0]).toMatchObject({ base_revision: "base-commit", commit_message: "Update class Person" });
+
+    // Undo restores every parent, not only the one the tree showed.
+    const original = classParents;
+    classParents = parents as string[];
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    const undone = parseBlockTriples((savedBodies[1] as { content: string }).content, iri)
+      ?.filter(t => t.predicate === "http://www.w3.org/2000/01/rdf-schema#subClassOf").map(t => t.object.value);
+    expect(undone?.sort()).toEqual([...original].sort());
   });
 
   it.each([["standard", false], ["developer", false], ["developer", true]] as const)("keeps a drag to a new parent when the open class form saves next (%s, edit waiting: %s)", async (mode, waiting) => {
@@ -1528,6 +1550,43 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(screen.getByText("Person")).toBeDefined(); expect(savedBodies).toEqual([]);
   });
 
+  it("keeps an earlier suggestion when its class is opened and edited again", async () => {
+    extraTreeNodes = [{ iri: "https://example.test/Sibling", label: "Sibling", child_count: 0 }];
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    await editAndSave(await openSuggestionForm("class"), "Suggested label");
+    await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+
+    fireEvent.click(screen.getByText("Sibling"));
+    await waitFor(() => expect((screen.getByPlaceholderText("Label text") as HTMLInputElement).value).toBe("Sibling"));
+    fireEvent.click(screen.getByRole("treeitem", { name: /Suggested label/ }));
+    await waitFor(() => expect((screen.getByPlaceholderText("Label text") as HTMLInputElement).value).not.toBe("Sibling"));
+    const comment = screen.getByRole("textbox", { name: "Comment (en), row 1" });
+    fireEvent.change(comment, { target: { value: "A comment" } }); fireEvent.blur(comment);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(suggestionBodies).toHaveLength(2));
+    expect(suggestionBodies[1].content).toContain('"A comment"@en');
+    expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
+  });
+
+  it("keeps an earlier suggestion when its class is moved", async () => {
+    const destination = "https://example.test/Destination";
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }];
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    await editAndSave(await openSuggestionForm("class"), "Suggested label");
+    await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+
+    const row = await screen.findByRole("treeitem", { name: /Suggested label/ }); row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await waitFor(() => expect(suggestionBodies).toHaveLength(2));
+    expect(parseBlockTriples(suggestionBodies[1].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
+    expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
+  });
+
   it("discards an active suggestion session when switching the editor branch", async () => {
     extraBranches = [{ name: "feature", is_current: false }];
     projectResponse = { ...projectResponse, user_role: "suggester" };
@@ -1542,6 +1601,39 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(sessionStorage.getItem("ontokit:branch:route-project")).toBe("feature");
     expect(savedBodies).toEqual([]);
   });
+
+  it.each([
+    ["standard", "property"], ["standard", "individual"], ["developer", "property"], ["developer", "individual"],
+  ] as const)("keeps each branch's own values when the branch changes under an open form (%s, %s)", async (mode, type) => {
+    extraBranches = [{ name: "feature", is_current: false }];
+    const label = await openEntityForm(type);
+    act(() => useEditorModeStore.getState().setEditorMode(mode));
+    if (mode === "standard") {
+      fireEvent.click(await screen.findByRole("button", { name: type === "property" ? "Properties" : "Individuals" }));
+      fireEvent.click(await screen.findByText("Original entity"));
+    }
+    const onMain = (mode === "standard" ? await screen.findByDisplayValue("Original entity") : label) as HTMLInputElement;
+    featureSource = sourceContent.replace("Original entity", "Feature entity").replace("Preserved comment", "Feature comment");
+
+    // An edit not yet saved belongs to the branch it was made on.
+    fireEvent.change(onMain, { target: { value: "Edited on main" } }); fireEvent.blur(onMain);
+    fireEvent.click(screen.getByRole("button", { name: "main" }));
+    fireEvent.click(await screen.findByRole("option", { name: "feature" }));
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    expect(requests.find(r => r.path.endsWith("/source"))?.search).toBe("?branch=main");
+    expect(savedBodies[0]).toMatchObject({ base_revision: "base-commit" });
+    expect((savedBodies[0] as { content: string }).content).toContain("Edited on main");
+
+    // The background preload brings the new branch's source after two seconds.
+    const onFeature = await screen.findByDisplayValue("Feature entity", {}, { timeout: 5000 }) as HTMLInputElement;
+    await editAndSave(onFeature, "Renamed on feature");
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    expect(requests.filter(r => r.path.endsWith("/source"))[1].search).toBe("?branch=feature");
+    expect(savedBodies[1]).toMatchObject({ base_revision: "feature-commit" });
+    const saved = (savedBodies[1] as { content: string }).content;
+    expect(saved).toContain('"Feature comment"@en');
+    expect(saved).not.toContain("Preserved comment");
+  }, 15000);
 
   it.each([false, true])("creates a subclass under its selected tree parent (nested: %s)", async nested => {
     nestPerson = nested;
@@ -1867,6 +1959,37 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(requests.find(r => r.path.endsWith("/suggestion-session/resubmit"))).toMatchObject({ method: "POST" });
   });
 
+  it("offers a retry and the suggestions list when resuming conflicts", async () => {
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    boundary.search = new URLSearchParams({ resumeSession: "suggestion-session", branch: "suggestion/draft" });
+    extraBranches = [{ name: "suggestion/draft", is_current: false }];
+    const session = { session_id: "suggestion-session", branch: "suggestion/draft", status: "changes-requested", changes_count: 1, entities_modified: ["Person"] };
+    resumableSessions = [session];
+    reopenStatus = 409;
+    mount();
+
+    const banner = (await screen.findByText(/The editor is read-only/)).parentElement!;
+    expect(banner.textContent).toContain("Reopen refused");
+    expect(within(banner).getByRole("link", { name: "My Suggestions" }).getAttribute("href")).toBe("/projects/route-project/suggestions");
+
+    // A second refusal keeps the explanation and the control in place.
+    const reopens = () => requests.filter(r => r.path.endsWith("/suggestion-session/reopen")).length;
+    const retry = within(banner).getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(reopens()).toBe(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" }).getAttribute("aria-disabled")).toBe("false"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText(/The editor is read-only/).textContent).toContain("Reopen refused");
+
+    // Another tab reopened it: retrying adopts the active session.
+    resumableSessions = [{ ...session, status: "active" }];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/The editor is read-only/)).toBeNull());
+    expect(await screen.findByRole("button", { name: /Resubmit Suggestions/ })).toBeDefined();
+    expect(reopens()).toBe(2);
+  });
+
   it.each(["submitted", "missing", "forbidden", "reopen-refused"])("reports an unavailable resumed session (%s) without changing source", async state => {
     projectResponse = { ...projectResponse, user_role: "suggester" };
     boundary.search = new URLSearchParams({ resumeSession: "suggestion-session", branch: "suggestion/draft" });
@@ -2018,6 +2141,22 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+
+  it.each(["suggester", "owner"])("keeps every toolbar control named for a %s when a phone hides its text", async role => {
+    projectResponse = { ...projectResponse, user_role: role };
+    mount();
+    await screen.findByText("Person");
+    // The phone rule behind Tailwind's `hidden sm:inline`, which this DOM would not otherwise apply.
+    const phone = document.createElement("style");
+    phone.textContent = ".hidden { display: none }";
+    document.head.append(phone);
+    try {
+      const names = role === "owner" ? ["Health", "History", "PRs"] : ["Health", "History", "PRs", "My Suggestions"];
+      for (const name of names) expect.soft(screen.queryAllByRole("button", { name: new RegExp(`^${name}`) }), name).toHaveLength(1);
+    } finally {
+      phone.remove();
+    }
+  });
 });
 
 it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {

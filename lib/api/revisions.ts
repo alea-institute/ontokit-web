@@ -2,7 +2,7 @@
  * Revisions and Branches API client
  */
 
-import { api } from "./client";
+import { api, ApiError } from "./client";
 
 // Types
 
@@ -198,16 +198,22 @@ export const branchesApi = {
     ),
 
   /**
-   * Delete a branch
+   * Delete a branch. A 404 means it is already gone (another tab, another
+   * person, or a merge that deleted it), which is what the caller asked for.
    */
-  delete: (projectId: string, branchName: string, token: string, force = false) =>
-    api.delete(
-      `/api/v1/projects/${projectId}/branches/${encodeURIComponent(branchName)}`,
-      {
-        params: { force },
-        headers: { Authorization: `Bearer ${token}` },
-      }
-    ),
+  delete: async (projectId: string, branchName: string, token: string, force = false): Promise<void> => {
+    try {
+      await api.delete(
+        `/api/v1/projects/${projectId}/branches/${encodeURIComponent(branchName)}`,
+        {
+          params: { force },
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+    }
+  },
 
   /**
    * Save user's branch preference (fire-and-forget)

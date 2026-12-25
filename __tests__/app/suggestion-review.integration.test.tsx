@@ -7,8 +7,8 @@ import SuggestionReviewPage from "@/app/projects/[id]/suggestions/review/page";
 import type { SuggestionSessionSummary } from "@/lib/api/suggestions";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
 
-const auth = vi.hoisted(() => ({ token: "review-token" as string | undefined }));
-vi.mock("next-auth/react", () => ({ useSession: () => ({ data: auth.token ? { accessToken: auth.token } : null, status: "authenticated" }) }));
+const auth = vi.hoisted(() => ({ token: "review-token" as string | undefined, userId: "reviewer-one" }));
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: auth.token ? { accessToken: auth.token, user: { id: auth.userId } } : null, status: "authenticated" }) }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "project-review" }), useSearchParams: () => new URLSearchParams() }));
 // Site chrome has separate notification/auth queries unrelated to the review workflow.
 vi.mock("@/components/layout/header", () => ({ Header: () => <header>Site header</header> }));
@@ -30,10 +30,13 @@ function mount() {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
 }
-async function ready() { await screen.findByRole("heading", { name: "Review Suggestions" }); }
+async function ready() {
+  await screen.findByRole("heading", { name: "Review Suggestions" });
+  await waitFor(() => expect(screen.queryByText("Loading suggestions")).toBeNull());
+}
 function posted() { return fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"); }
 beforeEach(() => {
-  auth.token = "review-token"; actionGate = undefined;
+  auth.token = "review-token"; auth.userId = "reviewer-one"; actionGate = undefined;
   diffResponse = () => json({ files_changed: 1, total_additions: 1, total_deletions: 0, files: [{ path: "ontology.ttl", change_type: "modified", additions: 1, deletions: 0, patch: "+:Person a owl:Class ." }] });
   items = [suggestion("Ada"), suggestion("Bea")]; role = "editor"; projectStatus = 200; pendingStatus = 200; actionStatus = 200;
   bulk = () => { items = []; return json({ succeeded: ["Ada", "Bea"], failed: [] }); };
@@ -177,8 +180,13 @@ describe("Suggestion review page through real project hook, API client and revie
   });
 
   it("exposes a queue HTTP failure instead of presenting a false empty queue", async () => {
-    pendingStatus = 403; mount(); await screen.findByRole("heading", { name: /Queue unavailable/ });
+    pendingStatus = 403; mount();
+    expect((await screen.findByRole("alert")).textContent).toContain("Queue unavailable");
     expect(screen.queryByText("No pending suggestions")).toBeNull();
+    pendingStatus = 200;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findAllByRole("checkbox")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each(["Approve", "Dismiss"])("%s removes the individual item and its bulk selection", async action => {
@@ -236,10 +244,18 @@ describe("Suggestion review page through real project hook, API client and revie
     const ui = within(screen.getByRole("dialog"));
     fireEvent.change(ui.getByLabelText(label), { target: { value: "Please revise" } });
     fireEvent.click(ui.getByRole("button", { name: action }));
-    await screen.findByRole("heading", { name: /Review conflict/ });
+    // The dialog stays, with the reason and the reviewer's own words, to retry.
+    expect((await ui.findByRole("alert")).textContent).toContain("Review conflict");
+    expect((ui.getByLabelText(label) as HTMLTextAreaElement).value).toBe("Please revise");
     expect(items.map(item => item.session_id)).toEqual(["Ada", "Bea"]);
     expect(posted()).toHaveLength(1);
     expect(screen.queryByText("No pending suggestions")).toBeNull();
+    actionStatus = 200;
+    fireEvent.click(ui.getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("checkbox", { name: "Select suggestion from Ada" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Select suggestion from Bea" })).toBeDefined();
+    expect(posted()).toHaveLength(2);
   });
 
   it.each([["Reject", "Reason for rejection"], ["Request Changes", "Feedback"]])("dismisses %s with Escape without posting and clears its draft when reopened", async (action, label) => {
@@ -265,7 +281,8 @@ describe("Suggestion review page through real project hook, API client and revie
     bulk = () => json({ detail: "Batch conflict" }, 409); mount(); await ready();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select suggestion from Ada" }));
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    await screen.findByRole("heading", { name: /Batch conflict/ });
+    expect((await screen.findByRole("alert")).textContent).toContain("Batch conflict");
+    expect((screen.getByRole("checkbox", { name: "Select suggestion from Ada" }) as HTMLInputElement).checked).toBe(true);
     expect(posted()).toHaveLength(1);
     expect(items).toHaveLength(2);
   });
@@ -304,11 +321,95 @@ describe("Suggestion review page through real project hook, API client and revie
     actionStatus = 409; mount(); await ready();
     fireEvent.click(screen.getByRole("button", { name: /Ada.*Update Ada/ }));
     fireEvent.click(screen.getByRole("button", { name: action }));
-    await screen.findByRole("heading", { name: /Review conflict/ });
+    expect((await screen.findByRole("alert")).textContent).toContain("Review conflict");
+    expect(screen.getByRole("tabpanel")).toBeDefined();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     expect(items).toHaveLength(2);
     expect(posted()).toHaveLength(1);
   });
 
+  it("keeps the open suggestion on screen while a refreshed session reloads the queue", async () => {
+    const view = mount(); await ready();
+    fireEvent.click(await screen.findByRole("button", { name: /Ada.*Update Ada/ }));
+    const panel = screen.getByRole("tabpanel");
+    auth.token = "refreshed-token";
+    view.rerender(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
+    expect(panel.isConnected).toBe(true);
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes("/pending"))).toHaveLength(2));
+    expect(panel.isConnected).toBe(true);
+  });
+
+});
+
+describe("a suggestion whose pull request was already decided", () => {
+  const refuse = (decided: string[], status = 400) => {
+    const answer = fetchMock.getMockImplementation() as (input: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+      if (init?.method !== "POST" || input.includes("/bulk-review")) return answer(input, init);
+      items = items.filter(item => !decided.includes(item.session_id));
+      return json({ detail: "Pull request is already merged" }, status);
+    });
+  };
+  const open = (id: string) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`${id}.*1 change`) }));
+
+  it.each(["Approve", "Dismiss"])("%s refreshes the queue and says the suggestion was decided", async action => {
+    refuse(["Ada"]); mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const notice = await screen.findByText("Someone already decided the suggestion from Ada.");
+    expect(notice.closest('[role="alert"]')!.textContent).toContain("Pull request is already merged");
+    expect(screen.queryByRole("button", { name: /Ada.*1 change/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Bea.*1 change/ })).toBeDefined();
+    // The next suggestion starts without the last one's news.
+    open("Bea");
+    expect(screen.queryByText(/Someone already decided/)).toBeNull();
+  });
+
+  it.each([["Reject", "Reason for rejection"], ["Request Changes", "Feedback"]])("%s closes its dialog and hands the unsent words back", async (action, label) => {
+    refuse(["Ada"]); mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(label), { target: { value: "Please keep the lease term." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const notice = screen.getByText("Someone already decided the suggestion from Ada.").closest('[role="alert"]')!;
+    expect(notice.textContent).toContain("Your message was not sent:");
+    expect(notice.textContent).toContain("Please keep the lease term.");
+  });
+
+  it("keeps the unsent words through a token renewal, and starts over when the session changes", async () => {
+    refuse(["Ada"]); const view = mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Reason for rejection"), { target: { value: "Please keep the lease term." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText("Please keep the lease term.")).toBeDefined();
+    const rerender = async () => {
+      view.rerender(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
+      await ready(); await screen.findByRole("button", { name: /Bea.*1 change/ });
+    };
+    auth.token = "renewed-token"; await rerender();
+    expect(screen.getByText("Please keep the lease term.")).toBeDefined();
+    auth.token = "next-account-token"; auth.userId = "reviewer-two"; await rerender();
+    expect(screen.queryByText("Please keep the lease term.")).toBeNull();
+    expect(screen.queryByText(/Someone already decided/)).toBeNull();
+  });
+
+  it("keeps the reviewer's place when the refreshed queue still lists the suggestion", async () => {
+    refuse([]); mount(); await ready(); open("Ada");
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Pull request is already merged");
+    expect(screen.getByRole("button", { name: /Ada.*1 change/ })).toBeDefined();
+    expect(screen.queryByText(/Someone already decided/)).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/pending"))).toHaveLength(2);
+  });
+
+  it("counts the bulk items that left the queue before the action reached them", async () => {
+    bulk = () => { items = []; return json({ succeeded: ["Bea"], failed: [{ session_id: "Ada", reason: "Pull request is already merged" }] }); };
+    mount(); await ready();
+    for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: /^Accept/ }));
+    expect(await screen.findByText("1 suggestion was already decided, so your action did not change it.")).toBeDefined();
+  });
 });
 
 it("uses one tab stop and manual keyboard activation before loading Files", async () => {
