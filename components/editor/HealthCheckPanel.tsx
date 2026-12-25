@@ -882,8 +882,13 @@ export function HealthCheckPanel({
 
       {/* Error message */}
       {error && (
-        <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
-          {error}
+        <div role="alert" className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+          <span className="min-w-0">{error}</span>
+          {!summary && (
+            <Button size="sm" variant="outline" onClick={() => fetchData()}>
+              Try again
+            </Button>
+          )}
         </div>
       )}
 
@@ -894,8 +899,8 @@ export function HealthCheckPanel({
       )}
 
       {/* Loading */}
-      {isLoading && !summary && (
-        <div className="flex flex-1 items-center justify-center">
+      {isLoading && (
+        <div role="status" aria-label="Loading issues" className="flex flex-1 items-center justify-center p-8">
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-200 border-t-primary-600" />
         </div>
       )}
@@ -914,7 +919,7 @@ export function HealthCheckPanel({
       )}
 
       {/* No run yet */}
-      {!isLoading && !summary?.last_run && (
+      {!isLoading && summary && !summary.last_run && (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <Info className="h-12 w-12 text-slate-300 dark:text-slate-600" />
           <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
@@ -924,6 +929,13 @@ export function HealthCheckPanel({
             Click &ldquo;Run Lint&rdquo; to check your ontology
           </p>
         </div>
+      )}
+
+      {/* The chosen severity has none */}
+      {!isLoading && !error && filter !== "all" && filteredIssues.length === 0 && !!summary?.total_issues && (
+        <p role="status" className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          {{ error: "No errors", warning: "No warnings", info: "No info issues" }[filter]}
+        </p>
       )}
 
       {/* Issues list */}
