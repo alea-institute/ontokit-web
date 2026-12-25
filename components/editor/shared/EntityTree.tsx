@@ -231,7 +231,7 @@ export function EntityTree({
       tabIndex={enableKeyboardNav ? 0 : undefined}
       onKeyDown={enableKeyboardNav ? handleKeyDown : undefined}
       onBlur={() => setFocusedIri(null)}
-      className="py-2 focus-visible:outline-2 focus-visible:outline-primary-600 dark:focus-visible:outline-primary-400"
+      className="py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 dark:focus-visible:outline-primary-400"
     >
       {nodes.map((node, index) => (
         <EntityTreeNodeRow
