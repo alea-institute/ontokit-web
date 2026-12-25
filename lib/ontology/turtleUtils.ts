@@ -182,10 +182,16 @@ interface Directive {
   end: number;
 }
 
+/** An IRI may spell a character as `\u00E9` or `\U000000E9` (Turtle UCHAR). */
+export function decodeIriEscapes(iri: string): string {
+  return iri.replace(/\\u([0-9A-Fa-f]{4})|\\U(00(?:0[0-9A-Fa-f]|10)[0-9A-Fa-f]{4})/g, (_, short, long) =>
+    String.fromCodePoint(Number.parseInt(short ?? long, 16)));
+}
+
 function directiveAt(source: string, offset: number): Directive | null {
   DIRECTIVE_AT.lastIndex = offset;
   const match = DIRECTIVE_AT.exec(source);
-  return match && { prefix: match[1], iri: match[2], end: DIRECTIVE_AT.lastIndex };
+  return match && { prefix: match[1], iri: decodeIriEscapes(match[2]), end: DIRECTIVE_AT.lastIndex };
 }
 
 /**
