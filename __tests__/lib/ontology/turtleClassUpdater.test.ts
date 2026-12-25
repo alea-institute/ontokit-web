@@ -162,7 +162,7 @@ ex:Dog a owl:Class ;
       expect(result).not.toContain('rdfs:label "Actor"@en');
     });
 
-    it("regenerates the target block in the existing canonical order and indentation", () => {
+    it("edits the target block in its own order and indentation", () => {
       const source = `@prefix ex: <http://example.org/ont#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -195,16 +195,16 @@ ex:Cat a owl:Class .`;
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 ex:Dog a owl:Class ;
+    rdfs:comment "A canine"@en ;
     rdfs:label "Dog"@en ;
     rdfs:label "Hund"@de ;
-    rdfs:comment "A canine"@en ;
     rdfs:subClassOf ex:Animal ;
     skos:altLabel "Hound"@en .
 
 ex:Cat a owl:Class .`);
     });
 
-    it("replaces all continuation lines without consuming the following block", () => {
+    it("removes continuation lines without consuming the following block", () => {
       const source = `@prefix ex: <http://example.org/ont#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -224,7 +224,8 @@ ex:Cat a owl:Class ;
         parent_iris: [],
       });
 
-      expect(result).toContain(`ex:Dog a owl:Class ;
+      expect(result).toContain(`ex:Dog
+    a owl:Class ;
     rdfs:label "Updated dog"@en .`);
       expect(result).not.toContain("line one");
       expect(result).toContain(`ex:Cat a owl:Class ;
@@ -397,7 +398,7 @@ ex:Dog a owl:Class ;
       expect(result).toContain("rdfs:subClassOf ex:Mammal");
       expect(result).not.toContain("ex:Animal");
       expect(result).toContain(
-        "rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:hasOwner ; owl:someValuesFrom ex:Person ]",
+        "rdfs:subClassOf ex:Mammal, [ a owl:Restriction ; owl:onProperty ex:hasOwner ; owl:someValuesFrom ex:Person ]",
       );
       expect(result).toContain("owl:equivalentClass [ a owl:Class ; owl:unionOf ( ex:Hound ex:Pup ) ]");
     });

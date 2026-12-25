@@ -652,13 +652,14 @@ export function* iterateStatements(source: string): Generator<TurtleStatement> {
 
 /**
  * Whether a statement (or trimmed line) has one of `forms` as its subject:
- * the form must be the first token, followed by whitespace or the end.
+ * the form must be the whole first token. `<…>` ends itself; a prefixed name
+ * ends at whitespace or at a character no name can hold.
  */
 export function isSubjectOfStatement(trimmed: string, forms: string[]): boolean {
   return forms.some((form) => {
     if (!trimmed.startsWith(form)) return false;
     const after = trimmed[form.length];
-    return !after || /\s/.test(after);
+    return !after || form.endsWith(">") || /[\s<"'[(#]/.test(after);
   });
 }
 
