@@ -95,6 +95,50 @@ function expectDraftTargetLabel(context: typeof originalContext, label: string) 
   expect(draft?.relationships[0].targets).toEqual([{ iri: targetIri, label }]);
 }
 
+describe("saves while the class detail is loading", () => {
+  const complexSource = source.replace(":Person a owl:Class ;", ":Person a owl:Class ; owl:deprecated true ; owl:equivalentClass :Human ; owl:disjointWith :Robot ;");
+  const panel = (accessToken: string, save: Parameters<typeof ClassDetailPanel>[0]["onUpdateClass"]) => (
+    <TooltipProvider><ToastProvider>
+      <ClassDetailPanel {...scope} accessToken={accessToken} classIri={iri} canEdit onUpdateClass={save} />
+    </ToastProvider></TooltipProvider>
+  );
+  function mountComplex() {
+    output = complexSource;
+    Object.assign(currentDetail, { deprecated: true, equivalent_iris: ["https://example.test/Human"], disjoint_iris: ["https://example.test/Robot"] });
+    const save = vi.fn(async (target: string, payload: ClassUpdatePayload) => {
+      output = updateClassInTurtle(output, target, { ...payload, labels: payload.labels ?? [], comments: payload.comments ?? [], parent_iris: payload.parent_iris ?? [] });
+    });
+    const { wrapper } = llmHookHarness();
+    return { save, view: render(panel("first-access", save), { wrapper }) };
+  }
+  function holdDetail() {
+    const original = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation((input, init) =>
+      String(input).includes("/ontology/classes/") ? new Promise<Response>(() => {}) : original(input, init));
+  }
+  function editLabel(value: string) {
+    const label = screen.getByRole("textbox", { name: "Primary label (en)" });
+    fireEvent.change(label, { target: { value } });
+    fireEvent.blur(label);
+  }
+
+  it("keeps what the form only shows when a refreshed session is still reloading the class", async () => {
+    const { save, view } = mountComplex();
+    await screen.findByRole("textbox", { name: "Primary label (en)" });
+    editLabel("Renamed");
+    holdDetail();
+    view.rerender(panel("second-access", save));
+    view.unmount();
+
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][1]).toMatchObject({ deprecated: true, equivalent_iris: ["https://example.test/Human"], disjoint_iris: ["https://example.test/Robot"] });
+    expect(output).toContain('"Renamed"@en');
+    expect(output).toContain("owl:deprecated true");
+    expect(output).toContain("owl:equivalentClass :Human");
+    expect(output).toContain("owl:disjointWith :Robot");
+  });
+});
+
 describe("relationship labels across lookup contexts", () => {
   it.each([
     { change: "branch", context: { branch: "feature" }, canEdit: false },

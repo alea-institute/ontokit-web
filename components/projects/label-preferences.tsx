@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Plus, Trash2, GripVertical, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -37,6 +37,7 @@ export function LabelPreferences({
   onChange,
   disabled = false,
 }: LabelPreferencesProps) {
+  const addLabelId = useId();
   const [newProperty, setNewProperty] = useState("rdfs:label");
   const [newLanguage, setNewLanguage] = useState("");
 
@@ -158,15 +159,16 @@ export function LabelPreferences({
       )}
 
       {/* Add new preference */}
-      <div className="space-y-2">
-        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">
+      <div role="group" aria-labelledby={addLabelId} className="space-y-2">
+        <span id={addLabelId} className="block text-sm font-medium text-slate-700 dark:text-slate-300">
           Add preference
-        </label>
+        </span>
         <div className="flex gap-2">
           <select
             value={newProperty}
             onChange={(e) => setNewProperty(e.target.value)}
             disabled={disabled}
+            aria-label="Label property"
             className={cn(
               "flex-1 rounded-md border px-3 py-2 text-sm",
               "border-slate-300 focus:border-primary-500 focus:ring-primary-500",
@@ -183,6 +185,7 @@ export function LabelPreferences({
             value={newLanguage}
             onChange={(e) => setNewLanguage(e.target.value)}
             disabled={disabled}
+            aria-label="Label language"
             className={cn(
               "w-40 rounded-md border px-3 py-2 text-sm",
               "border-slate-300 focus:border-primary-500 focus:ring-primary-500",
