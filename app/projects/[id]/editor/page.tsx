@@ -1597,7 +1597,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions`}>
                   <Button variant="ghost" size="sm" className="gap-2 text-amber-700 dark:text-amber-400">
                     <Lightbulb className="h-4 w-4" />
-                    <span className="hidden sm:inline">My Suggestions</span>
+                    <span className="max-sm:sr-only">My Suggestions</span>
                   </Button>
                 </Link>
               )}
@@ -1607,7 +1607,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions/review`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <Eye className="h-4 w-4" />
-                    <span className="hidden sm:inline">Review</span>
+                    <span className="max-sm:sr-only">Review</span>
                     <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
                       {pendingSuggestionCount}
                     </span>
@@ -1662,7 +1662,7 @@ export default function EditorPage() {
                       title="Ontology normalization recommended"
                     >
                       <RefreshCw className="h-4 w-4" />
-                      <span className="hidden sm:inline">Normalize</span>
+                      <span className="max-sm:sr-only">Normalize</span>
                     </Button>
                   </Link>
                 )}
@@ -1675,7 +1675,7 @@ export default function EditorPage() {
                   className="gap-2"
                 >
                   <Activity className="h-4 w-4" />
-                  <span className="hidden sm:inline">Health</span>
+                  <span className="max-sm:sr-only">Health</span>
                   {lintSummary && lintSummary.total_issues > 0 && (
                     <span className={`rounded-full px-1.5 py-0.5 text-xs font-medium ${
                       lintSummary.error_count > 0
@@ -1693,7 +1693,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/pull-requests`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <GitPullRequest className="h-4 w-4" />
-                    <span className="hidden sm:inline">PRs</span>
+                    <span className="max-sm:sr-only">PRs</span>
                     {openPRCount > 0 && (
                       <span className="rounded-full bg-primary-100 px-1.5 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
                         {openPRCount}
