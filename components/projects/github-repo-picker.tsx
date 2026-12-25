@@ -25,7 +25,9 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Only the newest request may fill the list; each keystroke drops the one before it.
   const latestRequest = useRef(0);
-  const hasListed = useRef(false);
+  // The account whose repositories are listed.
+  const listedFor = useRef<string | null>(null);
+  const accountId = session?.user?.id ?? "";
 
   // Check if user has a GitHub token
   useEffect(() => {
@@ -42,7 +44,7 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
     try {
       const result = await userSettingsApi.listGitHubRepos(accessToken, query || undefined, 1, 20);
       if (request !== latestRequest.current) return;
-      hasListed.current = true;
+      listedFor.current = accountId;
       setRepos(result.items);
       setReposError(null);
     } catch (err) {
@@ -54,11 +56,21 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
     }
   };
 
-  // Load the first list. A refreshed token keeps the list, and any search, on screen.
+  // Load each account's first list. A refreshed token keeps the list, and any search, on screen.
   useEffect(() => {
-    if (!session?.accessToken || !hasToken || hasListed.current) return;
-    void loadRepos(session.accessToken, searchQuery);
-  }, [session?.accessToken, hasToken]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!session?.accessToken || !hasToken || listedFor.current === accountId) return;
+    if (listedFor.current === null) {
+      void loadRepos(session.accessToken, searchQuery);
+      return;
+    }
+    // Another account signed in: nothing chosen or listed for the last one stays.
+    if (searchTimeout.current) clearTimeout(searchTimeout.current);
+    setRepos([]);
+    setSearchQuery("");
+    setSelectedRepo(null);
+    onSelect(null);
+    void loadRepos(session.accessToken, "");
+  }, [session?.accessToken, accountId, hasToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSearch = (query: string) => {
     setSearchQuery(query);

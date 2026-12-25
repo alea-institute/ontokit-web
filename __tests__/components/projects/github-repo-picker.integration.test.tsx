@@ -2,14 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHubRepoPicker } from "@/components/projects/github-repo-picker";
 
-const account = vi.hoisted(() => ({ token: "test-token" }));
-vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { accessToken: account.token }, status: "authenticated" }) }));
+const account = vi.hoisted(() => ({ id: "u1", token: "test-token" }));
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: account.id }, accessToken: account.token }, status: "authenticated" }) }));
 const repo = { full_name: "example/ontology", owner: "example", name: "ontology", private: true, default_branch: "main", html_url: "https://github.com/example/ontology" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 let request: ReturnType<typeof vi.fn>;
 let route: (url: URL) => Response | Promise<Response> | undefined;
 beforeEach(() => {
-  account.token = "test-token";
+  Object.assign(account, { id: "u1", token: "test-token" });
   route = () => undefined;
   request = vi.fn(async (input: string, init: RequestInit) => {
     const url = new URL(input);
@@ -104,6 +104,17 @@ describe("GitHub repository picker through the real settings API", () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(row.isConnected).toBe(true);
     expect(screen.queryByText(repo.full_name)).toBeNull();
+  });
+
+  it("drops the list, the search, and the choice when another account signs in", async () => {
+    const onSelect = vi.fn();
+    const view = render(<GitHubRepoPicker onSelect={onSelect} />);
+    fireEvent.click(await screen.findByText(repo.full_name));
+    route = url => url.pathname.endsWith("github-token") ? undefined : new Promise(() => {});
+    Object.assign(account, { id: "u2", token: "second-token" });
+    view.rerender(<GitHubRepoPicker onSelect={onSelect} />);
+    await waitFor(() => expect(screen.queryByText(repo.full_name)).toBeNull());
+    expect(onSelect).toHaveBeenLastCalledWith(null);
   });
 
   it("tells the form when a new search drops the chosen repository", async () => {
