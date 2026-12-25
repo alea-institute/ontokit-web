@@ -170,7 +170,8 @@ function ReviewQueue() {
   const [bulkFailures, setBulkFailures] = useState<Record<string, string>>({});
   const [isBulkBusy, setIsBulkBusy] = useState(false);
   const sessionsRequestIdRef = useRef(0);
-
+  // The tab on screen now. A decision can finish after the reviewer has moved to another.
+  const visibleQueueRef = useRef<QueueFilter>("all");
 
   // Detail view
   const [selectedSession, setSelectedSession] = useState<SuggestionSessionSummary | null>(null);
@@ -258,6 +259,7 @@ function ReviewQueue() {
   const handleQueueChange = useCallback((next: QueueFilter) => {
     if (next === queueFilter) return;
     setQueueFilter(next);
+    visibleQueueRef.current = next;
     // The old queue's rows must not sit under the new queue's tab.
     setSessions([]);
     setIsLoadingSessions(true);
@@ -308,22 +310,48 @@ function ReviewQueue() {
     );
   }, []);
 
+  /** Closes the suggestion's panel; one opened since then stays. */
+  const closeSuggestion = useCallback((sessionId: string) => {
+    setSelectedSession((current) => current?.session_id === sessionId ? null : current);
+  }, []);
+
+  /** Reads the queue a decision was made in. Once that tab is left, nothing on screen reloads. */
+  const readDecisionQueue = useCallback(async (queue: QueueFilter): Promise<SuggestionSessionSummary[] | null> => {
+    if (queue === visibleQueueRef.current) {
+      const pending = await fetchSessions();
+      if (pending || queue === visibleQueueRef.current) return pending;
+    }
+    if (!session?.accessToken) return null;
+    try {
+      return (await suggestionsApi.listPending(projectId, session.accessToken, queue === "all" ? undefined : queue)).items;
+    } catch {
+      return null;
+    }
+  }, [fetchSessions, projectId, session?.accessToken]);
+
+  // The row's own panel shows a refusal, unless its tab is no longer on screen.
+  const showRefusal = useCallback((target: SuggestionSessionSummary, queue: QueueFilter, message: string) => {
+    setActionError(queue === visibleQueueRef.current
+      ? { sessionId: target.session_id, message }
+      : { message: `The suggestion from ${submitterLabel(target)} was not changed. ${message}` });
+  }, []);
+
   // A refusal may mean the suggestion was decided elsewhere. The refreshed queue
   // settles it: gone means decided, still listed means the refusal stands.
-  const wasAlreadyDecided = useCallback(async (target: SuggestionSessionSummary, err: unknown, unsent?: string) => {
+  const wasAlreadyDecided = useCallback(async (target: SuggestionSessionSummary, queue: QueueFilter, err: unknown, unsent?: string) => {
     if (!isStateRefusal(err)) return false;
-    const pending = await fetchSessions();
+    const pending = await readDecisionQueue(queue);
     if (!pending || pending.some((item) => item.session_id === target.session_id)) return false;
     window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
-    setSelectedSession(null);
-    setDiff(null);
+    markReviewed([target.session_id]);
+    closeSuggestion(target.session_id);
     setDecidedNotice({
       title: `Someone already decided the suggestion from ${submitterLabel(target)}.`,
       reason: getApiErrorMessage(err, ""),
       unsent,
     });
     return true;
-  }, [fetchSessions]);
+  }, [readDecisionQueue, markReviewed, closeSuggestion]);
 
   const handleBulkReview = useCallback(
     async (action: BulkReviewAction) => {
@@ -388,6 +416,7 @@ function ReviewQueue() {
   const handleApprove = async () => {
     if (!selectedSession || !session?.accessToken) return;
     const target = selectedSession;
+    const queue = queueFilter;
     const sessionId = target.session_id;
     setActionError(null);
     setDecidedNotice(null);
@@ -396,15 +425,11 @@ function ReviewQueue() {
       await suggestionsApi.approve(projectId, sessionId, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
-      if (await wasAlreadyDecided(target, err)) return;
-      setActionError({
-        sessionId,
-        message: err instanceof Error ? err.message : "Failed to approve suggestion",
-      });
+      if (await wasAlreadyDecided(target, queue, err)) return;
+      showRefusal(target, queue, err instanceof Error ? err.message : "Failed to approve suggestion");
     } finally {
       setActionInProgress(false);
     }
@@ -415,6 +440,7 @@ function ReviewQueue() {
   const handleReject = async (reason: string) => {
     if (!selectedSession || !session?.accessToken) return;
     const target = selectedSession;
+    const queue = queueFilter;
     const sessionId = target.session_id;
     setActionError(null);
     setDecidedNotice(null);
@@ -423,11 +449,10 @@ function ReviewQueue() {
       await suggestionsApi.reject(projectId, sessionId, { reason }, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
-      if (!(await wasAlreadyDecided(target, err, reason))) throw err;
+      if (!(await wasAlreadyDecided(target, queue, err, reason))) throw err;
     } finally {
       setActionInProgress(false);
     }
@@ -436,6 +461,7 @@ function ReviewQueue() {
   const handleDismiss = async () => {
     if (!selectedSession || !session?.accessToken) return;
     const target = selectedSession;
+    const queue = queueFilter;
     const sessionId = target.session_id;
     setActionError(null);
     setDecidedNotice(null);
@@ -444,15 +470,11 @@ function ReviewQueue() {
       await suggestionsApi.dismiss(projectId, sessionId, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
-      if (await wasAlreadyDecided(target, err)) return;
-      setActionError({
-        sessionId,
-        message: err instanceof Error ? err.message : "Failed to dismiss suggestion",
-      });
+      if (await wasAlreadyDecided(target, queue, err)) return;
+      showRefusal(target, queue, err instanceof Error ? err.message : "Failed to dismiss suggestion");
     } finally {
       setActionInProgress(false);
     }
@@ -461,6 +483,7 @@ function ReviewQueue() {
   const handleRequestChanges = async (feedback: string) => {
     if (!selectedSession || !session?.accessToken) return;
     const target = selectedSession;
+    const queue = queueFilter;
     const sessionId = target.session_id;
     setActionError(null);
     setDecidedNotice(null);
@@ -469,11 +492,10 @@ function ReviewQueue() {
       await suggestionsApi.requestChanges(projectId, sessionId, { feedback }, session.accessToken);
       window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       markReviewed([sessionId]);
-      setSelectedSession(null);
-      setDiff(null);
-      void fetchSessions();
+      closeSuggestion(sessionId);
+      if (queue === visibleQueueRef.current) void fetchSessions();
     } catch (err) {
-      if (!(await wasAlreadyDecided(target, err, feedback))) throw err;
+      if (!(await wasAlreadyDecided(target, queue, err, feedback))) throw err;
     } finally {
       setActionInProgress(false);
     }
