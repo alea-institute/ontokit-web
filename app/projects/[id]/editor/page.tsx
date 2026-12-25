@@ -52,7 +52,10 @@ import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib
 import { iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
+  numericAfter,
+  numericLocalName,
   type IriSuffixPattern,
+  type NumericFormat,
 } from "@/lib/ontology/iriGeneration";
 import { commonPrefixes } from "@/lib/editor/languages/turtle";
 
@@ -318,6 +321,7 @@ export default function EditorPage() {
   // IRI pattern detection
   const [iriPattern, setIriPattern] = useState<IriSuffixPattern>("uuid");
   const [nextNumeric, setNextNumeric] = useState<number | undefined>(undefined);
+  const [numericFormat, setNumericFormat] = useState<NumericFormat | undefined>(undefined);
   const [ontologyNamespace, setOntologyNamespace] = useState("http://example.org/ont#");
   const [ontologyPrefix, setOntologyPrefix] = useState<string | undefined>(undefined);
   const iriPatternDetectedRef = useRef(false);
@@ -551,6 +555,7 @@ export default function EditorPage() {
     setIriPattern(result.pattern);
     if (result.nextNumeric !== undefined) {
       setNextNumeric(result.nextNumeric);
+      setNumericFormat(result.numericFormat);
     }
   }, [sourceIriIndex, sourceContent]);
 
@@ -610,6 +615,10 @@ export default function EditorPage() {
           return;
         }
       }
+
+      // The pattern is detected once per saved source, so a number used here
+      // would be offered again to the next entity, and merge the two.
+      setNextNumeric((next) => (next === undefined ? next : numericAfter(entity.iri, next)));
 
       if (entity.entityType === "class") {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
@@ -1949,6 +1958,7 @@ export default function EditorPage() {
           onConfirm={handleEntityConfirm}
           iriPattern={iriPattern}
           nextNumeric={nextNumeric}
+          nextNumericName={nextNumeric === undefined ? undefined : numericLocalName(nextNumeric, numericFormat)}
           ontologyNamespace={ontologyNamespace}
           parentIri={addEntityParentIri}
           parentLabel={addEntityParentLabel}

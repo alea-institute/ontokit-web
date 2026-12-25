@@ -2088,6 +2088,7 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     { pattern: "named", subjects: ["Existing"], hint: "Derived from label", expected: "NewConcept" },
     { pattern: "base declaration", base: true, subjects: ["Existing"], hint: "Derived from label", expected: "NewConcept" },
     { pattern: "numeric", subjects: ["9", "42"], hint: "Sequential numeric IRI (next: 43)", expected: "43" },
+    { pattern: "padded numeric", subjects: ["Term_0009", "Term_0042"], hint: "Sequential numeric IRI (next: Term_0043)", expected: "Term_0043" },
   ])("derives a $pattern IRI from loaded ontology source and preserves its namespace", async ({ subjects, hint, expected, base = false }) => {
     const namespace = "https://vocabulary.test/custom#";
     sourceContent = '@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n' + (base ? '@base <' : '@prefix custom: <') + namespace + '> .\n' + subjects.map(name => '<' + namespace + name + '> a owl:Class .').join("\n");
@@ -2110,6 +2111,35 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(savedBodies).toEqual([]);
   });
 
+});
+
+it("gives each of two entities added in a row its own number", async () => {
+  const namespace = "https://vocabulary.test/custom#";
+  sourceContent = `@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix custom: <${namespace}> .
+custom:Term_0041 a owl:Class .
+custom:Term_0042 a owl:Class .
+`;
+  mount(); await screen.findByText("Person");
+  await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });
+  for (const [label, name] of [["First", "Term_0043"], ["Second", "Term_0044"]]) {
+    fireEvent.keyDown(document, { key: "n", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Add Entity" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+    await within(dialog).findByText(`Sequential numeric IRI (next: ${name})`);
+    fireEvent.change(within(dialog).getByLabelText("Label"), { target: { value: label } });
+    fireEvent.change(within(dialog).getByLabelText("Type"), { target: { value: "objectProperty" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Entity" })).toBeNull());
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  const source = await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
+  for (const [label, name] of [["First", "Term_0043"], ["Second", "Term_0044"]]) {
+    expect(parseBlockTriples(source.value, namespace + name)).toContainEqual({
+      predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: label, lang: "en" },
+    });
+  }
 });
 
 it("retains anonymous proposal source and retry/discard controls after submission is denied", async () => {
