@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { getLocalName } from "@/lib/utils";
 import { getApiErrorMessage, projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
 import { EntityTree } from "@/components/editor/shared/EntityTree";
 import { ReviewTreePane } from "@/components/editor/shared/ReviewTreePane";
 import type { EntityTreeNode } from "@/lib/ontology/types";
@@ -46,6 +47,7 @@ function OrdinaryPropertyTree({
   const [groups, setGroups] = useState<PropertyGroup[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -128,7 +130,7 @@ function OrdinaryPropertyTree({
 
     fetchProperties();
     return () => { cancelled = true; };
-  }, [projectId, accessToken, branch, onNodesLoaded]);
+  }, [projectId, accessToken, branch, onNodesLoaded, attempt]);
 
   // Convert PropertyGroup[] to EntityTreeNode[]
   const entityNodes = useMemo((): EntityTreeNode[] => {
@@ -180,7 +182,10 @@ function OrdinaryPropertyTree({
     return (
       <div className="p-4">
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-center dark:border-red-900/50 dark:bg-red-900/20">
-          <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </Button>
         </div>
       </div>
     );

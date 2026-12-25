@@ -199,7 +199,10 @@ describe("health panel filters and asynchronous branch boundaries", () => {
     await act(async () => { pending.resolve(fails ? json({ detail: "Obsolete response error" }, 403) : json(result)); });
     expect(screen.queryByText("Obsolete response error")).toBeNull();
     expect(screen.queryByText("Obsolete branch finding")).toBeNull();
-    expect(screen.getByText(empty)).toBeTruthy();
+    // The new branch reads as clean only once its own result has loaded.
+    expect(await screen.findByText(empty)).toBeTruthy();
+    expect(screen.queryByText("Obsolete response error")).toBeNull();
+    expect(screen.queryByText("Obsolete branch finding")).toBeNull();
     expect(ws.close).toHaveBeenCalledOnce();
   });
 
