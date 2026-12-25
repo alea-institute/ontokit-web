@@ -20,8 +20,20 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const search = (value: string) => fireEvent.change(screen.getByPlaceholderText("Search by name..."), { target: { value } });
 
 describe("GitHub repository picker through the real settings API", () => {
-  it.each([false, true])("links to settings without listing repositories when token is unavailable (HTTP failure: %s)", async (failed) => {
-    route = url => url.pathname.endsWith("github-token") ? failed ? json({ detail: "Denied" }, 403) : json({ has_token: false }) : undefined;
+  it("does not claim that no account is connected when the check fails, and checks again on request", async () => {
+    let failed = true;
+    route = url => failed && url.pathname.endsWith("github-token") ? json({ detail: "Denied" }, 403) : undefined;
+    render(<GitHubRepoPicker onSelect={vi.fn()} />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not check your GitHub account. Denied");
+    expect(screen.queryByRole("link", { name: "Go to Settings" })).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+    failed = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(repo.full_name)).toBeDefined();
+  });
+
+  it("links to settings without listing repositories when no account is connected", async () => {
+    route = url => url.pathname.endsWith("github-token") ? json({ has_token: false }) : undefined;
     const select = vi.fn(); render(<GitHubRepoPicker onSelect={select} />);
     expect((await screen.findByRole("link", { name: "Go to Settings" })).getAttribute("href")).toBe("/settings");
     expect(request).toHaveBeenCalledTimes(1);
@@ -31,18 +43,20 @@ describe("GitHub repository picker through the real settings API", () => {
   it("recovers from an initial list failure by searching and selecting a decoded repository", async () => {
     route = url => url.pathname.endsWith("github-repos") && !url.searchParams.has("q") ? json({ detail: "Denied" }, 403) : undefined;
     const select = vi.fn(); render(<GitHubRepoPicker onSelect={select} />);
-    await screen.findByText("No repositories available");
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not load your repositories. Denied");
+    expect(screen.queryByText("No repositories available")).toBeNull();
     search("ontology");
     fireEvent.click(await screen.findByRole("button", { name: /example\/ontology/ }));
     expect(select).toHaveBeenCalledExactlyOnceWith(repo);
   });
 
-  it("shows an empty search after failure and recovers on a subsequent query", async () => {
+  it("names a failed search and recovers on a subsequent query", async () => {
     route = url => url.searchParams.get("q") === "denied" ? json({ detail: "Denied" }, 403) : undefined;
     const select = vi.fn(); render(<GitHubRepoPicker onSelect={select} />);
     await screen.findByText(repo.full_name);
     search("denied");
-    await screen.findByText("No repositories found");
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not load your repositories. Denied");
+    expect(screen.queryByText("No repositories found")).toBeNull();
     expect(select).not.toHaveBeenCalled();
     search("ontology");
     expect(await screen.findByText(repo.full_name)).toBeDefined();
