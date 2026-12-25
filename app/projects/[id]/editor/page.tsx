@@ -606,7 +606,35 @@ export default function EditorPage() {
         else setSourceSnapshot(content + snippet, revision!);
       };
 
-      if (canEdit && sourceEditorRef.current) {
+      if (isSuggestionMode) {
+        // A suggester has no Save button for the source. Like a form edit, the
+        // entity goes to the suggestion at once, or it would be lost on leaving.
+        try {
+          if (resumeAcceptanceLockedReason) throw new Error(resumeAcceptanceLockedReason);
+          if (!activeBranch) throw new Error("No branch selected");
+          const content = sourceContent || (await revisionsApi.getFileAtVersion(
+            projectId, activeBranch, session?.accessToken, project?.git_ontology_path,
+          )).content;
+          if (describesEntity(content, entity.iri)) throw new Error(ENTITY_IRI_IN_USE);
+          const next = content + snippetFor(content);
+          await saveSuggestionUpdate({
+            isSessionActive: Boolean(suggestionSession.sessionId),
+            session: suggestionSession,
+            content: next,
+            entityIri: entity.iri,
+            entityLabel: entity.label,
+            onSaved: () => {
+              setSourceContent(next);
+              toast.success(`Suggested new entity "${entity.label}"`);
+              setSourceIriIndex(new Map());
+              iriPatternDetectedRef.current = false;
+            },
+          });
+        } catch (err) {
+          toast.error("Entity not added", err instanceof Error ? err.message : undefined);
+          return;
+        }
+      } else if (canEdit && sourceEditorRef.current) {
         sourceEditorRef.current.insertAtEnd(snippetFor(sourceEditorRef.current.getValue()));
       } else if (canEdit && sourceDraft) {
         const snippet = snippetFor(sourceDraft.content);
@@ -640,7 +668,7 @@ export default function EditorPage() {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
       }
     },
-    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
+    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, isSuggestionMode, resumeAcceptanceLockedReason, suggestionSession, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft, setSourceIriIndex],
   );
 
   const generatedEntityAccessToken = session?.accessToken;
