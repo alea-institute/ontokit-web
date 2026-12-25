@@ -284,11 +284,6 @@ export function reverseMap(prefixes: PrefixMap): Map<string, string> {
   return rev;
 }
 
-/** Whether a new entity can take this IRI: absolute, and holding no character Turtle forbids there. */
-export function isUsableIri(iri: string): boolean {
-  return ABSOLUTE_IRI.test(iri) && !/[\u0000-\u0020<>"{}|^`\\]/u.test(iri);
-}
-
 /** Reject characters that can escape or corrupt a Turtle IRI reference. */
 export function assertSafeTurtleIri(iri: string): void {
   if (!iri || /[\u0000-\u0020<>"{}|^`\\]/u.test(iri)) {
@@ -691,6 +686,11 @@ export function findBlock(
     }
   }
   return null;
+}
+
+/** Whether a new entity can take this IRI: absolute, and holding no character Turtle forbids there. */
+export function isUsableIri(iri: string): boolean {
+  return ABSOLUTE_IRI.test(iri) && !/[\u0000-\u0020<>"{}|^`\\]/u.test(iri);
 }
 
 /** Whether the source already has a statement about `iri`, wherever on its line that begins. */
