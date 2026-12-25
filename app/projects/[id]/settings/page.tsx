@@ -438,6 +438,16 @@ export default function ProjectSettingsPage() {
   const handleRemoveMember = async (userId: string) => {
     if (!session?.accessToken || !project) return;
 
+    const targetName = members.find((m) => m.user_id === userId)?.user?.name || userId;
+    if (
+      !confirm(
+        userId === session.user?.id
+          ? `Leave "${project.name}"? Only an owner or admin can add you back.`
+          : `Remove ${targetName} from "${project.name}"?`
+      )
+    )
+      return;
+
     setLocalError(null);
     try {
       await projectApi.removeMember(project.id, userId, session.accessToken);
@@ -1172,7 +1182,7 @@ export default function ProjectSettingsPage() {
               id="normalization"
               className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800"
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <RefreshCw className="h-5 w-5 text-slate-500" />
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
