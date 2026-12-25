@@ -34,7 +34,7 @@ import { useTreeSearch } from "@/lib/hooks/useTreeSearch";
 import { useFilteredTree } from "@/lib/hooks/useFilteredTree";
 import { Share2, ArrowLeft, Info } from "lucide-react";
 import { DraggableTreeWrapper } from "@/components/editor/shared/DraggableTreeWrapper";
-import { useTreeDragDrop, type DragMode } from "@/lib/hooks/useTreeDragDrop";
+import { useTreeDragDrop, type ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
 import { useToast } from "@/lib/context/ToastContext";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { PendingSuggestionBadge } from "@/components/editor/PendingSuggestionBadge";
@@ -82,6 +82,8 @@ export interface StandardEditorLayoutProps {
   projectId: string;
   accessToken?: string;
   activeBranch?: string;
+  /** The branch to load class details from, when it differs from the active one. */
+  classSourceBranch?: string;
   canEdit: boolean;
   canSuggest?: boolean;
   /** Trust-ladder state for entity minting (R8). Absent = ladder not applicable. */
@@ -125,7 +127,7 @@ export interface StandardEditorLayoutProps {
   onUpdateIndividual?: (individualIri: string, data: TurtleIndividualUpdateData) => Promise<void>;
 
   // Drag-and-drop reparenting
-  onReparentClass?: (classIri: string, oldParentIris: string[], newParentIris: string[], mode: DragMode) => Promise<void>;
+  onReparentClass?: ReparentHandler;
   reparentOptimistic?: (iri: string, oldParentIri: string | null, newParentIri: string | null) => { previousNodes: ClassTreeNode[] };
   rollbackReparent?: (snapshot: { previousNodes: ClassTreeNode[] }) => void;
 
@@ -155,6 +157,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
     projectId,
     accessToken,
     activeBranch,
+    classSourceBranch,
     canEdit,
     canSuggest: _canSuggest = false,
     trustGate,
@@ -251,12 +254,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
   const treeLabelHintsRecord = useMemo(() => Object.fromEntries(treeLabelHints), [treeLabelHints]);
 
   // Drag-and-drop reparenting
-  const handleDndReparent = useCallback(async (
-    classIri: string,
-    oldParentIris: string[],
-    newParentIris: string[],
-    mode: DragMode,
-  ) => {
+  const handleDndReparent = useCallback<ReparentHandler>(async (classIri, oldParentIris, newParentIris, mode, ...restore) => {
     if (!onReparentClass || !reparentOptimistic || !rollbackReparent) return;
 
     // Optimistic tree update
@@ -265,7 +263,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
     const snapshot = reparentOptimistic(classIri, oldTreeParent, newTreeParent);
 
     try {
-      await onReparentClass(classIri, oldParentIris, newParentIris, mode);
+      return await onReparentClass(classIri, oldParentIris, newParentIris, mode, ...restore);
     } catch (err) {
       rollbackReparent(snapshot);
       toast.error(
@@ -866,6 +864,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
             classIri={selectedIri}
             accessToken={accessToken}
             branch={classDetailBranch}
+            detailBranch={classSourceBranch}
             onNavigateToClass={(iri) => navigateToNode(iri)}
             onCopyIri={onCopyIri}
             selectedNodeFallback={selectedNodeFallback}
@@ -913,7 +912,9 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
           />
         ) : activeTab === "properties" ? (
           <PropertyDetailPanel
-            key={selectedPropertyIri ?? "no-property"}
+            // The selection outlives a branch switch; the edit fields must not,
+            // or a save would write the old branch's values to the new one.
+            key={`${activeBranch ?? ""}|${selectedPropertyIri ?? "no-property"}`}
             projectId={projectId}
             propertyIri={selectedPropertyIri}
             sourceContent={sourceContent || ""}
@@ -941,7 +942,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
           />
         ) : (
           <IndividualDetailPanel
-            key={selectedIndividualIri ?? "no-individual"}
+            key={`${activeBranch ?? ""}|${selectedIndividualIri ?? "no-individual"}`}
             projectId={projectId}
             individualIri={selectedIndividualIri}
             sourceContent={sourceContent || ""}

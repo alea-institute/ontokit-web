@@ -729,6 +729,12 @@ describe("useProjectViewer", () => {
     expect(vi.mocked(useOntologyTree).mock.lastCall?.[0].branchKey).toBe("main");
   });
 
+  it("tells the tree who is signed in, so it can start over for someone else", () => {
+    mockUseProject.mockReturnValue({ project: makeProject(), isLoading: false, error: null, errorKind: null });
+    renderHook(() => useProjectViewer({ projectId: "p1", accessToken: "token", userId: "reader", sessionStatus: "authenticated" }));
+    expect(vi.mocked(useOntologyTree).mock.lastCall?.[0]).toMatchObject({ accessToken: "token", userId: "reader" });
+  });
+
   it("loadSourceContent sets sourceError on failure", async () => {
     const project = makeProject();
     mockUseProject.mockReturnValue({
