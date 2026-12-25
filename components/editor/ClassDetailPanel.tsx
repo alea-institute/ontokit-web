@@ -299,6 +299,7 @@ function ClassDetailContent({
   }
 
   const editInitializedRef = useRef(false);
+  const loadedFormRef = useRef<object | null>(null);
 
   // Toast for error feedback
   const toast = useToast();
@@ -319,6 +320,7 @@ function ClassDetailContent({
     branch: branch || "main",
     classIri,
     classDetail,
+    loadedFormRef,
     canEdit: !!canEdit && !!onUpdateClass,
     onUpdateClass,
     onError: (msg) => toast.error(msg),
@@ -424,6 +426,7 @@ function ClassDetailContent({
   useFormRefresh({
     detail: classDetail,
     isEditing,
+    loadedRef: loadedFormRef,
     form: {
       labels: editLabels, comments: editComments, parentIris: editParentIris,
       parentLabels: editParentLabels, annotations: editAnnotations,
@@ -480,6 +483,7 @@ function ClassDetailContent({
       setEditParentLabels(restoredDraft.parentLabels);
       setEditAnnotations(restoredDraft.annotations);
       setEditRelationships(restoredDraft.relationships);
+      loadedFormRef.current = restoredDraft.base ?? null;
       editInitializedRef.current = true;
       setIsEditing(true);
       clearRestoredDraft();

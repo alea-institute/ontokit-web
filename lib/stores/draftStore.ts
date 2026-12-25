@@ -13,6 +13,8 @@ export interface DraftEntry {
   parentLabels: Record<string, string>;
   annotations: AnnotationUpdate[];
   relationships: RelationshipGroup[];
+  /** The form as loaded before these edits. Drafts saved by older versions lack it. */
+  base?: object;
   updatedAt: number;
 }
 
@@ -33,6 +35,8 @@ export interface PropertyDraftEntry {
   deprecated: boolean;
   equivalentIris: string[];
   disjointIris: string[];
+  /** The form as loaded before these edits. Drafts saved by older versions lack it. */
+  base?: object;
   updatedAt: number;
 }
 
@@ -50,6 +54,8 @@ export interface IndividualDraftEntry {
   annotations: AnnotationUpdate[];
   relationships: RelationshipGroup[];
   deprecated: boolean;
+  /** The form as loaded before these edits. Drafts saved by older versions lack it. */
+  base?: object;
   updatedAt: number;
 }
 
