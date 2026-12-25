@@ -372,3 +372,25 @@ describe("useAutoSave", () => {
     expect(result.current.restoredDraft).toBeNull();
   });
 });
+
+describe("useAutoSave while the class detail reloads", () => {
+  const loaded = makeClassDetail({ deprecated: true, equivalent_iris: ["http://example.org/Same"] });
+  const editAndFlush = async (classDetails: Array<OWLClassDetail | null>, branches = classDetails.map(() => "main")) => {
+    const onUpdateClass = vi.fn().mockResolvedValue(undefined);
+    const { result, rerender } = renderHook((props: { classDetail: OWLClassDetail | null; branch: string }) =>
+      useAutoSave({ ...BASE_OPTIONS, onUpdateClass, ...props }), { initialProps: { classDetail: classDetails[0], branch: branches[0] } });
+    classDetails.slice(1).forEach((classDetail, index) => rerender({ classDetail, branch: branches[index + 1] }));
+    act(() => { setEditState(result, [{ value: "Renamed", lang: "en" }]); result.current.triggerSave(); });
+    await act(async () => { await result.current.flushToGit("manual"); });
+    return onUpdateClass.mock.calls[0][1];
+  };
+
+  it("saves with the last detail loaded for the class", async () => {
+    expect(await editAndFlush([loaded, null])).toMatchObject({ deprecated: true, equivalent_iris: ["http://example.org/Same"] });
+  });
+
+  it("prefers a newer detail, and never borrows another branch's", async () => {
+    expect(await editAndFlush([loaded, null, makeClassDetail()])).toMatchObject({ deprecated: false, equivalent_iris: [] });
+    expect((await editAndFlush([loaded, null], ["main", "other"])).deprecated).toBeUndefined();
+  });
+});
