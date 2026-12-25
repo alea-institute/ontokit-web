@@ -3,7 +3,7 @@ import { revisionsApi } from "@/lib/api/revisions";
 import type { EntityType } from "@/lib/ontology/iriGeneration";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
 import { generateTurtleSnippet, isProvPrefixBoundToProvO } from "@/lib/ontology/turtleSnippetGenerator";
-import { findBlock, parseDeclarations } from "@/lib/ontology/turtleUtils";
+import { findEntityStatement, parseDeclarations } from "@/lib/ontology/turtleUtils";
 
 export type GeneratedEntityPersistenceMode =
   | "direct"
@@ -78,8 +78,7 @@ export function createGeneratedEntityPersistenceQueue(): GeneratedEntityPersiste
 }
 
 function entityAlreadyExists(source: string, iri: string): boolean {
-  const { prefixes, base } = parseDeclarations(source);
-  return findBlock(source.split("\n"), iri, prefixes, base) !== null;
+  return findEntityStatement(source, iri, parseDeclarations(source)) !== null;
 }
 
 function requireBranch(branch: string | null | undefined, context: string): string {

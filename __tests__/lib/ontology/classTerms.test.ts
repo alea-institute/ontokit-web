@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
+import { splitObjectList } from "@/lib/ontology/turtleUtils";
 
 const HEADER = `@prefix ex: <http://example.org/ont#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -16,7 +17,7 @@ function save(objects: string, values: [string, string][]) {
     labels: [{ value: "C", lang: "en" }], comments: [], parent_iris: [],
     annotations: [{ property_iri: NOTE, values: values.map(([value, lang]) => ({ value, lang })) }],
   });
-  return [...result.matchAll(/ex:note (.*?) [;.]$/gm)].map((match) => match[1]);
+  return [...result.matchAll(/ex:note (.*?)(?: \.| ;(?= |$)|$)/gm)].flatMap((match) => splitObjectList(match[1]));
 }
 
 describe("class annotation values keep their kind of term", () => {
@@ -77,7 +78,6 @@ describe("class annotation values keep their kind of term", () => {
     const result = updateClassInTurtle(source, "http://example.org/ont#C", {
       labels: [{ value: "New", lang: "en" }], comments: [{ value: "<b>x</b>", lang: "en" }, { value: "plain", lang: "en" }], parent_iris: [],
     });
-    expect(result).toContain('rdfs:comment "<b>x</b>"^^rdf:HTML');
-    expect(result).toMatch(/rdfs:comment "plain" /);
+    expect(result).toContain('rdfs:comment "<b>x</b>"^^rdf:HTML, "plain" .');
   });
 });
