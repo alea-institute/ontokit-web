@@ -24,6 +24,7 @@ import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import { cn, getLocalName } from "@/lib/utils";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
+import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
 import { RelationshipSection, type RelationshipGroup, type RelationshipTarget } from "@/components/editor/standard/RelationshipSection";
@@ -216,9 +217,7 @@ function PropertyDetailContent({
       const draft = buildDraftEntry();
       if (!draft) return;
 
-      const cleanAnnotations = draft.annotations
-        .map((a) => ({ ...a, values: a.values.filter((v) => v.value.trim()) }))
-        .filter((a) => a.values.length > 0);
+      const cleanAnnotations = annotationsToSave(draft.annotations, detail?.annotations);
 
       const relationshipAnnotations: AnnotationUpdate[] = draft.relationships
         // Built-in relationships are written only through their dedicated arrays.

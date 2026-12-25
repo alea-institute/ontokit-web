@@ -4,6 +4,7 @@ import type { LocalizedString, AnnotationUpdate, ClassUpdatePayload } from "@/li
 import type { RelationshipGroup } from "@/components/editor/standard/RelationshipSection";
 import type { OWLClassDetail } from "@/lib/api/client";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
+import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { RELATIONSHIP_PROPERTY_IRIS } from "@/lib/ontology/annotationProperties";
 import type { SaveOrigin } from "@/lib/editor/autoSave";
 
@@ -190,13 +191,7 @@ export function useAutoSave({
     setSaveError(null);
 
     try {
-      // Filter out empty annotation values
-      const cleanAnnotations = draft.annotations
-        .map((a) => ({
-          ...a,
-          values: a.values.filter((v) => v.value.trim()),
-        }))
-        .filter((a) => a.values.length > 0);
+      const cleanAnnotations = annotationsToSave(draft.annotations, detail?.annotations);
 
       // Explicit empty updates remove managed predicates after a group is
       // cleared or changes property. Omitted unrelated annotations stay intact.
