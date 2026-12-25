@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Search, X, Sparkles } from "lucide-react";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
 import { embeddingsApi, type RankedCandidate } from "@/lib/api/embeddings";
 
@@ -31,6 +32,8 @@ export function ParentClassPicker({
   const [results, setResults] = useState<EntitySearchResult[]>([]);
   const [suggestions, setSuggestions] = useState<RankedCandidate[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -55,8 +58,10 @@ export function ParentClassPicker({
     if (!query.trim()) {
       setResults([]);
       setIsSearching(false);
+      setSearchFailed(false);
       return;
     }
+    let cancelled = false;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
@@ -67,17 +72,26 @@ export function ParentClassPicker({
           branch,
           "class",
         );
+        if (cancelled) return;
         // Filter out already-selected parents
         const excludeSet = new Set(excludeIris);
         setResults(response.results.filter((r) => !excludeSet.has(r.iri)));
+        setSearchFailed(false);
       } catch {
+        if (cancelled) return;
         setResults([]);
+        setSearchFailed(true);
       } finally {
-        setIsSearching(false);
+        if (!cancelled) setIsSearching(false);
       }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [query, projectId, accessToken, branch, excludeIris]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, projectId, accessToken, branch, excludeIris, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    containerRef.current?.querySelector("input")?.focus();
+  };
 
   // Fetch smart suggestions when results change and we have a context IRI
   useEffect(() => {
@@ -208,6 +222,8 @@ export function ParentClassPicker({
               </button>
             ))}
           </div>
+        ) : searchFailed ? (
+          <SearchFailure onRetry={retrySearch} />
         ) : query.trim() ? (
           <p className="py-4 text-center text-sm text-slate-500 dark:text-slate-400">
             No classes found

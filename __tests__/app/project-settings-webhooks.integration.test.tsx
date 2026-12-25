@@ -124,6 +124,7 @@ describe('webhook settings through the real settings route and GitHub HTTP clien
     const h = mount(); h.fail('setup'); const ui = await section();
     fireEvent.click(ui.getByRole('checkbox'));
     await ui.findByText('Setup refused');
+    expect(ui.getByText('Setup refused').closest('[role="alert"]')).not.toBeNull();
     const firstRetry = await ui.findByRole('button', { name: 'Retry auto-setup' });
     expect(setups(h)).toHaveLength(1);
     fireEvent.click(firstRetry);
