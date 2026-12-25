@@ -319,13 +319,15 @@ export default function ProjectSettingsPage() {
     enabled: !!canManage && !!session?.accessToken,
     retry: false,
   });
-  useEffect(() => {
-    if (prSettingsQuery.data) {
-      setPrSettings(prSettingsQuery.data);
-      setGithubIntegration(prSettingsQuery.data.github_integration || null);
-      setPrApprovalRequired(prSettingsQuery.data.pr_approval_required);
-    }
-  }, [prSettingsQuery.data]);
+  // Copied while rendering, not in an effect: the section appears with the answer, so an effect
+  // would first show it with the defaults, "0" approvals and no GitHub connection.
+  const [appliedPrSettings, setAppliedPrSettings] = useState<PRSettings | undefined>(undefined);
+  if (prSettingsQuery.data && prSettingsQuery.data !== appliedPrSettings) {
+    setAppliedPrSettings(prSettingsQuery.data);
+    setPrSettings(prSettingsQuery.data);
+    setGithubIntegration(prSettingsQuery.data.github_integration || null);
+    setPrApprovalRequired(prSettingsQuery.data.pr_approval_required);
+  }
 
   const joinRequestsQuery = useQuery({
     queryKey: ["joinRequests", projectId],
@@ -3261,8 +3263,8 @@ function EmbeddingSettingsSection({
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  // The form is filled once; later loads must not replace what someone is typing.
-  const formFilledRef = useRef(false);
+  // Once the settings are known, a failed reload is no longer news.
+  const settingsKnownRef = useRef(false);
   const [success, setSuccess] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const accessTokenRef = useRef(accessToken);
@@ -3307,9 +3309,21 @@ function EmbeddingSettingsSection({
   }, []);
 
   // Editable form state
-  const [provider, setProvider] = useState<EmbeddingProvider>("local");
-  const [apiKey, setApiKey] = useState("");
-  const [autoEmbed, setAutoEmbed] = useState(false);
+  // Only what the person changed; everything else follows the saved settings, whenever they load.
+  const [chosenProvider, setChosenProvider] = useState<EmbeddingProvider | null>(null);
+  const [chosenAutoEmbed, setChosenAutoEmbed] = useState<boolean | null>(null);
+  const provider = chosenProvider ?? config?.provider ?? "local";
+  const autoEmbed = chosenAutoEmbed ?? config?.auto_embed_on_save ?? false;
+  // A key belongs to the provider it was typed for and is never sent to another.
+  const [typedKey, setTypedKey] = useState<{ provider: EmbeddingProvider; value: string } | null>(null);
+  const apiKey = typedKey?.provider === provider ? typedKey.value : "";
+
+  const hasSavedKey = !!config?.api_key_set && config.provider === provider;
+
+  const chooseProvider = (next: EmbeddingProvider) => {
+    setChosenProvider(next);
+    if (next !== provider) setTypedKey(null);
+  };
 
   useEffect(() => {
     if (!accessToken) return;
@@ -3327,12 +3341,8 @@ function EmbeddingSettingsSection({
         ]);
         if (cfg) {
           setConfig(cfg);
-          if (!formFilledRef.current) {
-            setProvider(cfg.provider);
-            setAutoEmbed(cfg.auto_embed_on_save);
-          }
         }
-        formFilledRef.current = true;
+        settingsKnownRef.current = true;
         setLoadError(null);
         if (st) {
           setStatus(st);
@@ -3344,7 +3354,7 @@ function EmbeddingSettingsSection({
           }
         }
       } catch (err) {
-        if (!formFilledRef.current) setLoadError(getApiErrorMessage(err, ""));
+        if (!settingsKnownRef.current) setLoadError(getApiErrorMessage(err, ""));
       } finally {
         setIsLoading(false);
       }
@@ -3357,7 +3367,7 @@ function EmbeddingSettingsSection({
     // Require API key when switching to a cloud provider without an existing key
     const requiresApiKey =
       provider !== "local" &&
-      (!config?.api_key_set || config.provider !== provider) &&
+      !hasSavedKey &&
       !apiKey.trim();
     if (requiresApiKey) {
       setError("API key is required for the selected provider");
@@ -3377,9 +3387,12 @@ function EmbeddingSettingsSection({
       }
       const updated = await embeddingsApi.updateConfig(projectId, update, accessToken);
       setConfig(updated);
-      formFilledRef.current = true;
+      settingsKnownRef.current = true;
       setLoadError(null);
-      setApiKey("");
+      // Keep anything changed while the save was under way.
+      setChosenProvider((current) => current === provider ? null : current);
+      setChosenAutoEmbed((current) => current === autoEmbed ? null : current);
+      setTypedKey((current) => current === typedKey ? null : current);
       setSuccess("Embedding configuration saved");
       setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
@@ -3453,7 +3466,7 @@ function EmbeddingSettingsSection({
                   key={opt.value}
                   type="button"
                   aria-pressed={provider === opt.value}
-                  onClick={() => setProvider(opt.value)}
+                  onClick={() => chooseProvider(opt.value)}
                   className={cn(
                     "rounded-lg border p-3 text-left transition-all",
                     provider === opt.value
@@ -3477,7 +3490,7 @@ function EmbeddingSettingsSection({
             <div>
               <label className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
                 API Key
-                {config?.api_key_set && (
+                {hasSavedKey && (
                   <span className="ml-2 text-xs text-green-600 dark:text-green-400">
                     (key set)
                   </span>
@@ -3486,8 +3499,12 @@ function EmbeddingSettingsSection({
               <input
                 type="password"
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={config?.api_key_set ? "Enter new key to replace" : "Enter API key"}
+                onChange={(e) => {
+                  // Typing a key is choosing its provider: a late load must not move it.
+                  setChosenProvider(provider);
+                  setTypedKey({ provider, value: e.target.value });
+                }}
+                placeholder={hasSavedKey ? "Enter new key to replace" : "Enter API key"}
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
               />
             </div>
@@ -3498,7 +3515,7 @@ function EmbeddingSettingsSection({
             <input
               type="checkbox"
               checked={autoEmbed}
-              onChange={(e) => setAutoEmbed(e.target.checked)}
+              onChange={(e) => setChosenAutoEmbed(e.target.checked)}
               className="h-4 w-4 rounded-sm border-slate-300 text-primary-600 focus:ring-primary-500"
             />
             <span className="text-sm text-slate-700 dark:text-slate-300">
