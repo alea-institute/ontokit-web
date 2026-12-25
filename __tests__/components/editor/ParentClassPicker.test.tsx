@@ -5,7 +5,9 @@ import { render, screen, fireEvent, act, waitFor } from "@testing-library/react"
 vi.mock("@/lib/api/client", () => ({
   projectOntologyApi: {
     searchEntities: vi.fn().mockResolvedValue({ results: [], total: 0 }),
+    getClassDetail: vi.fn().mockResolvedValue({ parent_iris: [], child_count: 0 }),
   },
+  ApiError: class extends Error {},
 }));
 
 vi.mock("@/lib/api/embeddings", () => ({
