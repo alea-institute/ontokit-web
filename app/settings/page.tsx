@@ -14,15 +14,19 @@ import {
   type ThemePreference,
 } from "@/lib/stores/editorModeStore";
 
+// Each account gets its own page state. A renewed token for the same account keeps
+// it, and an answer meant for another account has nowhere to land.
 export default function UserSettingsPage() {
+  const { data: session } = useSession();
+  return <AccountSettings key={session?.user?.id ?? session?.user?.email} />;
+}
+
+function AccountSettings() {
   const { data: session, status } = useSession();
 
-  const accountId = session?.user?.id ?? session?.user?.email ?? null;
-  // The answer names its account, so a later token for the same account reloads
-  // behind the page, and another account never sees it.
-  const [loaded, setLoaded] = useState<{ accountId: string | null; identity: CommitIdentity | null } | null>(null);
-  const isLoaded = loaded?.accountId === accountId;
-  const identity = isLoaded ? loaded.identity : null;
+  // Null until the first load answers. A later token reloads behind the page.
+  const [loaded, setLoaded] = useState<{ identity: CommitIdentity | null } | null>(null);
+  const identity = loaded?.identity ?? null;
   // A save makes any load that overlaps it out of date.
   const saveCount = useRef(0);
   const loadedRef = useRef(loaded);
@@ -50,18 +54,18 @@ export default function UserSettingsPage() {
         const answer = await userSettingsApi.getCommitIdentity(accessToken);
         if (!current) return;
         setLoadError(null);
-        if (savesAtStart === saveCount.current) setLoaded({ accountId, identity: answer });
+        if (savesAtStart === saveCount.current) setLoaded({ identity: answer });
       } catch {
         if (!current) return;
         // Settings already on the page stay; only a page without them reports the failure.
-        if (loadedRef.current?.accountId === accountId && loadedRef.current.identity) return;
+        if (loadedRef.current?.identity) return;
         setLoadError("Couldn't load your credit settings. Try again in a moment.");
-        setLoaded({ accountId, identity: null });
+        setLoaded({ identity: null });
       }
     };
     void fetchIdentity();
     return () => { current = false; };
-  }, [session?.accessToken, status, accountId]);
+  }, [session?.accessToken, status]);
 
   const handleToggleVerifiedEmail = async (useVerified: boolean) => {
     if (!session?.accessToken) return;
@@ -75,7 +79,7 @@ export default function UserSettingsPage() {
         { use_verified_email: useVerified },
         session.accessToken,
       );
-      setLoaded((prev) => (prev?.accountId === accountId ? { accountId, identity: saved } : prev));
+      setLoaded({ identity: saved });
       setSuccessMessage("Credit settings updated");
       successTimer.current = setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err) {
@@ -86,7 +90,7 @@ export default function UserSettingsPage() {
     }
   };
 
-  if (status === "loading" || (isAuthenticated && session?.accessToken && !isLoaded)) {
+  if (status === "loading" || (isAuthenticated && session?.accessToken && !loaded)) {
     return (
       <>
         <Header />

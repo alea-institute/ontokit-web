@@ -110,7 +110,7 @@ describe('user settings through real cards, preferences store, and HTTP client',
 
   describe('after the session token refreshes', () => {
     /** The first load waits for the test; the refreshed token's load succeeds, or waits too with `holdRefresh`. */
-    function mountWithRefresh({ holdRefresh = false, user = session.user }: { holdRefresh?: boolean; user?: Session['user'] } = {}) {
+    function mountWithRefresh({ holdRefresh = false, user = session.user, save }: { holdRefresh?: boolean; user?: Session['user']; save?: Promise<Response> } = {}) {
       let answerFirst: (response: Response) => void = () => {};
       let answerRefresh: (response: Response) => void = () => {};
       const refreshedLoad = new Promise<Response>(resolve => { answerRefresh = resolve; });
@@ -122,7 +122,7 @@ describe('user settings through real cards, preferences store, and HTTP client',
         if (url.includes('/pr-party/me')) return jsonResponse({ is_reviewer: false });
         if (url.includes('/notifications')) return jsonResponse({ items: [], unread_count: 0 });
         if (url.endsWith('/commit-identity')) {
-          if (init?.method === 'PATCH') return jsonResponse({ ...initialIdentity, ...JSON.parse(String(init.body)) });
+          if (init?.method === 'PATCH') return save ?? jsonResponse({ ...initialIdentity, ...JSON.parse(String(init.body)) });
           const token = new Headers(init?.headers).get('Authorization');
           tokens.push(token);
           if (token === 'Bearer fixture-token') return firstLoad;
@@ -201,6 +201,29 @@ describe('user settings through real cards, preferences store, and HTTP client',
       expect(screen.queryByText('Fixture Contributor')).toBeNull();
       await act(async () => answerRefresh(jsonResponse({ ...initialIdentity, display_name: 'Second Contributor' })));
       expect(await screen.findByText('Second Contributor')).toBeDefined();
+    });
+
+    it.each([
+      { result: 'succeeds', status: 200 },
+      { result: 'fails', status: 403 },
+    ])('loads the new session when a save the old one started $result after the switch', async ({ status }) => {
+      let finishSave: (response: Response) => void = () => {};
+      const save = new Promise<Response>(resolve => { finishSave = resolve; });
+      const { tokens, answerFirst, answerRefresh, refresh } = mountWithRefresh({
+        holdRefresh: true, save, user: { name: 'Second User', email: 'second@example.invalid' },
+      });
+      await act(async () => answerFirst(jsonResponse(initialIdentity)));
+      await screen.findByText('Fixture Contributor');
+      fireEvent.click(creditToggle());
+      await refresh();
+      await waitFor(() => expect(tokens).toHaveLength(2));
+      await act(async () => finishSave(status === 200 ? jsonResponse({ ...initialIdentity, use_verified_email: true }) : new Response('Not saved', { status })));
+      await act(async () => answerRefresh(jsonResponse({ ...initialIdentity, display_name: 'Second Contributor' })));
+      expect(await screen.findByText('Second Contributor')).toBeDefined();
+      expect(creditToggle().checked).toBe(false);
+      expect(creditToggle().disabled).toBe(false);
+      expect(screen.queryByText('Credit settings updated')).toBeNull();
+      expect(main().queryByRole('alert')).toBeNull();
     });
   });
 
