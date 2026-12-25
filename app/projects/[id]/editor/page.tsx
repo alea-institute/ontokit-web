@@ -33,7 +33,7 @@ import { ConnectionStatus } from "@/components/ui/ConnectionStatus";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
-import { projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
+import { ApiError, projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
 import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
@@ -48,6 +48,7 @@ import {
 } from "@/lib/editor/generatedEntityPersistence";
 import { saveOpenForms } from "@/lib/editor/openForms";
 import { saveSuggestionUpdate } from "@/lib/editor/suggestionSessionPersistence";
+import { isSameOrDescendant } from "@/lib/ontology/superclasses";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
@@ -1269,6 +1270,24 @@ export default function EditorPage() {
       }
       // Deduplicate
       updatedParentIris = [...new Set(updatedParentIris)];
+    }
+
+    // The tree checks only the rows it has loaded, so a class can look like a
+    // free place to drop while it sits below the moved class out of sight.
+    const parentsOf = (iri: string) =>
+      projectOntologyApi.getClassDetail(projectId, iri, session?.accessToken, classSourceBranch).then(
+        ({ parent_iris }) => parent_iris,
+        (error) => {
+          // A class from another ontology has no detail here, so no parents to follow.
+          if (error instanceof ApiError && error.status === 404) return [];
+          throw error;
+        },
+      );
+    // An undo gives back parents the class had, so it needs no check.
+    for (const parent of restoreParentIris ? [] : updatedParentIris) {
+      if (!detail.parent_iris.includes(parent) && await isSameOrDescendant(parent, classIri, parentsOf)) {
+        throw new Error("A class cannot move below itself. Choose a class outside its own subclasses.");
+      }
     }
 
     // Build ClassUpdatePayload from the fetched detail
