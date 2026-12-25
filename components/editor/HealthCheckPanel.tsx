@@ -2,7 +2,7 @@
 
 import { NotificationSocketManager } from "@/lib/api/notificationSocket";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import {
   XCircle,
   AlertTriangle,
@@ -47,7 +47,8 @@ interface HealthCheckPanelProps {
   canRunLint?: boolean;
 }
 
-type HealthTab = "lint" | "consistency" | "duplicates";
+const HEALTH_TABS = ["lint", "consistency", "duplicates"] as const;
+type HealthTab = (typeof HEALTH_TABS)[number];
 type IssueFilter = "all" | "error" | "warning" | "info";
 
 const issueIcons = {
@@ -91,6 +92,7 @@ export function HealthCheckPanel({
   onNavigateToClass,
 }: HealthCheckPanelProps) {
   const [activeTab, setActiveTab] = useState<HealthTab>("lint");
+  const tabsId = useId();
   const [summary, setSummary] = useState<LintSummary | null>(null);
   const [issues, setIssues] = useState<LintIssue[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -695,6 +697,17 @@ export function HealthCheckPanel({
   // Issues are now pre-filtered by the API, no client-side filtering needed
   const filteredIssues = issues;
 
+  // Arrow keys move between the tabs; the tab a key lands on opens.
+  const handleTabKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const at = HEALTH_TABS.indexOf(activeTab);
+    const last = HEALTH_TABS.length - 1;
+    const next = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setActiveTab(HEALTH_TABS[next]);
+    document.getElementById(`${tabsId}-${HEALTH_TABS[next]}`)?.focus();
+  };
+
   if (!isOpen) return null;
 
   const consistencyProblem = consistencyError ?? consistencyLoadError;
@@ -774,11 +787,18 @@ export function HealthCheckPanel({
           </div>
         </div>
         {/* Tabs */}
-        <div className="flex px-4">
-          {(["lint", "consistency", "duplicates"] as HealthTab[]).map((tab) => (
+        <div role="tablist" aria-label="Health checks" className="flex px-4">
+          {HEALTH_TABS.map((tab) => (
             <button
               key={tab}
+              type="button"
+              role="tab"
+              id={`${tabsId}-${tab}`}
+              aria-selected={activeTab === tab}
+              aria-controls={activeTab === tab ? `${tabsId}-panel` : undefined}
+              tabIndex={activeTab === tab ? 0 : -1}
               onClick={() => setActiveTab(tab)}
+              onKeyDown={handleTabKey}
               className={cn(
                 "border-b-2 px-3 py-1.5 text-xs font-medium transition-colors",
                 activeTab === tab
@@ -792,6 +812,8 @@ export function HealthCheckPanel({
         </div>
       </div>
 
+      {/* One panel for whichever tab is open; the tab names it. */}
+      <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${activeTab}`} className="flex min-h-0 flex-1 flex-col">
       {/* Lint Tab */}
       {activeTab === "lint" && (
       <>
@@ -1044,6 +1066,7 @@ export function HealthCheckPanel({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -1073,7 +1096,9 @@ function SummaryCard({ label, count, color, active, onClick }: SummaryCardProps)
 
   return (
     <button
+      type="button"
       onClick={onClick}
+      aria-pressed={!!active}
       className={cn(
         "rounded-lg p-2 text-center transition-all",
         bgClasses[color],
