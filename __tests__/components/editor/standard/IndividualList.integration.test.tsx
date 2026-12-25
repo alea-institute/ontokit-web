@@ -7,9 +7,9 @@ const fetchBoundary = vi.fn<typeof fetch>();
 const alice = { iri: "https://example.test#Alice", label: "Alice", deprecated: false };
 const bob = { iri: "https://example.test#Bob", label: "", deprecated: true };
 const json = (results: unknown[]) => new Response(JSON.stringify({ results }), { status: 200 });
-function Harness({ branch = "main" }: { branch?: string }) {
+function Harness({ branch = "main", token = "fixture-token" }: { branch?: string; token?: string }) {
   const [selectedIri, onSelect] = useState<string | null>(null);
-  return <IndividualList projectId="people" accessToken="fixture-token" branch={branch} selectedIri={selectedIri} onSelect={onSelect} />;
+  return <IndividualList projectId="people" accessToken={token} branch={branch} selectedIri={selectedIri} onSelect={onSelect} />;
 }
 beforeEach(() => { fetchBoundary.mockReset(); vi.stubGlobal("fetch", fetchBoundary); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -65,5 +65,44 @@ describe("individual list through the real API and entity tree", () => {
     view.rerender(<Harness branch="populated" />);
     await screen.findByRole("treeitem", { name: "Alice" });
     expect(screen.queryByText("No individuals found in this ontology")).toBeNull();
+  });
+
+  it("keeps the list on screen when the session token refreshes", async () => {
+    fetchBoundary.mockImplementation(async () => json([alice, bob]));
+    const view = render(<Harness />);
+    const row = await screen.findByRole("treeitem", { name: "Alice" });
+    view.rerender(<Harness token="refreshed-token" />);
+    expect(row.isConnected).toBe(true);
+  });
+
+  it.each([
+    { when: "failed before", early: true },
+    { when: "is refused after", early: false },
+  ])("loads again with the new token when the load $when the refresh", async ({ early }) => {
+    let refuse!: (response: Response) => void;
+    fetchBoundary.mockReturnValueOnce(new Promise(resolve => { refuse = resolve; })).mockImplementation(async () => json([alice]));
+    const view = render(<Harness />);
+    const answer = () => act(async () => { refuse(new Response("Token expired", { status: 403 })); });
+    if (early) { await answer(); expect(screen.getByRole("alert")).toBeDefined(); }
+    view.rerender(<Harness token="refreshed-token" />);
+    if (!early) await answer();
+    expect(await screen.findByRole("treeitem", { name: "Alice" })).toBeDefined();
+    expect(new Headers(fetchBoundary.mock.calls.at(-1)![1]?.headers).get("Authorization")).toBe("Bearer refreshed-token");
+  });
+
+  it("keeps the list when the reload behind it fails, and drops it when access is refused", async () => {
+    fetchBoundary.mockResolvedValueOnce(json([alice]))
+      .mockResolvedValueOnce(new Response("Server problem", { status: 400 }))
+      .mockResolvedValueOnce(new Response("No access", { status: 403 }));
+    const view = render(<Harness />);
+    await screen.findByRole("treeitem", { name: "Alice" });
+    view.rerender(<Harness token="second-token" />);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(fetchBoundary).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("treeitem", { name: "Alice" })).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    view.rerender(<Harness token="third-token" />);
+    expect((await screen.findByRole("alert")).textContent).toBe("No access");
+    expect(screen.queryByRole("treeitem", { name: "Alice" })).toBeNull();
   });
 });
