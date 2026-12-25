@@ -10,8 +10,8 @@
  */
 
 import { tokenizeTurtle } from "@/lib/ontology/turtleBlockParser";
-import { parseStatement, type PlacedObject } from "@/lib/ontology/turtleStatement";
-import { RDF_TYPE_IRI, type ParsedDeclarations, type TurtleStatement } from "@/lib/ontology/turtleUtils";
+import { parseStatement, type Entry, type ParsedStatement, type PlacedObject } from "@/lib/ontology/turtleStatement";
+import { RDF_TYPE_IRI, type ParsedDeclarations } from "@/lib/ontology/turtleUtils";
 
 /** An object of the statement, with what is to become of it. */
 interface PatchedObject extends PlacedObject {
@@ -34,33 +34,43 @@ function applyEdits(text: string, edits: Edit[]): string {
   return result + text.slice(position);
 }
 
+type PatchedEntry = Omit<Entry, "objects"> & { objects: PatchedObject[] };
+
+/** An object the source has yet to state. */
+interface Wanted { entry: Entry; key: string; text: string }
+
+const survives = ({ removed }: PatchedObject) => !removed;
+
 /**
- * Make `statement` say what `generated` says.
+ * Make the statements about an entity say, together, what `generated` says.
  *
- * `generated` is a complete block for the same subject. Triples both have keep
- * their bytes, and so does everything between them. A statement that already
- * says the same returns `source` itself.
+ * `generated` is one complete block for the same subject. Triples both have
+ * keep their bytes, and so does everything between them. Statements that
+ * already say the same return `source` itself. A statement left with nothing
+ * to say goes.
  *
- * @throws Error if the statement is not well formed, since its extent, and so
- *   what a save would overwrite, cannot be trusted
+ * @throws Error if `generated` is not well formed
  */
-export function patchStatement(
+export function patchStatements(
   source: string,
-  statement: TurtleStatement,
+  statements: ParsedStatement[],
   generated: string,
   declarations: ParsedDeclarations,
 ): string {
-  const { text } = statement;
-  const parsed = parseStatement(text, declarations);
-  const entries = parsed.entries.map((entry) => ({ ...entry, objects: entry.objects as PatchedObject[] }));
+  const patched = statements.map(({ statement, terminated, entries }) => ({
+    statement,
+    terminated,
+    entries: entries.map((entry): PatchedEntry => ({ ...entry, objects: entry.objects as PatchedObject[] })),
+    added: [] as Wanted[],
+  }));
   const wanted = parseStatement(generated, declarations).entries.flatMap((entry) =>
-    entry.objects.map(({ token, key }) => ({ entry, key, text: token.text })));
+    entry.objects.map(({ token, key }): Wanted => ({ entry, key, text: token.text })));
 
   const tripleKey = (predicateIri: string, key: string) => `${predicateIri} ${key}`;
   const wantedKeys = new Set(wanted.map(({ entry, key }) => tripleKey(entry.predicateIri, key)));
   const present = new Set<string>();
   const removed = new Map<string, PatchedObject[]>();
-  for (const { predicateIri, objects } of entries) {
+  for (const { predicateIri, objects } of patched.flatMap(({ entries }) => entries)) {
     for (const object of objects) {
       const triple = tripleKey(predicateIri, object.key);
       if (wantedKeys.has(triple)) {
@@ -73,7 +83,7 @@ export function patchStatement(
   }
 
   // A new value takes the place of one it displaced under the same predicate.
-  const added: typeof wanted = [];
+  const added: Wanted[] = [];
   for (const want of wanted) {
     const triple = tripleKey(want.entry.predicateIri, want.key);
     if (present.has(triple)) continue;
@@ -87,11 +97,46 @@ export function patchStatement(
     }
   }
 
-  const changed = added.length > 0 || entries.some(({ objects }) => objects.some((o) => o.removed || o.replacement));
-  if (!changed) return source;
+  // Any other new value joins the statement that last speaks of its predicate, or the first one left.
+  const alive = patched.filter(({ entries }) => entries.some(({ objects }) => objects.some(survives)));
+  for (const want of added) {
+    const home = alive.filter(({ entries }) => entries.some(({ predicateIri, objects }) =>
+      predicateIri === want.entry.predicateIri && objects.some(survives))).at(-1);
+    (home ?? alive[0] ?? patched[0]).added.push(want);
+  }
 
+  let result = source;
+  // From the end, so that earlier offsets still hold.
+  for (const part of [...patched].sort((a, b) => b.statement.start - a.statement.start)) {
+    const { start, end } = part.statement;
+    if (part.added.length === 0 && !part.entries.some(({ objects }) => objects.some((o) => o.removed || o.replacement))) continue;
+    if (part.added.length === 0 && !alive.includes(part)) result = withoutStatement(result, start, end);
+    else result = result.slice(0, start) + renderPatch(source, part) + result.slice(end + 1);
+  }
+  return result;
+}
+
+/** Drop a statement: with its lines if it has them to itself, else only its own characters. */
+function withoutStatement(source: string, start: number, end: number): string {
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+  const newline = source.indexOf("\n", end);
+  const lineEnd = newline < 0 ? source.length : newline + 1;
+  if (source.slice(lineStart, start).trim() === "" && source.slice(end + 1, lineEnd).trim() === "") {
+    const separator = /^[^\S\n]*\n/.exec(source.slice(lineEnd, lineEnd + 80))?.[0] ?? "";
+    return source.slice(0, lineStart) + source.slice(lineEnd + separator.length);
+  }
+  const space = /^[^\S\r\n]*/.exec(source.slice(end + 1, end + 80))![0].length;
+  return source.slice(0, start) + source.slice(end + 1 + space);
+}
+
+/** The text of one statement with its edits applied. */
+function renderPatch(
+  source: string,
+  { statement: { text }, terminated, entries, added }: {
+    statement: ParsedStatement["statement"]; terminated: boolean; entries: PatchedEntry[]; added: Wanted[];
+  },
+): string {
   const eol = /\r\n/.test(text) || /^[^\n]*\r\n/.test(source) ? "\r\n" : "\n";
-  const survives = ({ removed: gone }: PatchedObject) => !gone;
   const edits: Edit[] = [];
   const cut = (start: number, end: number) => edits.push({ start, end, text: "" });
 
@@ -151,7 +196,7 @@ export function patchStatement(
   const indent = [...entries].reverse()
     .map(({ predicate }) => /\n([^\S\n]*)$/.exec(text.slice(0, predicate.start))?.[1])
     .find((space) => space) ?? "    ";
-  const entryText = ({ entry, text: object }: (typeof wanted)[number]) =>
+  const entryText = ({ entry, text: object }: Wanted) =>
     `${entry.predicate.text} ${object}`;
   const separator = ` ;${eol}${indent}`;
 
@@ -181,6 +226,6 @@ export function patchStatement(
     }
   }
 
-  if (!parsed.terminated) edits.push({ start: tokenEnds.at(-1)!, end: tokenEnds.at(-1)!, text: " ." });
-  return source.slice(0, statement.start) + applyEdits(text, edits) + source.slice(statement.end + 1);
+  if (!terminated) edits.push({ start: tokenEnds.at(-1)!, end: tokenEnds.at(-1)!, text: " ." });
+  return applyEdits(text, edits);
 }

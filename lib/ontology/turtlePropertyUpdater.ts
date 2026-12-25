@@ -16,7 +16,6 @@ import {
   parseDeclarations,
   reverseMap,
   toTurtle,
-  findEntityStatement,
   literal,
   annotationObject,
   isStructuralObjectText,
@@ -24,9 +23,9 @@ import {
   RDF_TYPE_IRI,
 } from "@/lib/ontology/turtleUtils";
 import { carriedEntries, holdsIri, isPlainText, isTrue, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
-import { patchStatement } from "@/lib/ontology/turtleBlockPatch";
-import { parseStatement } from "@/lib/ontology/turtleStatement";
-import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
+import { entriesOf, parseStatements } from "@/lib/ontology/turtleStatement";
+import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractPropertyDetail,
   type ParsedPropertyDetail,
@@ -240,14 +239,15 @@ export function updatePropertyInTurtle(
   data: TurtlePropertyUpdateData,
 ): string {
   const declarations = parseDeclarations(source);
-  const statement = findEntityStatement(source, propertyIri, declarations);
-  if (!statement) {
+  const statements = statementsAbout(source, propertyIri);
+  if (statements.length === 0) {
     throw new Error(
       `Could not find property "${propertyIri}" in ontology source.`,
     );
   }
 
-  const existing = parseStatement(statement.text, declarations);
+  const parsed = parseStatements(statements, declarations);
+  const existing = entriesOf(parsed);
   const settled = withoutSettledFlag(data, existing);
   const detail = extractPropertyDetail(source, propertyIri);
   const newBlock = genPropertyBlock(
@@ -256,5 +256,5 @@ export function updatePropertyInTurtle(
     reverseMap(declarations.prefixes),
     carriedEntries(existing, heldByForm(settled, detail)),
   );
-  return patchStatement(source, statement, newBlock, declarations);
+  return patchStatements(source, parsed, newBlock, declarations);
 }

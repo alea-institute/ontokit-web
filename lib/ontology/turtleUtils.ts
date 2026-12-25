@@ -593,19 +593,6 @@ export function isSubjectOfStatement(trimmed: string, forms: string[]): boolean 
   });
 }
 
-/** The first statement about `iri`, at character precision, or null. */
-export function findEntityStatement(
-  source: string,
-  iri: string,
-  { prefixes, base }: ParsedDeclarations,
-): TurtleStatement | null {
-  const forms = iriTurtleForms(iri, prefixes, base);
-  for (const statement of iterateStatements(source)) {
-    if (isSubjectOfStatement(statement.text, forms)) return statement;
-  }
-  return null;
-}
-
 /**
  * Split an object list at depth-0 commas, respecting strings (with
  * escapes), long strings, IRIs, comments and nested `[...]` / `(...)`.

@@ -2,8 +2,8 @@ import { projectOntologyApi } from "@/lib/api/client";
 import { revisionsApi } from "@/lib/api/revisions";
 import type { EntityType } from "@/lib/ontology/iriGeneration";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
+import { statementsAbout } from "@/lib/ontology/turtleBlockParser";
 import { generateTurtleSnippet, isProvPrefixBoundToProvO } from "@/lib/ontology/turtleSnippetGenerator";
-import { findEntityStatement, parseDeclarations } from "@/lib/ontology/turtleUtils";
 
 export type GeneratedEntityPersistenceMode =
   | "direct"
@@ -78,7 +78,7 @@ export function createGeneratedEntityPersistenceQueue(): GeneratedEntityPersiste
 }
 
 function entityAlreadyExists(source: string, iri: string): boolean {
-  return findEntityStatement(source, iri, parseDeclarations(source)) !== null;
+  return statementsAbout(source, iri).length > 0;
 }
 
 function requireBranch(branch: string | null | undefined, context: string): string {

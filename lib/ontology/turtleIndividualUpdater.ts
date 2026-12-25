@@ -19,7 +19,6 @@ import {
   parseDeclarations,
   reverseMap,
   toTurtle,
-  findEntityStatement,
   literal,
   annotationObject,
   esc,
@@ -31,9 +30,9 @@ import {
   OWL_DIFFERENT_FROM_IRI,
 } from "@/lib/ontology/turtleUtils";
 import { carriedEntries, holdsIri, isNamedIri, isPlainText, isTrue, pruneOrphanedAxioms, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
-import { patchStatement } from "@/lib/ontology/turtleBlockPatch";
-import { parseStatement } from "@/lib/ontology/turtleStatement";
-import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
+import { entriesOf, parseStatements } from "@/lib/ontology/turtleStatement";
+import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractIndividualDetail,
   type ParsedIndividualDetail,
@@ -222,14 +221,15 @@ export function updateIndividualInTurtle(
   data: TurtleIndividualUpdateData,
 ): string {
   const declarations = parseDeclarations(source);
-  const statement = findEntityStatement(source, individualIri, declarations);
-  if (!statement) {
+  const statements = statementsAbout(source, individualIri);
+  if (statements.length === 0) {
     throw new Error(
       `Could not find individual "${individualIri}" in ontology source.`,
     );
   }
 
-  const existing = parseStatement(statement.text, declarations);
+  const parsed = parseStatements(statements, declarations);
+  const existing = entriesOf(parsed);
   const settled = withoutSettledFlag(data, existing);
   const detail = extractIndividualDetail(source, individualIri);
   const newBlock = genIndividualBlock(
@@ -240,9 +240,9 @@ export function updateIndividualInTurtle(
   );
 
   return pruneOrphanedAxioms(
-    patchStatement(source, statement, newBlock, declarations),
+    patchStatements(source, parsed, newBlock, declarations),
     individualIri,
-    { oldBlock: statement.text, newBlock },
+    { existing, newBlock },
     declarations,
   );
 }
