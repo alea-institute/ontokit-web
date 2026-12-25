@@ -6,7 +6,8 @@ const branches = { items: [branch], current_branch: "main", default_branch: "mai
 
 /** The clear space between two buttons, sideways or downward, whichever is larger. */
 async function gap(a: Locator, b: Locator) {
-  const [p, q] = [(await a.boundingBox())!, (await b.boundingBox())!];
+  const [p, q] = [await a.boundingBox(), await b.boundingBox()];
+  if (!p || !q) return -1; // The page is redrawing; the caller asks again.
   return Math.max(q.x - (p.x + p.width), p.x - (q.x + q.width), q.y - (p.y + p.height), p.y - (q.y + q.height));
 }
 
@@ -24,7 +25,7 @@ test("a dialog's buttons stand apart", async ({ page, baseURL }, testInfo) => {
   await expect(dialog).toBeVisible();
   await screenshot(page, `gap-dialog-${testInfo.project.name}`);
   const cancel = dialog.getByRole("button", { name: "Cancel" });
-  expect(await gap(cancel, dialog.locator("button[type=submit]"))).toBeCloseTo(8, 0);
+  await expect.poll(() => gap(cancel, dialog.locator("button[type=submit]")), { timeout: 5000 }).toBeCloseTo(8, 0);
 });
 
 test("the translation buttons stand apart before a preview", async ({ page, baseURL }, testInfo) => {
@@ -35,7 +36,6 @@ test("the translation buttons stand apart before a preview", async ({ page, base
   await page.goto("/projects/p1/translations");
   const preview = page.getByRole("button", { name: "Preview cost" });
   await expect(preview).toBeVisible();
-  await preview.scrollIntoViewIfNeeded();
   await screenshot(page, `gap-translations-${testInfo.project.name}`);
-  expect(await gap(preview, page.getByRole("button", { name: "Confirm backfill" }))).toBeGreaterThanOrEqual(8);
+  await expect.poll(() => gap(preview, page.getByRole("button", { name: "Confirm backfill" })), { timeout: 5000 }).toBeGreaterThanOrEqual(8);
 });
