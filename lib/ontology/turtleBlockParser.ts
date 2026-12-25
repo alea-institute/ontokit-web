@@ -96,6 +96,8 @@ function parseLiteral(raw: string): ParsedObject {
         case "n": value += "\n"; break;
         case "r": value += "\r"; break;
         case "t": value += "\t"; break;
+        case "b": value += "\b"; break;
+        case "f": value += "\f"; break;
         case "\\": value += "\\"; break;
         case '"': value += '"'; break;
         case "'": value += "'"; break;
