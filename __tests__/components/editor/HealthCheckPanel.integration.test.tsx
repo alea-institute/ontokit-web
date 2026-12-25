@@ -139,13 +139,19 @@ describe("health panel real API and socket integration", () => {
     expect(screen.getByRole("button", { name: "0 Warnings" })).toBeTruthy();
   });
 
-  it("keeps failed dismissals visible and logs the real API failure", async () => {
+  it("keeps an issue it could not dismiss, says why, and clears that once a retry works", async () => {
     const logged = vi.spyOn(console, "error");
-    route = (url, init) => url.pathname.endsWith("/i1") && init?.method === "DELETE" ? response({ detail: "Cannot dismiss" }, 403) : undefined;
+    let refused = true;
+    route = (url, init) => refused && url.pathname.endsWith("/i1") && init?.method === "DELETE" ? response({ detail: "Cannot dismiss" }, 403) : undefined;
     render(<HealthCheckPanel {...props} />);
     fireEvent.click(await screen.findByTitle("Dismiss issue"));
     await waitFor(() => expect(logged).toHaveBeenCalledWith("Failed to dismiss issue:", expect.any(Error)));
     expect(screen.getByText("Missing label")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Could not dismiss the issue. Cannot dismiss");
+    refused = false;
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss issue" }));
+    await waitFor(() => expect(screen.queryByText("Missing label")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("surfaces lint socket errors, recovers on completion, and closes transports", async () => {
@@ -187,6 +193,57 @@ describe("health panel real API and socket integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Duplicates" }));
     act(() => ws.send({ type: "duplicates_failed", project_id: props.projectId, branch: "review" }));
     expect(screen.getByText("Duplicate detection failed")).toBeTruthy();
+  });
+
+  it.each([
+    { tab: "Consistency", kind: "consistency", idle: "Run Check" },
+    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates" },
+  ])("stops waiting for someone else's $kind check when its end never arrives", async ({ tab, kind, idle }) => {
+    render(<HealthCheckPanel {...props} />);
+    const ws = await socket("quality");
+    act(() => ws.onopen?.());
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    await screen.findByRole("button", { name: idle });
+    const started = { type: `${kind}_started`, project_id: props.projectId, branch: "review" };
+    vi.useFakeTimers();
+
+    // The connection drops: nobody can tell this panel that the check ended.
+    act(() => ws.send(started));
+    expect(screen.queryByRole("button", { name: idle })).toBeNull();
+    act(() => ws.onclose?.({ code: 1006 } as CloseEvent));
+    expect((screen.getByRole("button", { name: idle }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    const replacement = Socket.instances.filter(s => s.url.includes("/quality/ws")).at(-1)!;
+    await act(async () => replacement.open());
+
+    // The connection holds, but the check dies without a word.
+    act(() => replacement.send(started));
+    await act(async () => { await vi.advanceTimersByTimeAsync(119_000); });
+    expect(screen.queryByRole("button", { name: idle })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect((screen.getByRole("button", { name: idle }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("alert").textContent).toBe("A check started elsewhere did not report back. Run a new one to see the current state.");
+  });
+
+  it.each([
+    { tab: "Consistency", kind: "consistency", idle: "Run Check", job: "/quality/jobs/job-1", result: { issues: [] }, clear: "No consistency issues" },
+    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates", job: "/quality/duplicates/jobs/job-1", result: { clusters: [] }, clear: "No duplicates detected" },
+  ])("does not disown this panel's $kind check after polling has shown its result", async ({ tab, kind, idle, job, result, clear }) => {
+    route = url => url.pathname.endsWith(job) ? response(result) : undefined;
+    render(<HealthCheckPanel {...props} />);
+    const ws = await socket("quality");
+    act(() => ws.open());
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    const run = await screen.findByRole("button", { name: idle });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(run); });
+    // The start is announced to everyone; the end message is the one that gets lost.
+    act(() => ws.send({ type: `${kind}_started`, project_id: props.projectId, branch: "review" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText(clear)).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(clear)).toBeTruthy();
   });
 
   it.each(["error", "close"] as const)("polls authenticated consistency results after the quality socket %s", async (event) => {
