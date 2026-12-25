@@ -220,4 +220,15 @@ describe("property panel real editing chain", () => {
     await screen.findByText("No results found");
     expect(screen.queryByText("Duplicate result")).toBeNull();
   });
+
+  it("names every field and remove button in the form", async () => {
+    mount();
+    expect(await screen.findByRole("textbox", { name: /^Label \(/ })).toBeDefined();
+    // Placeholders vanish as someone types and repeat between rows, so they do not count.
+    const named = (element: Element) => element.getAttribute("aria-label") || element.getAttribute("aria-labelledby") || (element as HTMLInputElement).labels?.length;
+    expect([...document.querySelectorAll("input, textarea")].filter(field => !named(field)).map(field => field.outerHTML)).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /^(Remove)?$/ })).toEqual([]);
+    expect(screen.getByRole("button", { name: "Remove Person from Domain" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Add to Range" })).toBeDefined();
+  });
 });

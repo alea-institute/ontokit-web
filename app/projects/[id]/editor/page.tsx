@@ -50,10 +50,13 @@ import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
-import { iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
+import { describesEntity, isUsableIri, iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
+  numericAfter,
+  numericLocalName,
   type IriSuffixPattern,
+  type NumericFormat,
 } from "@/lib/ontology/iriGeneration";
 import { commonPrefixes } from "@/lib/editor/languages/turtle";
 
@@ -86,6 +89,9 @@ import {
  * gate the bare-key suggestion shortcuts so they only fire — and only consume
  * the event — when the user is actually reviewing a suggestion (H-1).
  */
+const ENTITY_IRI_IN_USE = "An entity with this IRI already exists. Change the label or the IRI.";
+const INVALID_ENTITY_IRI = "This IRI is not valid. Enter a full address with no spaces, such as https://example.org/Name.";
+
 function suggestionCardHasFocus(): boolean {
   return !!document.activeElement?.closest('[role="listitem"]');
 }
@@ -320,6 +326,7 @@ export default function EditorPage() {
   // IRI pattern detection
   const [iriPattern, setIriPattern] = useState<IriSuffixPattern>("uuid");
   const [nextNumeric, setNextNumeric] = useState<number | undefined>(undefined);
+  const [numericFormat, setNumericFormat] = useState<NumericFormat | undefined>(undefined);
   const [ontologyNamespace, setOntologyNamespace] = useState("http://example.org/ont#");
   const [ontologyPrefix, setOntologyPrefix] = useState<string | undefined>(undefined);
   const iriPatternDetectedRef = useRef(false);
@@ -553,6 +560,7 @@ export default function EditorPage() {
     setIriPattern(result.pattern);
     if (result.nextNumeric !== undefined) {
       setNextNumeric(result.nextNumeric);
+      setNumericFormat(result.numericFormat);
     }
   }, [sourceIriIndex, sourceContent]);
 
@@ -574,6 +582,13 @@ export default function EditorPage() {
     }
     setAddEntityDialogOpen(true);
   }, [nodes]);
+
+  // The text the new entity joins: the open editor, else its kept draft, else the saved source.
+  const checkNewEntityIri = useCallback((iri: string) => {
+    if (!isUsableIri(iri)) return INVALID_ENTITY_IRI;
+    const current = (canEdit && (sourceEditorRef.current?.getValue() ?? sourceDraft?.content)) || sourceContent;
+    return describesEntity(current, iri) ? ENTITY_IRI_IN_USE : null;
+  }, [canEdit, sourceDraft, sourceContent]);
 
   const handleEntityConfirm = useCallback(
     async (entity: NewEntityInfo) => {
@@ -606,12 +621,20 @@ export default function EditorPage() {
             session?.accessToken,
             project?.git_ontology_path
           );
+          if (describesEntity(response.content, entity.iri)) {
+            toast.error(ENTITY_IRI_IN_USE);
+            return;
+          }
           setSourceSnapshot(response.content + snippet, response.revision);
         } catch {
           toast.error("Failed to load source before adding entity");
           return;
         }
       }
+
+      // The pattern is detected once per saved source, so a number used here
+      // would be offered again to the next entity, and merge the two.
+      setNextNumeric((next) => (next === undefined ? next : numericAfter(entity.iri, next)));
 
       if (entity.entityType === "class") {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
@@ -855,6 +878,7 @@ export default function EditorPage() {
 
     // Apply the update to the Turtle source text
     const modifiedSource = updateClassInTurtle(snapshot.content, classIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
 
     // Save via the source endpoint (the only project-level write path)
     const label = data.labels[0]?.value || getLocalName(classIri);
@@ -880,6 +904,7 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updatePropertyInTurtle(snapshot.content, propertyIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(propertyIri);
     const commitMessage = `Update property ${label}`;
 
@@ -900,6 +925,7 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updateIndividualInTurtle(snapshot.content, individualIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(individualIri);
     const commitMessage = `Update individual ${label}`;
 
@@ -926,6 +952,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateClassInTurtle(source, classIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(classIri);
 
     await saveSuggestionUpdate({
@@ -959,6 +986,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updatePropertyInTurtle(source, propertyIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(propertyIri);
 
     await saveSuggestionUpdate({
@@ -991,6 +1019,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateIndividualInTurtle(source, individualIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(individualIri);
 
     await saveSuggestionUpdate({
@@ -1041,6 +1070,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = modify(source);
+    if (modifiedSource === source) return;
 
     const saved = await anonymousSuggestion.saveToSession(modifiedSource, entityIri, label);
     if (!saved) {
@@ -1750,6 +1780,7 @@ export default function EditorPage() {
                 <DeveloperEditorLayout
                   projectId={projectId}
                   accessToken={session?.accessToken}
+                  userId={session?.user?.id}
                   activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                   classSourceBranch={reviewActive ? undefined : classSourceBranch}
                   canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1837,6 +1868,7 @@ export default function EditorPage() {
               <StandardEditorLayout
                 projectId={projectId}
                 accessToken={session?.accessToken}
+                userId={session?.user?.id}
                 activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                 classSourceBranch={reviewActive ? undefined : classSourceBranch}
                 canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1931,6 +1963,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Revision History (available in both modes) */}
           <RevisionHistoryPanel
+            key={session?.user?.id}
             projectId={projectId}
             accessToken={session?.accessToken}
             isOpen={showHistory}
@@ -1954,8 +1987,10 @@ export default function EditorPage() {
           open={addEntityDialogOpen}
           onOpenChange={setAddEntityDialogOpen}
           onConfirm={handleEntityConfirm}
+          checkIri={checkNewEntityIri}
           iriPattern={iriPattern}
           nextNumeric={nextNumeric}
+          nextNumericName={nextNumeric === undefined ? undefined : numericLocalName(nextNumeric, numericFormat)}
           ontologyNamespace={ontologyNamespace}
           parentIri={addEntityParentIri}
           parentLabel={addEntityParentLabel}

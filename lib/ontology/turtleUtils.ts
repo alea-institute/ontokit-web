@@ -284,9 +284,12 @@ export function reverseMap(prefixes: PrefixMap): Map<string, string> {
   return rev;
 }
 
+/** Characters no Turtle IRI reference may hold (IRIREF, production 18). */
+const UNSAFE_IRI_CHARACTER = /[\u0000-\u0020<>"{}|^`\\]/u;
+
 /** Reject characters that can escape or corrupt a Turtle IRI reference. */
 export function assertSafeTurtleIri(iri: string): void {
-  if (!iri || /[\u0000-\u0020<>"{}|^`\\]/u.test(iri)) {
+  if (!iri || UNSAFE_IRI_CHARACTER.test(iri)) {
     throw new Error("Invalid IRI: unsafe characters are not allowed");
   }
 }
@@ -579,13 +582,14 @@ export function* iterateStatements(source: string): Generator<TurtleStatement> {
 
 /**
  * Whether a statement (or trimmed line) has one of `forms` as its subject:
- * the form must be the first token, followed by whitespace or the end.
+ * the form must be the whole first token. `<…>` ends itself; a prefixed name
+ * ends at whitespace or at a character no name can hold.
  */
 export function isSubjectOfStatement(trimmed: string, forms: string[]): boolean {
   return forms.some((form) => {
     if (!trimmed.startsWith(form)) return false;
     const after = trimmed[form.length];
-    return !after || /\s/.test(after);
+    return !after || form.endsWith(">") || /[\s<"'[(#]/.test(after);
   });
 }
 
@@ -688,6 +692,21 @@ export function findBlock(
   return null;
 }
 
+/** Whether a new entity can take this IRI: absolute, and holding no character Turtle forbids there. */
+export function isUsableIri(iri: string): boolean {
+  return ABSOLUTE_IRI.test(iri) && !/[\u0000-\u0020<>"{}|^`\\]/u.test(iri);
+}
+
+/** Whether the source already has a statement about `iri`, wherever on its line that begins. */
+export function describesEntity(source: string, iri: string): boolean {
+  const { prefixes, base } = parseDeclarations(source);
+  const forms = iriTurtleForms(iri, prefixes, base);
+  for (const { text } of iterateStatements(source)) {
+    if (isSubjectOfStatement(text, forms)) return true;
+  }
+  return false;
+}
+
 export function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -705,20 +724,22 @@ export function esc(s: string): string {
 
 export function literal(value: string, lang: string): string {
   // Deliberately conservative BCP 47 subset, matching the project settings
-  // validator: primary language plus optional 1-8 character subtags.
-  if (lang && !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(lang)) {
+  // validator: primary language plus optional 1-8 character subtags. The
+  // one-letter openings are `x-` for private use and `i-` for the old IANA
+  // registrations (RFC 5646 section 2.1), and both need a subtag.
+  if (lang && !/^(?:[A-Za-z]{2,8}|[xi](?=-))(?:-[A-Za-z0-9]{1,8})*$/i.test(lang)) {
     throw new TypeError("Invalid BCP 47 language tag");
   }
   const escaped = esc(value);
   return lang ? `"${escaped}"@${lang}` : `"${escaped}"`;
 }
 
+/**
+ * Whether text is a web address or URN, and so stands for the thing it names.
+ * A sentence that opens with an address, "https://example.org (archived)", is text.
+ */
 export function isIriValue(value: string): boolean {
-  return (
-    value.startsWith("http://") ||
-    value.startsWith("https://") ||
-    value.startsWith("urn:")
-  );
+  return /^(?:https?:\/\/|urn:)/.test(value) && !UNSAFE_IRI_CHARACTER.test(value);
 }
 
 /** Lexical forms Turtle reads back as the same typed literal when written bare. */

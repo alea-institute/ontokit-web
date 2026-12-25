@@ -397,8 +397,7 @@ ex:player a owl:NamedIndividual ;
 
       it("keeps the blank node and takes the IRI part from the payload", () => {
         const result = save("ex:coach, [ ex:q 1 ]");
-        expect(result).toContain("ex:knows ex:rival");
-        expect(result).toContain("ex:knows [ ex:q 1 ]");
+        expect(result).toContain("ex:knows ex:rival, [ ex:q 1 ] .");
         expect(result).not.toContain("ex:coach");
         expect(result.match(/\[ ex:q 1 \]/g)).toHaveLength(1);
       });
@@ -406,8 +405,7 @@ ex:player a owl:NamedIndividual ;
       it("does not split inside nested brackets, collections or quoted commas", () => {
         const structural = '[ ex:q [ ex:r "x, y" ], ( ex:c, ex:d ) ], ( "p, q" ex:e )';
         const result = save(`ex:coach, ${structural}, ex:mentor`);
-        expect(result).toContain("ex:knows ex:rival");
-        expect(result).toContain(`ex:knows ${structural}`);
+        expect(result).toContain(`ex:knows ex:rival, ${structural} .`);
         expect(result).not.toContain("ex:coach");
         expect(result).not.toContain("ex:mentor");
       });

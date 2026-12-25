@@ -52,8 +52,7 @@ ex:player a owl:NamedIndividual ;
       ...detail,
       labels: [{ value: "Player (renamed)", lang: "en" }],
     });
-    expect(updated).toContain('ex:knows [ a ex:Person ; rdfs:label "Anonymous, Jr."@en ]');
-    expect(updated).toContain("ex:knows ex:coach");
+    expect(updated).toContain('ex:knows ex:coach, [ a ex:Person ; rdfs:label "Anonymous, Jr."@en ] .');
     const triples = parseBlockTriples(updated, playerIri)!;
     expect(triples.filter((triple) => triple.predicate === "http://example.org/ont#knows")).toHaveLength(2);
   });

@@ -211,6 +211,7 @@ describe("OntologySourceEditor", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Save failed")).toBeDefined();
+      expect(screen.getByText("Save failed").closest('[role="alert"]')).not.toBeNull();
     });
   });
 

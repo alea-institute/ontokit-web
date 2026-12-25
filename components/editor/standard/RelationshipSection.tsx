@@ -140,6 +140,7 @@ export function RelationshipSection({
                   onClick={() => { onRemoveTarget?.(gIdx, tIdx); onSaveNeeded?.(); }}
                   className="shrink-0 rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                   title="Remove"
+                  aria-label={`Remove ${target.label || getLocalName(target.iri)} from ${group.property_label}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -148,6 +149,7 @@ export function RelationshipSection({
 
             {/* Ghost row: inline entity search for adding new target */}
             <RelationshipEntitySearch
+              label={`Add to ${group.property_label}`}
               projectId={projectId}
               accessToken={accessToken}
               branch={branch}
@@ -288,6 +290,7 @@ function RelationshipPropertyPicker({
                 if (e.key === "Escape") setIsOpen(false);
               }}
               placeholder="Search properties..."
+              aria-label="Relationship property"
               className="flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden dark:text-white dark:placeholder:text-slate-500"
             />
           </div>
@@ -368,6 +371,7 @@ function RelationshipPropertyPicker({
 // ── Inline Entity Search (ghost row for adding targets) ──
 
 interface RelationshipEntitySearchProps {
+  label: string;
   projectId: string;
   accessToken?: string;
   branch?: string;
@@ -376,6 +380,7 @@ interface RelationshipEntitySearchProps {
 }
 
 function RelationshipEntitySearch({
+  label,
   projectId,
   accessToken,
   branch,
@@ -464,6 +469,7 @@ function RelationshipEntitySearch({
           }
         }}
         placeholder="Search entities to add..."
+        aria-label={label}
         className="flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500"
       />
       {/* Placeholder to align with the delete button column */}

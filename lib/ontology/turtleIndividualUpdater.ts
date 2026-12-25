@@ -19,11 +19,9 @@ import {
   parseDeclarations,
   reverseMap,
   toTurtle,
-  findBlock,
   literal,
   annotationObject,
   esc,
-  parseExistingTurtleBlock,
   isStructuralObjectText,
   RDF_TYPE_IRI,
   OWL_NAMED_INDIVIDUAL_IRI,
@@ -31,8 +29,10 @@ import {
   OWL_SAME_AS_IRI,
   OWL_DIFFERENT_FROM_IRI,
 } from "@/lib/ontology/turtleUtils";
-import { carriedEntries, holdsIri, isNamedIri, isPlainText, isTrue, pruneOrphanedAxioms } from "@/lib/ontology/carriedTriples";
-import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { carriedEntries, holdsIri, isNamedIri, isPlainText, isTrue, pruneOrphanedAxioms, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
+import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
+import { entriesOf, parseStatements } from "@/lib/ontology/turtleStatement";
+import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractIndividualDetail,
   type ParsedIndividualDetail,
@@ -77,9 +77,9 @@ function genIndividualBlock(
   iri: string,
   data: TurtleIndividualUpdateData,
   rev: Map<string, string>,
-  subject = toTurtle(iri, rev),
-  carriedPredicateObjects: string[] = [],
+  carriedPredicateObjects: string[],
 ): string {
+  const subject = toTurtle(iri, rev);
   const po: string[] = [];
 
   // rdf:type — owl:NamedIndividual + user types on same line
@@ -191,18 +191,19 @@ function heldByForm(data: TurtleIndividualUpdateData, detail: ParsedIndividualDe
   const dataProperties = new Set(detail?.dataPropertyAssertions.map(({ propertyIri }) => propertyIri));
 
   return (predicate: string, object: ParsedObject): boolean => {
+    // The writer skips a blank value, so it has to be carried.
+    if (object.type === "literal" && !object.value.trim()) return false;
     switch (predicate) {
       case LABEL_IRI:
       case COMMENT_IRI:
       case DEFINITION_IRI:
         return isPlainText(object);
       case OWL_DEPRECATED_IRI:
-        return isTrue(object) || !!data.deprecated;
+        return data.deprecated !== undefined && (isTrue(object) || data.deprecated);
     }
     if (predicate in IRI_FIELDS) return holdsIri(data[IRI_FIELDS[predicate]] as string[] | undefined, object);
     if (object.type === "iri") return isNamedIri(object);
-    // The writer skips an empty value, so it has to be carried.
-    if (dataProperties.has(predicate)) return object.value !== "";
+    if (dataProperties.has(predicate)) return true;
     return annotated.has(predicate);
   };
 }
@@ -220,34 +221,28 @@ export function updateIndividualInTurtle(
   data: TurtleIndividualUpdateData,
 ): string {
   const declarations = parseDeclarations(source);
-  const { prefixes, base } = declarations;
-  const rev = reverseMap(prefixes);
-  const lines = source.split("\n");
-
-  const block = findBlock(lines, individualIri, prefixes, base);
-  if (!block) {
+  const statements = statementsAbout(source, individualIri);
+  if (statements.length === 0) {
     throw new Error(
       `Could not find individual "${individualIri}" in ontology source.`,
     );
   }
 
-  const oldBlock = lines.slice(block.startLine, block.endLine + 1).join("\n");
-  const existing = parseExistingTurtleBlock(oldBlock);
+  const parsed = parseStatements(statements, declarations);
+  const existing = entriesOf(parsed);
+  const settled = withoutSettledFlag(data, existing);
   const detail = extractIndividualDetail(source, individualIri);
   const newBlock = genIndividualBlock(
     individualIri,
-    data,
-    rev,
-    existing.subject,
-    carriedEntries(existing, declarations, heldByForm(data, detail)),
+    settled,
+    reverseMap(declarations.prefixes),
+    carriedEntries(existing, heldByForm(settled, detail)),
   );
-  const before = lines.slice(0, block.startLine);
-  const after = lines.slice(block.endLine + 1);
 
   return pruneOrphanedAxioms(
-    [...before, newBlock, ...after].join("\n"),
+    patchStatements(source, parsed, newBlock, declarations),
     individualIri,
-    { oldBlock, newBlock },
+    { existing, newBlock },
     declarations,
   );
 }

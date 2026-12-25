@@ -472,4 +472,35 @@ describe("AddEntityDialog", () => {
       );
     });
   });
+
+  describe("an IRI no new entity can take", () => {
+    const REASON = "An entity with this IRI already exists.";
+    const checkIri = (iri: string) => (iri.endsWith("#Taken") ? REASON : null);
+
+    it("keeps the dialog open, shows the IRI, and says why", async () => {
+      const user = userEvent.setup();
+      render(<AddEntityDialog {...defaultProps} iriPattern="named" checkIri={checkIri} />);
+      await user.type(screen.getByLabelText("Label"), "Taken");
+      await user.click(screen.getByRole("button", { name: "Create" }));
+
+      expect(defaultProps.onConfirm).not.toHaveBeenCalled();
+      expect(defaultProps.onOpenChange).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toBe(REASON);
+      const field = screen.getByLabelText("IRI");
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(field.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    });
+
+    it("drops the message once the IRI changes, and then creates", async () => {
+      const user = userEvent.setup();
+      render(<AddEntityDialog {...defaultProps} iriPattern="named" checkIri={checkIri} />);
+      await user.type(screen.getByLabelText("Label"), "Taken");
+      await user.click(screen.getByRole("button", { name: "Create" }));
+      await user.clear(screen.getByLabelText("IRI"));
+      await user.type(screen.getByLabelText("IRI"), "http://example.org/ont#Free");
+      expect(screen.queryByRole("alert")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Create" }));
+      expect(defaultProps.onConfirm).toHaveBeenCalledWith(expect.objectContaining({ iri: "http://example.org/ont#Free" }));
+    });
+  });
 });

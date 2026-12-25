@@ -93,7 +93,7 @@ describe("individual panel real editing chain", () => {
     const save = async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); };
     render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={output} canEdit onUpdateIndividual={save} labelHints={hints} /></ToastProvider></TooltipProvider>);
     const row = screen.getByDisplayValue("Secondary").parentElement!;
-    fireEvent.click(within(row).getByRole("button", { name: "" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Remove label (fr)" }));
     await waitFor(() => expect(useDraftStore.getState().getDraft(key)?.labels).toEqual([{ value: "Relation", lang: "en" }, { value: "", lang: "en" }]));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved");
@@ -271,4 +271,15 @@ describe("individual panel real editing chain", () => {
     expect(onUpdateIndividual.mock.calls[1][1].dataPropertyAssertions).toEqual([expect.objectContaining({ propertyIri: ns + "age", value: "42" })]);
   });
 
+
+  it("names every field and remove button in the form", async () => {
+    render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={source} canEdit onUpdateIndividual={vi.fn()} labelHints={hints} /></ToastProvider></TooltipProvider>);
+    expect((await screen.findAllByRole("textbox", { name: /^Label \(/ })).length).toBeGreaterThan(0);
+    // Placeholders vanish as someone types and repeat between rows, so they do not count.
+    const named = (element: Element) => element.getAttribute("aria-label") || element.getAttribute("aria-labelledby") || (element as HTMLInputElement).labels?.length;
+    expect([...document.querySelectorAll("input, textarea")].filter(field => !named(field)).map(field => field.outerHTML)).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /^(Remove)?$/ })).toEqual([]);
+    expect(screen.getByRole("textbox", { name: "Object property" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Data property value" })).toBeDefined();
+  });
 });
