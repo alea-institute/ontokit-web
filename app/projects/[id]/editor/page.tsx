@@ -61,6 +61,7 @@ import { KeyboardShortcutDialog } from "@/components/editor/KeyboardShortcutDial
 import { SuggestionSubmitDialog } from "@/components/editor/SuggestionSubmitDialog";
 import { useSuggestionSession } from "@/lib/hooks/useSuggestionSession";
 import { useSuggestionBeacon } from "@/lib/hooks/useSuggestionBeacon";
+import { ResumeFailureBanner } from "@/components/editor/ResumeFailureBanner";
 import { DeleteImpactAnalysis } from "@/components/editor/DeleteImpactAnalysis";
 import { RemoteSyncIndicator } from "@/components/editor/RemoteSyncIndicator";
 import { ShareButton } from "@/components/editor/ShareButton";
@@ -1724,10 +1725,13 @@ export default function EditorPage() {
           </div>
         </div>
 
-        {isResumeReadOnly && suggestionSession.error && (
-          <div role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-            {suggestionSession.error} The editor is read-only. Return to My Suggestions to try again.
-          </div>
+        {isResumeReadOnly && (
+          <ResumeFailureBanner
+            key={resumeSessionParam}
+            error={suggestionSession.error}
+            suggestionsHref={`/projects/${projectId}/suggestions`}
+            onRetry={suggestionSession.retryResume}
+          />
         )}
 
         {/* Review bar — present only in review mode; the panes below give up its height. */}
