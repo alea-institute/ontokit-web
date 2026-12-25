@@ -82,10 +82,14 @@ export function useAutoSave({
   const flushingRef = useRef<object | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Keep classDetail ref up to date
+  // Keep the last detail loaded for this class. A reload (a refreshed session,
+  // a failed refetch) blanks `classDetail` while the draft lives on, and a save
+  // in that gap still needs the values the form shows but does not edit.
+  const detailScopeRef = useRef(scopeKey);
   useEffect(() => {
-    classDetailRef.current = classDetail;
-  }, [classDetail]);
+    if (classDetail || detailScopeRef.current !== scopeKey) classDetailRef.current = classDetail;
+    detailScopeRef.current = scopeKey;
+  }, [classDetail, scopeKey]);
 
   // Check for restored draft on class change
   useEffect(() => {
