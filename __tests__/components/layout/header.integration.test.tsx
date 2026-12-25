@@ -63,7 +63,7 @@ describe("header with real account menu and capability queries", () => {
       ["Projects", "/"], ["Review", "/pr-party"], ["Info", "/info"], ["Documentation", "/docs"], ["API Reference", "/api-docs"],
     ]);
     const current = within(menu).getByRole("link", { name: "Review" });
-    expect(current.getAttribute("aria-current")).toBe("page");
+    expect(current.getAttribute("aria-current")).toBe("true");
     current.focus();
     fireEvent.keyDown(current, { key: "Escape" });
     expect(trigger.getAttribute("aria-expanded")).toBe("false");

@@ -43,7 +43,7 @@ export function Header() {
         key={href}
         href={href}
         onClick={onClick}
-        aria-current={isActive ? "page" : undefined}
+        aria-current={isActive ? "true" : undefined}
         className={cn(
           "text-sm font-medium transition-colors px-3 rounded-md",
           className,
