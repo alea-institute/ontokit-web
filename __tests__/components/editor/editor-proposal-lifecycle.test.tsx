@@ -471,7 +471,16 @@ describe("anonymous proposal submission lifecycle", () => {
       undefined,
     );
     expect(lifecycle.setSourceSnapshot).toHaveBeenCalledWith(
-      expect.stringContaining("https://example.org/Child"),
+      [
+        "@prefix : <https://example.org/> .",
+        "",
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .",
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .",
+        ":Child a owl:Class ;",
+        '    rdfs:label "Child"@en ;',
+        "    rdfs:subClassOf :Parent .",
+        "",
+      ].join("\n"),
       "revision-preloaded",
     );
     expect(lifecycle.setSourceContent).not.toHaveBeenCalled();

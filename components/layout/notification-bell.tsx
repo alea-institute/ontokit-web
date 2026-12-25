@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -125,6 +125,10 @@ export function NotificationBell() {
   const {
     notifications,
     unreadCount,
+    hasOlder,
+    isLoadingOlder,
+    olderFailed,
+    loadOlder,
     markAsRead,
     markAllAsRead,
   } = useNotifications();
@@ -146,6 +150,23 @@ export function NotificationBell() {
   // Show nothing if no notifications hook data is available
   // (the hook already checks auth status)
   const totalCount = notifications.length;
+
+  // The button moves down or goes away as rows arrive, so focus continues at the first new row.
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusFromRef = useRef<number | null>(null);
+  const handleShowOlder = async () => {
+    if (isLoadingOlder) return;
+    focusFromRef.current = totalCount;
+    await loadOlder();
+  };
+  useEffect(() => {
+    const from = focusFromRef.current;
+    if (from === null || isLoadingOlder) return;
+    focusFromRef.current = null;
+    const row = listRef.current?.querySelectorAll<HTMLElement>("[data-notification]")[from];
+    const focused = document.activeElement;
+    if (row && (!focused || focused === document.body || listRef.current?.contains(focused))) row.focus();
+  }, [isLoadingOlder]);
 
   return (
     <div className="relative" ref={containerRef}>
@@ -186,7 +207,7 @@ export function NotificationBell() {
           </div>
 
           {/* List */}
-          <div className="max-h-80 overflow-y-auto">
+          <div ref={listRef} className="max-h-80 overflow-y-auto">
             {totalCount === 0 ? (
               <p className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 No notifications
@@ -200,6 +221,7 @@ export function NotificationBell() {
                 return (
                   <button
                     key={n.id}
+                    data-notification
                     onClick={() => handleNotificationClick(n.id, url, n.is_read)}
                     className={cn(
                       "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/50",
@@ -235,6 +257,21 @@ export function NotificationBell() {
                   </button>
                 );
               })
+            )}
+            {olderFailed && (
+              <p role="alert" className="px-4 pt-3 text-sm text-red-600 dark:text-red-400">
+                Could not load older notifications.
+              </p>
+            )}
+            {hasOlder && (
+              <button
+                type="button"
+                onClick={handleShowOlder}
+                aria-disabled={isLoadingOlder}
+                className="w-full px-4 py-3 text-center text-sm font-medium text-primary-600 hover:bg-slate-50 dark:text-primary-400 dark:hover:bg-slate-700/50"
+              >
+                {isLoadingOlder ? "Loading…" : "Show older"}
+              </button>
             )}
           </div>
         </div>
