@@ -167,20 +167,40 @@ export function parseExistingTurtleBlock(block: string): ExistingTurtleBlock {
 
 // ── Prefix / base helpers ─────────────────────────────────────────────
 
+const GAP = "(?:\\s|#[^\\n]*\\n)";
+/** `@prefix`, `@base`, and their SPARQL spellings, laid out over any number of lines. */
+const DIRECTIVE = `(?:@?prefix${GAP}+([^\\s:<>]*):${GAP}*|@?base${GAP}+)<([^>]*)>(?:${GAP}*\\.)?`;
+const DIRECTIVE_AT = new RegExp(DIRECTIVE, "iy");
+
+interface Directive {
+  /** The prefix it declares, or undefined for a base. */
+  prefix?: string;
+  iri: string;
+  /** Offset just past the directive. */
+  end: number;
+}
+
+function directiveAt(source: string, offset: number): Directive | null {
+  DIRECTIVE_AT.lastIndex = offset;
+  const match = DIRECTIVE_AT.exec(source);
+  return match && { prefix: match[1], iri: match[2], end: DIRECTIVE_AT.lastIndex };
+}
+
 /**
- * The prefix name and namespace a `@prefix` or SPARQL `PREFIX` directive on
- * this line declares, or null. A directive opens its line, so a
- * commented-out declaration or one quoted in a literal never matches.
+ * The prefix name and namespace a `@prefix` or SPARQL `PREFIX` directive that
+ * opens this line declares, or null. A commented-out declaration or one
+ * quoted in a literal never matches.
  * Prefix names may hold `-` and `.` (Turtle PN_PREFIX), as in `my-ont:`.
  */
 export function matchPrefixDeclaration(line: string): { prefix: string; namespace: string } | null {
-  const match = line.match(/^\s*@?prefix\s+([^\s:<>]*):\s*<([^>]*)>/i);
-  return match ? { prefix: match[1], namespace: match[2] } : null;
+  const directive = directiveAt(line, line.search(/\S|$/));
+  return directive?.prefix === undefined ? null : { prefix: directive.prefix, namespace: directive.iri };
 }
 
 /** The IRI an `@base` or SPARQL `BASE` directive opening this line declares, or null. */
 export function matchBaseDeclaration(line: string): string | null {
-  return line.match(/^\s*@?base\s+<([^>]+)>/i)?.[1] ?? null;
+  const directive = directiveAt(line, line.search(/\S|$/));
+  return directive && directive.prefix === undefined ? directive.iri || null : null;
 }
 
 /** `/a/b/../c` as `/a/c`, the way RFC 3986 section 5.2.4 removes dot segments. */
@@ -216,6 +236,18 @@ export function resolveIriReference(reference: string, base: string | undefined)
     : (authority && !path ? "/" : path.slice(0, path.lastIndexOf("/") + 1)) + ownPath;
   return scheme + authority + removeDotSegments(merged) + rest;
 }
+
+const DIRECTIVE_KEYWORD = /@(?:prefix|base)\b|(?:prefix|base)\s+[^\s:<>]*:?\s*[<#]/gi;
+/** A directive, or a token whose text could look like one: a literal, an IRI, or a comment. */
+const DIRECTIVE_OR_OPAQUE = new RegExp([
+  '"""(?:[^"\\\\]+|\\\\[^]|"(?!""))*(?:"""|$)(?:@[\\w-]+)?',
+  "'''(?:[^'\\\\]+|\\\\[^]|'(?!''))*(?:'''|$)(?:@[\\w-]+)?",
+  '"(?:[^"\\\\\\n]|\\\\.)*"?(?:@[\\w-]+)?',
+  "'(?:[^'\\\\\\n]|\\\\.)*'?(?:@[\\w-]+)?",
+  "#[^\\n]*",
+  `(?<![\\w:.%\\\\-])${DIRECTIVE}`,
+  "<[^<>\\s]*>",
+].join("|"), "gi");
 
 export interface CodeLine {
   /** Zero-based line number. */
@@ -291,20 +323,22 @@ export function parseDeclarations(source: string): ParsedDeclarations {
   const prefixes: PrefixMap = {};
   let base: string | undefined;
 
-  // Directives sit at the top of nearly every file. Stop after the last line
+  // Directives sit at the top of nearly every file. Stop after the last text
   // that looks like one, so a hover in a large ontology stays cheap.
   let end = 0;
-  for (const match of source.matchAll(/^[^\S\n]*@?(?:prefix|base)\s.*$/gim)) end = match.index + match[0].length;
+  for (const match of source.matchAll(DIRECTIVE_KEYWORD)) end = match.index + match[0].length;
+  end = source.indexOf(">", end);
 
-  for (const { text, inLiteral } of iterateCodeLines(source.slice(0, end))) {
-    // A Turtle example quoted in a long literal declares nothing.
-    if (inLiteral) continue;
-    const declaration = matchPrefixDeclaration(text);
-    const namespace = declaration && resolveIriReference(declaration.namespace, base);
+  // Reading tokens, not whole statements, keeps later directives readable
+  // while the author has an earlier statement unfinished.
+  for (const { 0: token, index } of source.slice(0, end + 1).matchAll(DIRECTIVE_OR_OPAQUE)) {
+    const directive = /^[@pb]/i.test(token) ? directiveAt(source, index) : null;
+    if (!directive) continue;
+    const iri = resolveIriReference(directive.iri, base);
     // `<>` without a base names nothing, and an empty namespace would match every IRI.
-    if (namespace) prefixes[declaration.prefix] = namespace;
-    const declaredBase = matchBaseDeclaration(text);
-    if (declaredBase) base = resolveIriReference(declaredBase, base);
+    if (!iri) continue;
+    if (directive.prefix === undefined) base = iri;
+    else prefixes[directive.prefix] = iri;
   }
 
   return { prefixes, base };
@@ -589,11 +623,13 @@ export function* iterateStatements(source: string): Generator<TurtleStatement> {
 
     const lineStart = source.lastIndexOf("\n", pos - 1) + 1;
     const startsLine = source.slice(lineStart, pos).trim() === "";
-    if (
-      c === "#" ||
-      (startsLine && (c === "@" || /^(PREFIX|BASE)\s/i.test(source.slice(pos, pos + 7))))
-    ) {
+    if (c === "#") {
       pos = skipLine(pos);
+      continue;
+    }
+    if (c === "@" || /^(PREFIX|BASE)\s/i.test(source.slice(pos, pos + 7))) {
+      // Another statement may share the directive's last line.
+      pos = directiveAt(source, pos)?.end ?? skipLine(pos);
       continue;
     }
 
