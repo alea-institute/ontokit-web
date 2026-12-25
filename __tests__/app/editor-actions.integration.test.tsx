@@ -61,6 +61,7 @@ let generationBodies: unknown[];
 let generatedDefinition: string | undefined;
 let generatedModel: string | undefined;
 let extraTreeNodes: object[];
+let destinationParents: string[] | null;
 let nestPerson: boolean;
 let classParents: string[];
 let classAnnotations: object[];
@@ -180,7 +181,7 @@ beforeEach(() => {
   boundary.syncMonacoValue = null;
   boundary.search = new URLSearchParams(); ancestorStatus = 200; revisionStatus = 200; lintStatus = null; lintIssues = []; extraBranches = []; featureSource = null;
   sessionStorage.removeItem("ontokit:branch:route-project");
-  llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; nestPerson = false; classParents = [];
+  llmConfigured = false; llmBudgetExhausted = false; generationBodies = []; extraTreeNodes = []; destinationParents = []; nestPerson = false; classParents = [];
   generationStatus = 200;
   classAnnotations = [];
   generatedDefinition = undefined; generatedModel = "fixture-model"; generatedLabel = "Generated child";
@@ -248,6 +249,8 @@ beforeEach(() => {
       return json({ iri, labels: [{ value: suggested || 'Person', lang: 'en' }], comments: [], parent_iris: classParents, parent_labels: {}, annotations: classAnnotations, deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     }
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/OldParent"))) return json({ parent_iris: [] });
+    if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Destination"))) return destinationParents ? json({ parent_iris: destinationParents }) : json({ detail: "Not in this ontology" }, 404);
+    if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Hidden"))) return json({ parent_iris: [iri] });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Sibling"))) return json({ iri: "https://example.test/Sibling", labels: [{ value: "Sibling", lang: "en" }], comments: [], parent_iris: [], parent_labels: {}, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Generated"))) return json({ iri: "https://example.test/Generated", labels: [{ value: "Generated child", lang: "en" }], comments: [], parent_iris: [iri], parent_labels: { [iri]: "Person" }, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Child"))) return json({ detail: "Not persisted yet" }, 404);
@@ -966,6 +969,38 @@ describe('editor route real tree actions and keyboard orchestration', () => {
       await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
     });
 
+    it("is valid Turtle in a file that declares no owl: or rdfs:", async () => {
+      const owlClass = "http://www.w3.org/2002/07/owl#Class";
+      sourceContent = `<https://example.test/Old> a <${owlClass}> .\n`;
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toContain("NewEntity"));
+      expect(parseBlockTriples(source.value, "https://example.test/NewEntity")).toContainEqual({
+        predicate: "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", object: { type: "iri", value: owlClass },
+      });
+    });
+
+    it.each([null, "save"] as const)("goes straight to a suggester's session (server refuses: %s)", async refuses => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      suggestionFailure = refuses;
+      mount(); await screen.findByText("Person");
+      await addClass("New entity", "NewEntity");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      const [{ content, entity_iri, entity_label }] = suggestionBodies;
+      expect([entity_iri, entity_label]).toEqual(["https://example.test/NewEntity", "New entity"]);
+      expect(content.startsWith(originalSource)).toBe(true);
+      expect(parseBlockTriples(content, entity_iri)).toHaveLength(2);
+      if (refuses) {
+        await screen.findByText("Entity not added");
+        expect(screen.queryByRole("treeitem", { name: /New entity/ })).toBeNull();
+      } else {
+        await screen.findByText('Suggested new entity "New entity"');
+        await screen.findByRole("treeitem", { name: /New entity/ });
+      }
+      expect(savedBodies).toEqual([]);
+    });
+
     it("leaves with Revert", async () => {
       mount(); await screen.findByText("Person");
       await addClass("New entity", "NewEntity");
@@ -1405,6 +1440,26 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     }
   });
 
+  it.each([
+    ["refuses to move a class below a descendant the tree does not show", ["https://example.test/Hidden"], 0],
+    ["moves a class below one from another ontology", null, 1],
+  ] as const)("%s", async (_name, parents, saves) => {
+    const destination = "https://example.test/Destination";
+    destinationParents = parents && [...parents];
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }];
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    mount();
+    const row = await screen.findByRole("treeitem", { name: /Person/ });
+    row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await screen.findByText(saves ? 'Moved "Person"' : "A class cannot move below itself. Choose a class outside its own subclasses.");
+    expect(savedBodies).toHaveLength(saves);
+    expect(screen.getByRole("treeitem", { name: /Person/ }).classList.contains("tree-item-root")).toBe(!saves);
+  });
+
   it.each(["move", "add", "add-existing", "root", "changed-parent"] as const)("reconciles authoritative parents through a real nested keyboard drag (%s)", async mode => {
     const destination = "https://example.test/Destination";
     const oldParent = "https://example.test/OldParent";
@@ -1681,6 +1736,46 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     await waitFor(() => expect(suggestionBodies).toHaveLength(2));
     expect(parseBlockTriples(suggestionBodies[1].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
     expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
+  });
+
+  describe("an edit still waiting in the open form", () => {
+    const editAgain = async (label: HTMLInputElement) => {
+      fireEvent.change(label, { target: { value: "Second edit" } }); fireEvent.blur(label);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
+    };
+
+    it.each(["class", "property"] as const)("joins the suggestions a contributor submits (%s)", async type => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      const label = await openSuggestionForm(type);
+      await editAndSave(label, "First edit");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      await editAgain(await screen.findByDisplayValue("First edit") as HTMLInputElement);
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Suggestions/ }));
+      const dialog = await screen.findByRole("dialog", { name: "Submit Suggestions" });
+      expect(suggestionBodies).toHaveLength(2);
+      expect(suggestionBodies[1].content).toContain('"Second edit"@en');
+      expect(within(dialog).getByText("Second edit")).toBeDefined();
+    });
+
+    it("joins a visitor's proposal", async () => {
+      await saveAnonymousProposal();
+      await editAgain(await screen.findByDisplayValue("Anonymous label") as HTMLInputElement);
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Proposal/ }));
+      await screen.findByRole("dialog");
+      expect(suggestionBodies.at(-1)!.content).toContain('"Second edit"@en');
+    });
+
+    it("holds the submission back when it cannot be saved", async () => {
+      projectResponse = { ...projectResponse, user_role: "suggester" };
+      await editAndSave(await openSuggestionForm("class"), "First edit");
+      await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+      await editAgain(await screen.findByDisplayValue("First edit") as HTMLInputElement);
+      suggestionFailure = "save";
+      fireEvent.click(await screen.findByRole("button", { name: /Submit Suggestions/ }));
+      await screen.findByText("Your last edit is not saved yet");
+      expect(screen.queryByRole("dialog", { name: "Submit Suggestions" })).toBeNull();
+      expect(screen.getByDisplayValue("Second edit")).toBeDefined();
+    });
   });
 
   it("discards an active suggestion session when switching the editor branch", async () => {

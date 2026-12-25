@@ -8,6 +8,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { useDraftStore, draftKey, type AnyDraftEntry } from "@/lib/stores/draftStore";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import type { SaveOrigin } from "@/lib/editor/autoSave";
+import { useOpenForm } from "@/lib/editor/openForms";
 
 export type SaveStatus = "idle" | "draft" | "saving" | "saved" | "error";
 
@@ -193,6 +194,8 @@ export function useEntityAutoSave({
       if (flushingRef.current === scope) flushingRef.current = null;
     }
   }, [entityIri, branch, projectId, canEdit, getDraft, clearDraft]);
+
+  useOpenForm(flushToGit, entityIri && branch ? draftKey(projectId, branch, entityIri) : null);
 
   // Cleanup timer on unmount
   useEffect(() => {
