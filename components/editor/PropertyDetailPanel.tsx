@@ -175,6 +175,7 @@ function PropertyDetailContent({
   const [editPropertyType, setEditPropertyType] = useState<PropertyType>("object");
 
   const editInitializedRef = useRef(false);
+  const loadedFormRef = useRef<object | null>(null);
   const toast = useToast();
 
   // Build draft entry for auto-save
@@ -195,6 +196,7 @@ function PropertyDetailContent({
       deprecated: detail?.deprecated ?? false,
       equivalentIris: detail?.equivalentIris ?? [],
       disjointIris: detail?.disjointIris ?? [],
+      base: loadedFormRef.current ?? undefined,
       updatedAt: Date.now(),
     };
   }, [editPropertyType, editLabels, editComments, editDefinitions, editDomainIris, editRangeIris, editParentIris, editInverseOf, editCharacteristics, editAnnotations, editRelationships, detail]);
@@ -330,6 +332,7 @@ function PropertyDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    loadedRef: loadedFormRef,
     form: {
       propertyType: editPropertyType, labels: editLabels, comments: editComments,
       definitions: editDefinitions, domainIris: editDomainIris, rangeIris: editRangeIris,
@@ -397,6 +400,7 @@ function PropertyDetailContent({
       setEditCharacteristics(d.characteristics);
       setEditAnnotations(d.annotations);
       setEditRelationships(d.relationships);
+      loadedFormRef.current = d.base ?? null;
       editInitializedRef.current = true;
       setIsEditing(true);
       clearRestoredDraft();
