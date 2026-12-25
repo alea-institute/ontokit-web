@@ -49,7 +49,7 @@ function mount(options: { role?: string; public?: boolean; anonymous?: boolean; 
       const key = projectQueryKeys.detail('dashboard-project', true);
       const current = client.getQueryData<Record<string, unknown>>(key)!;
       client.setQueryData(key, { ...current, user_role: role });
-    }, fail: (value: boolean) => { failMutation = value; } };
+    }, fail: (value: boolean) => { failMutation = value; }, failNextStatus: () => { failMine = true; } };
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const main = () => within(screen.getByRole('main'));
@@ -89,6 +89,28 @@ describe('dashboard through project queries, permissions and join-request HTTP c
     expect(screen.queryByText('Withdrawal unavailable')).toBeNull();
     const deletion = fetcher.mock.calls.find(([, init]) => init?.method === 'DELETE')!;
     expect(String(deletion[0])).toContain('/join-requests/join-1');
+  });
+
+  it('shows a sent request as pending when the follow-up status read fails', async () => {
+    const { failNextStatus, fetcher } = mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Request to Join' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'I can contribute' } });
+    failNextStatus();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Request' }));
+    expect(await screen.findByText('Request Pending')).toBeDefined();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw' }));
+    await screen.findByRole('button', { name: 'Request to Join' });
+    expect(String(fetcher.mock.calls.find(([, init]) => init?.method === 'DELETE')![0])).toContain('/join-requests/join-1');
+  });
+
+  it('withdraws once however often the button is pressed', async () => {
+    const { fetcher } = mount({ pending: true });
+    const withdraw = await screen.findByRole('button', { name: 'Withdraw' });
+    fireEvent.click(withdraw); fireEvent.click(withdraw);
+    await screen.findByRole('button', { name: 'Request to Join' });
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1);
   });
 
   it('preserves the message after a submission error and allows retry', async () => {

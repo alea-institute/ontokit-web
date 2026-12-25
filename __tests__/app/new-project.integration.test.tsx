@@ -225,7 +225,8 @@ describe('new project route through the real form and HTTP client', () => {
     fireEvent.click(form().getByRole('button', { name: 'Import Project' }));
     const error = { message: 'Import permission expired', code: 'expired' };
     await act(async () => Upload.requests[0].finish(403, error));
-    expect((await screen.findByRole('alert')).textContent).toContain(JSON.stringify(error));
+    const alert = (await screen.findByRole('alert')).textContent;
+    expect(alert).toContain(error.message); expect(alert).not.toContain('{');
     expect(navigation.push).not.toHaveBeenCalled();
     fireEvent.click(form().getByRole('button', { name: 'Import Project' }));
     expect(Upload.requests).toHaveLength(2);
@@ -245,7 +246,8 @@ describe('new project route through the real form and HTTP client', () => {
     await screen.findByDisplayValue('source/model.ttl');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Turtle output path' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Clone & Create Project' }));
-    expect((await screen.findAllByText(JSON.stringify(error))).length).toBeGreaterThan(0);
+    // One alert, in words: the page's banner, with no copy inside the form.
+    expect(await screen.findByText(error.message)).toBeDefined();
     expect(navigation.push).not.toHaveBeenCalled();
     reject(false);
     fireEvent.click(screen.getByRole('button', { name: 'Clone & Create Project' }));
@@ -254,7 +256,7 @@ describe('new project route through the real form and HTTP client', () => {
     expect(attempts).toHaveLength(2);
     expect(attempts[1][1]?.body).toBe(attempts[0][1]?.body);
     expect(new Headers(attempts[1][1]?.headers).get('Authorization')).toBe('Bearer token');
-    expect(screen.queryByText(JSON.stringify(error))).toBeNull();
+    expect(screen.queryByText(error.message)).toBeNull();
   });
 
   it('reports upload and processing progress through actual XHR events, then clears progress', async () => {

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Provider as TooltipProvider } from "@radix-ui/react-tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
 import { preloadReviewMode } from "@/components/review/ReviewModeProvider";
 import { createFixtureBackend } from "@/lib/compare/fixtureBackend";
@@ -42,13 +43,15 @@ const lease = { iri: "https://folio.example/Lease", label: "Lease", child_count:
 function mount(search: Record<string, string>) {
   boundary.search = new URLSearchParams(search);
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return render(<QueryClientProvider client={client}><ToastProvider><EditorPage /></ToastProvider></QueryClientProvider>);
+  return render(page());
 }
+const page = () => <QueryClientProvider client={client}><ToastProvider><TooltipProvider><EditorPage /></TooltipProvider></ToastProvider></QueryClientProvider>;
 const review = { branch: COMPARE_DEMO_HEAD, review: "1", base: COMPARE_DEMO_BASE, head: COMPARE_DEMO_HEAD };
 const replaced = () => boundary.replace.mock.calls.map(([href]) => String(href));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  Element.prototype.scrollIntoView = vi.fn();
   useSelectionStore.getState().clear();
   window.sessionStorage.clear();
   window.localStorage.clear();
@@ -159,6 +162,26 @@ describe("Editor page in review mode", () => {
     await screen.findByRole("button", { name: new RegExp(COMPARE_DEMO_HEAD.replace(/[/-]/g, "\\$&")) });
     expect(JSON.stringify(preferences)).not.toContain(encodeURIComponent(COMPARE_DEMO_HEAD));
     expect(window.sessionStorage.getItem("ontokit:branch:route-project")).not.toBe(COMPARE_DEMO_HEAD);
+  });
+
+  // Review's code can arrive after the tree has already opened the link's class on the old branch.
+  it("keeps a selected class when review moves the editor to the draft", async () => {
+    const view = mount({ branch: COMPARE_DEMO_BASE, classIri: lease.iri });
+    await waitFor(() => expect(useSelectionStore.getState().iri).toBe(lease.iri));
+
+    boundary.search = new URLSearchParams({ ...review, branch: COMPARE_DEMO_BASE, classIri: lease.iri });
+    view.rerender(page());
+    await screen.findByRole("region", { name: "Review" });
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => {
+      const url = new URL(String(input));
+      return url.pathname.endsWith("/ontology/tree") && url.searchParams.get("branch") === COMPARE_DEMO_HEAD;
+    })).toBe(true));
+    // The new branch clears the tree's selection first; the class then comes back on the draft.
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => {
+      const url = new URL(String(input));
+      return url.pathname.endsWith("/ancestors") && url.searchParams.get("branch") === COMPARE_DEMO_HEAD;
+    })).toBe(true));
+    await waitFor(() => expect(useSelectionStore.getState().iri).toBe(lease.iri));
   });
 
   it("lets a read-only member stay and read, with no decision controls", async () => {
