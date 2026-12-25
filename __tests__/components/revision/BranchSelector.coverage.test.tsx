@@ -14,6 +14,7 @@ const branch = (name: string, extra: Partial<BranchInfo> = {}): BranchInfo => ({
 let items: BranchInfo[];
 let mutationFailure: string | null;
 let listFailure: boolean;
+let alreadyDeleted = false;
 let responseOverrides: Partial<BranchListResponse>;
 const requests: { url: URL; method: string; body?: BodyInit | null; headers: Headers }[] = [];
 const clients: QueryClient[] = [];
@@ -42,13 +43,17 @@ function create(name: string) {
   fireEvent.keyDown(input, { key: "Enter" });
 }
 beforeEach(() => {
-  sessionStorage.clear(); requests.length = 0; mutationFailure = null; listFailure = false; responseOverrides = {};
+  sessionStorage.clear(); requests.length = 0; mutationFailure = null; listFailure = false; alreadyDeleted = false; responseOverrides = {};
   items = [branch("main"), branch("feature/topic")];
   vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = new URL(input); const method = init.method ?? "GET";
     requests.push({ url, method, body: init.body, headers: new Headers(init.headers) });
     if (method === "GET" && listFailure) return new Response(JSON.stringify({ detail: "Branch list unavailable" }), { status: 403 });
     if (method === "GET") return new Response(JSON.stringify({ items, current_branch: "main", default_branch: "main", preferred_branch: null, has_github_remote: false, last_sync_at: null, sync_status: null, ...responseOverrides }));
+    if (method === "DELETE" && alreadyDeleted) {
+      items = items.filter(item => item.name === "main");
+      return new Response(JSON.stringify({ detail: "Branch not found" }), { status: 404 });
+    }
     if (mutationFailure) return new Response(mutationFailure, { status: 409 });
     if (method === "POST") {
       const created = branch((JSON.parse(String(init.body)) as { name: string }).name);
@@ -117,6 +122,14 @@ describe("BranchSelector real context and API integration", () => {
     mount(); await open(); fireEvent.click(screen.getByTitle("Delete branch"));
     expect(await screen.findByText("Branch has unmerged changes")).toBeDefined();
     expect(screen.getByRole("option", { name: "feature/topic" })).toBeDefined();
+  });
+  it("drops a branch someone else already deleted instead of reporting an error", async () => {
+    alreadyDeleted = true; vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount(); await open(); fireEvent.click(screen.getByTitle("Delete branch"));
+    await waitFor(() => expect(screen.queryByRole("option", { name: "feature/topic" })).toBeNull());
+    expect(requests.filter(request => request.method === "DELETE")).toHaveLength(1);
+    expect(screen.queryByText(/not found/i)).toBeNull();
+    expect(screen.getByRole("option", { name: /main/ })).toBeDefined();
   });
   it.each(["Enter", " "])("switches by %s and persists preference through the real client", async key => {
     mount(); await open(); fireEvent.keyDown(screen.getByRole("option", { name: "feature/topic" }), { key });
