@@ -51,6 +51,19 @@ describe("real index worker message processing", () => {
     expect(result.stats.issuesMatched).toBe(2);
   });
 
+  it.each([
+    [String.raw`"The \"Good\" Wife"@en`, 'The "Good" Wife'],
+    [String.raw`"caf\u00E9"`, "café"],
+    [`"""Six "quoted" words"""@en`, 'Six "quoted" words'],
+    [`'single'`, "single"],
+    [`"""opens here`, undefined],
+  ])("reads the whole label from %s", (literal, label) => {
+    const closing = label === undefined ? '\ncloses here"""' : "";
+    const content = `@prefix ex: <https://example.org/> .\nex:Thing rdfs:label ${literal}${closing} .`;
+    const result = processMessage({ type: "index", content, issues: [] });
+    expect(result.iriLabels).toEqual(label === undefined ? [] : [["https://example.org/Thing", label]]);
+  });
+
   it("ignores an undeclared prefix without assigning its label to the preceding subject", () => {
     const content = '@prefix ex: <https://example.org/> .\nex:First a ex:Class .\nmissing:Other rdfs:label "Not First" .\nex:Last rdfs:label "Last" .';
     const result = processMessage({ type: "index", content, issues: [issue("missing", "missing:Other"), issue("last", "https://example.org/Last")] });
