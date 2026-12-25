@@ -529,7 +529,7 @@ export function PRDetail({
 
       {/* Tabs */}
       <div className="border-b border-slate-200 dark:border-slate-700">
-        <div className="flex gap-4 overflow-x-auto">
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
           <button
             className={cn(
               "flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-1 pb-2 text-sm font-medium",
