@@ -112,7 +112,8 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
   const [diagnosticsReady, setDiagnosticsReady] = useState(false);
   const [indexStats, setIndexStats] = useState<{ linesProcessed: number; irisIndexed: number; localNamesIndexed: number; issuesMatched: number; timeMs: number } | null>(null);
   const workerRef = useRef<Worker | null>(null);
-  const lastEditRef = useRef({ value: initialValue, at: -Infinity });
+  const [indexedText, setIndexedText] = useState(value);
+  const lastEditRef = useRef(-Infinity);
   const pendingScrollIriRef = useRef<string | null>(null);
   const [editorReady, setEditorReady] = useState(false);
 
@@ -298,10 +299,25 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
     fetchLintIssues();
   }, [projectId, accessToken]);
 
+  // Each index run copies the whole text to a worker. A lone edit is indexed at
+  // once; one that follows another closely waits for a pause in the typing.
+  useEffect(() => {
+    if (value === indexedText) return;
+    const now = performance.now();
+    const isTyping = now - lastEditRef.current < REINDEX_DELAY_MS;
+    lastEditRef.current = now;
+    if (!isTyping) {
+      setIndexedText(value);
+      return;
+    }
+    const timer = setTimeout(() => setIndexedText(value), REINDEX_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [value, indexedText]);
+
   // Build IRI index and compute diagnostics in Web Worker
   // Always runs when we have content (for "View in Source" feature)
   useEffect(() => {
-    if (!value) {
+    if (!indexedText) {
       setDiagnostics([]);
       setIssuePositions(new Map());
       setIriIndex(new Map());
@@ -314,103 +330,91 @@ export const OntologySourceEditor = forwardRef<OntologySourceEditorRef, Ontology
     setDiagnosticsReady(false);
     setIndexStats(null);
 
-    const buildIndex = () => {
-      // Create Web Worker for indexing
-      const worker = new Worker(
-        new URL('../../lib/editor/indexWorker.ts', import.meta.url)
-      );
-      workerRef.current = worker;
+    // Create Web Worker for indexing
+    const worker = new Worker(
+      new URL('../../lib/editor/indexWorker.ts', import.meta.url)
+    );
+    workerRef.current = worker;
 
-      worker.onmessage = (event: MessageEvent<IndexWorkerResult>) => {
-        const result = event.data;
+    worker.onmessage = (event: MessageEvent<IndexWorkerResult>) => {
+      const result = event.data;
 
-        // Convert positions array back to Map
-        const positions = new Map<string, { line: number; startCol: number; endCol: number }>();
-        for (const [id, pos] of result.positions) {
-          positions.set(id, { line: pos.line, startCol: pos.col, endCol: pos.col + pos.len });
-        }
+      // Convert positions array back to Map
+      const positions = new Map<string, { line: number; startCol: number; endCol: number }>();
+      for (const [id, pos] of result.positions) {
+        positions.set(id, { line: pos.line, startCol: pos.col, endCol: pos.col + pos.len });
+      }
 
-        // Convert IRI index array back to Map
-        const newIriIndex = new Map<string, IriPosition>();
-        for (const [iri, pos] of result.iriIndex) {
-          newIriIndex.set(iri, pos);
-        }
+      // Convert IRI index array back to Map
+      const newIriIndex = new Map<string, IriPosition>();
+      for (const [iri, pos] of result.iriIndex) {
+        newIriIndex.set(iri, pos);
+      }
 
-        // Convert IRI labels array back to Map
-        const newIriLabels = new Map<string, string>();
-        for (const [iri, label] of result.iriLabels) {
-          newIriLabels.set(iri, label);
-        }
+      // Convert IRI labels array back to Map
+      const newIriLabels = new Map<string, string>();
+      for (const [iri, label] of result.iriLabels) {
+        newIriLabels.set(iri, label);
+      }
 
-        // Convert diagnostics
-        const diags: TurtleDiagnostic[] = result.diagnostics.map((d) => ({
-          startLineNumber: d.startLineNumber,
-          startColumn: d.startColumn,
-          endLineNumber: d.endLineNumber,
-          endColumn: d.endColumn,
-          message: d.message,
-          severity: d.severity as "error" | "warning" | "info",
-        }));
+      // Convert diagnostics
+      const diags: TurtleDiagnostic[] = result.diagnostics.map((d) => ({
+        startLineNumber: d.startLineNumber,
+        startColumn: d.startColumn,
+        endLineNumber: d.endLineNumber,
+        endColumn: d.endColumn,
+        message: d.message,
+        severity: d.severity as "error" | "warning" | "info",
+      }));
 
-        setDiagnostics(diags);
-        setIssuePositions(positions);
-        setIriIndex(newIriIndex);
-        setIriLabels(newIriLabels);
-        setIndexStats(result.stats);
-        setDiagnosticsReady(true);
+      setDiagnostics(diags);
+      setIssuePositions(positions);
+      setIriIndex(newIriIndex);
+      setIriLabels(newIriLabels);
+      setIndexStats(result.stats);
+      setDiagnosticsReady(true);
 
-        worker.terminate();
-        workerRef.current = null;
-      };
-
-      worker.onerror = (error) => {
-        console.error("Index worker error:", error);
-        // Fallback: set diagnostics without positions
-        const diags: TurtleDiagnostic[] = lintIssues
-          .filter((issue) => issue.subject_iri)
-          .map((issue) => ({
-            startLineNumber: 1,
-            startColumn: 1,
-            endLineNumber: 1,
-            endColumn: 1,
-            message: `[${issue.rule_id}] ${issue.message}`,
-            severity: issue.issue_type as "error" | "warning" | "info",
-          }));
-        setDiagnostics(diags);
-        setDiagnosticsReady(true);
-        worker.terminate();
-        workerRef.current = null;
-      };
-
-      // Send data to worker
-      worker.postMessage({
-        type: 'index',
-        content: value,
-        issues: lintIssues.map((i) => ({
-          id: i.id,
-          subject_iri: i.subject_iri,
-          rule_id: i.rule_id,
-          message: i.message,
-          issue_type: i.issue_type,
-        })),
-      });
-    };
-
-    // Each run copies the whole text to the worker. A lone edit runs at once;
-    // one that follows another closely waits for a pause in the typing.
-    const last = lastEditRef.current;
-    const now = performance.now();
-    if (value !== last.value) lastEditRef.current = { value, at: now };
-    const isTyping = value !== last.value && now - last.at < REINDEX_DELAY_MS;
-    const timer = isTyping ? setTimeout(buildIndex, REINDEX_DELAY_MS) : undefined;
-    if (!isTyping) buildIndex();
-
-    return () => {
-      clearTimeout(timer);
-      workerRef.current?.terminate();
+      worker.terminate();
       workerRef.current = null;
     };
-  }, [lintIssues, value]);
+
+    worker.onerror = (error) => {
+      console.error("Index worker error:", error);
+      // Fallback: set diagnostics without positions
+      const diags: TurtleDiagnostic[] = lintIssues
+        .filter((issue) => issue.subject_iri)
+        .map((issue) => ({
+          startLineNumber: 1,
+          startColumn: 1,
+          endLineNumber: 1,
+          endColumn: 1,
+          message: `[${issue.rule_id}] ${issue.message}`,
+          severity: issue.issue_type as "error" | "warning" | "info",
+        }));
+      setDiagnostics(diags);
+      setDiagnosticsReady(true);
+      worker.terminate();
+      workerRef.current = null;
+    };
+
+    // Send data to worker
+    worker.postMessage({
+      type: 'index',
+      content: indexedText,
+      issues: lintIssues.map((i) => ({
+        id: i.id,
+        subject_iri: i.subject_iri,
+        rule_id: i.rule_id,
+        message: i.message,
+        issue_type: i.issue_type,
+      })),
+    });
+
+    return () => {
+      worker.terminate();
+      workerRef.current = null;
+    };
+  }, [lintIssues, indexedText]);
 
   // Handle clicking on an issue in the Problems panel
   const handleProblemClick = useCallback((issue: LintIssue) => {
