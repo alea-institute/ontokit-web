@@ -28,7 +28,8 @@ describe('HTTP error contracts through the real domain and transport client', ()
     const body = JSON.stringify({ detail }); vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 409 })));
     const error = await save().catch((value: unknown) => value);
     expect(getSourceRevisionConflict(error)).toBeNull();
-    expect(getApiErrorMessage(error, 'Fallback')).toBe(typeof detail === 'string' ? detail : body);
+    expect(getApiErrorMessage(error, 'Fallback')).toBe(typeof detail === 'string' ? detail : 'Request failed');
+    expect((error as ApiError).rawBody).toBe(body);
   });
 
   it.each([['Forbidden', 'Forbidden'], ['', 'Request failed']])('uses HTTP status text when a server sends no error body: %s', async (statusText, expected) => {

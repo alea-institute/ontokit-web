@@ -369,7 +369,11 @@ export default function ProjectSettingsPage() {
     setSuccessMessage(null);
 
     try {
-      const updated = await projectApi.update(project.id, data as ProjectUpdate, session.accessToken);
+      const update: ProjectUpdate = { ...data };
+      // The API leaves an absent or null description alone, so clearing takes an empty string.
+      // Without one to clear, stay silent: the API commits every description it is sent.
+      if (!data.description && project.description) update.description = "";
+      const updated = await projectApi.update(project.id, update, session.accessToken);
       queryClient.setQueryData<Project>(projectKey, updated);
       setSuccessMessage("Project settings saved successfully");
       setTimeout(() => setSuccessMessage(null), 3000);
@@ -438,6 +442,16 @@ export default function ProjectSettingsPage() {
 
   const handleRemoveMember = async (userId: string) => {
     if (!session?.accessToken || !project) return;
+
+    const targetName = members.find((m) => m.user_id === userId)?.user?.name || userId;
+    if (
+      !confirm(
+        userId === session.user?.id
+          ? `Leave "${project.name}"? Only an owner or admin can add you back.`
+          : `Remove ${targetName} from "${project.name}"?`
+      )
+    )
+      return;
 
     setLocalError(null);
     try {
@@ -1194,7 +1208,7 @@ export default function ProjectSettingsPage() {
               id="normalization"
               className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800"
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <RefreshCw className="h-5 w-5 text-slate-500" />
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
@@ -2246,9 +2260,9 @@ type WebhookStatus = "unknown" | "checking" | "configured" | "created" | "manual
 function extractErrorDetail(err: unknown): string {
   if (err instanceof ApiError) {
     try {
-      const parsed = JSON.parse(err.message);
+      const parsed = JSON.parse(err.rawBody);
       if (parsed?.detail) return String(parsed.detail);
-      return err.message;
+      return err.rawBody;
     } catch {
       return err.message || "An unexpected error occurred.";
     }

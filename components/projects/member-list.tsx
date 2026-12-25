@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MoreVertical, Shield, Pencil, Eye, UserMinus, Crown, ArrowRightLeft, Lightbulb } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { WithheldNote } from "@/components/people/WithheldNote";
@@ -65,6 +65,20 @@ export function MemberList({
 }: MemberListProps) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+
+  // The button of the open menu, to hand focus back to when Escape closes it.
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpenMenuId(null);
+      menuTriggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [openMenuId]);
 
   const canManageMembers = currentUserRole === "owner" || currentUserRole === "admin";
 
@@ -142,12 +156,12 @@ export function MemberList({
           <div
             key={member.id}
             className={cn(
-              "flex items-center justify-between py-4",
+              "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4",
               isProcessing && "opacity-50"
             )}
           >
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-sm font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">
                 {member.user?.name
                   ? member.user.name
                       .split(" ")
@@ -157,7 +171,7 @@ export function MemberList({
                       .slice(0, 2)
                   : member.user_id.slice(0, 2).toUpperCase()}
               </div>
-              <div>
+              <div className="min-w-0 break-words">
                 <p className="font-medium text-slate-900 dark:text-slate-100">
                   {member.user?.name || member.user_id}
                   {member.user_id === currentUserId && (
@@ -172,7 +186,7 @@ export function MemberList({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
               <div className={cn("flex items-center gap-1.5", roleColors[member.role])}>
                 <RoleIcon className="h-4 w-4" />
                 <span className="text-sm font-medium">{roleLabels[member.role]}</span>
@@ -210,7 +224,12 @@ export function MemberList({
                     variant="ghost"
                     size="sm"
                     className="h-8 w-8 p-0"
-                    onClick={() => setOpenMenuId(isMenuOpen ? null : member.user_id)}
+                    aria-label={`Actions for ${member.user?.name || member.user_id}`}
+                    aria-expanded={isMenuOpen}
+                    onClick={(event) => {
+                      menuTriggerRef.current = event.currentTarget;
+                      setOpenMenuId(isMenuOpen ? null : member.user_id);
+                    }}
                     disabled={isLoading || isProcessing}
                   >
                     <MoreVertical className="h-4 w-4" />

@@ -17,3 +17,20 @@ it('initializes the target from late branch data and preserves an explicit targe
   await act(async () => { client.setQueryData(branchQueryKeys.list('p'), { ...response, default_branch: 'feature' }); });
   expect(target.value).toBe('release');
 });
+
+it('submits the branch its menu shows when the remembered branch no longer exists', async () => {
+  sessionStorage.setItem('ontokit:branch:p', 'deleted-branch');
+  const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === 'POST'
+    ? new Response('Branch is behind', { status: 409 })
+    : jsonResponse({ items: [{ name: 'feature' }, { name: 'main' }], current_branch: 'feature', default_branch: 'main' }));
+  vi.stubGlobal('fetch', fetcher);
+  const { wrapper } = llmHookHarness();
+  render(<BranchProvider projectId="p" accessToken="token"><PRCreateModal projectId="p" accessToken="token" isOpen onClose={() => {}} /></BranchProvider>, { wrapper });
+  await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
+  expect((screen.getByLabelText('From') as HTMLSelectElement).value).toBe('feature');
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New axiom' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create Pull Request' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Branch is behind');
+  const sent = fetcher.mock.calls.find(([, init]) => init?.method === 'POST')!;
+  expect(JSON.parse(String(sent[1]?.body))).toMatchObject({ source_branch: 'feature', target_branch: 'main' });
+});
