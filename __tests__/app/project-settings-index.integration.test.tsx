@@ -27,7 +27,7 @@ function mount(options: { status?: string | null; source?: boolean } = {}) {
   vi.stubGlobal('WebSocket', Socket);
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
-    if (path.endsWith('/ontology/index-status')) return status === null ? new Response('Index unavailable', { status: 403 }) : jsonResponse({ status, entity_count: entityCount, commit_hash: 'abcdef1234', indexed_at: '2026-09-01T12:00:00Z', error_message: status === 'failed' ? 'Invalid ontology' : null });
+    if (path.endsWith('/ontology/index-status')) return status === null || status === 'refused' ? new Response(`Index ${status ?? 'unavailable'}`, { status: status ? 403 : 404 }) : jsonResponse({ status, entity_count: entityCount, commit_hash: 'abcdef1234', indexed_at: '2026-09-01T12:00:00Z', error_message: status === 'failed' ? 'Invalid ontology' : null });
     if (path.endsWith('/ontology/reindex')) {
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
       expect(init?.method).toBe('POST');
@@ -146,5 +146,13 @@ describe('settings index rebuild through real HTTP, query invalidation and webso
     act(() => ws.message('index_started'));
     expect(ui.getByRole('button', { name: 'Reindexing...' }).hasAttribute('disabled')).toBe(true);
     h.status('ready'); act(() => ws.message('index_complete')); await ui.findByText('Index up to date');
+  });
+
+  it('reports an index status that did not load, and loads it again on request', async () => {
+    const h = mount({ status: 'refused' }); const ui = await section();
+    expect((await ui.findByRole('alert')).textContent).toBe('Could not load the index status. Index refused');
+    expect(ui.queryByText(/No index status available/)).toBeNull();
+    h.status('ready'); fireEvent.click(ui.getByRole('button', { name: 'Try again' }));
+    expect(await ui.findByText('Index up to date')).toBeDefined();
   });
 });

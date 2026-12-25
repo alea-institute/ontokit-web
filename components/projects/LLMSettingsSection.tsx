@@ -16,6 +16,8 @@ import {
   Globe,
   ChevronDown,
 } from "lucide-react";
+import { ApiError } from "@/lib/api/client";
+import { Loaded } from "@/components/projects/LoadFailure";
 import { Button } from "@/components/ui/button";
 import { useLLMConfig } from "@/lib/hooks/useLLMConfig";
 import { useByoKeyStore } from "@/lib/stores/byoKeyStore";
@@ -97,7 +99,7 @@ export function LLMSettingsSection({
   projectId: string;
   accessToken?: string;
 }) {
-  const { config, knownModels, isLoading, isModelsLoading, modelsError, updateConfig, isUpdating, testConnection } =
+  const { config, knownModels, isLoading, isFetching, error: loadError, refetch, isModelsLoading, modelsError, updateConfig, isUpdating, testConnection } =
     useLLMConfig(projectId, accessToken);
 
   const byoKeyStore = useByoKeyStore();
@@ -334,11 +336,14 @@ export function LLMSettingsSection({
     }
   };
 
-  if (isLoading) {
+  // A 404 means nothing is configured yet. After any other failure the saved
+  // settings are unknown, and saving a blank form would replace them.
+  const isUnknown = !config && !!loadError && !(loadError instanceof ApiError && loadError.status === 404);
+  if (isLoading || isUnknown) {
     return (
-      <div className="flex h-16 items-center justify-center">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
-      </div>
+      <Loaded query={{ data: undefined, error: isUnknown ? loadError : null, isFetching, refetch }} message="Could not load the AI settings.">
+        {null}
+      </Loaded>
     );
   }
 

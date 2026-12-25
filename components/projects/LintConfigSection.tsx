@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Shield } from "lucide-react";
+import { LoadFailure } from "@/components/projects/LoadFailure";
 import { Button } from "@/components/ui/button";
 import {
   lintApi,
@@ -100,54 +101,48 @@ export function LintConfigSection({
     enabled: !!accessToken,
   });
 
-  // Sync rules / levels query errors
-  useEffect(() => {
-    if (rulesQuery.isError) {
-      setError("Failed to load lint rules");
-    } else if (levelsQuery.isError) {
-      setError("Failed to load lint levels");
-    }
-  }, [rulesQuery.isError, levelsQuery.isError]);
-
   // Stable ref for hasChanges so the sync effect can read it without re-running
   const hasChangesRef = useRef(hasChanges);
   hasChangesRef.current = hasChanges;
 
   // Sync config data into local editable state
   useEffect(() => {
-    if (!configQuery.data && !configQuery.isError) return;
+    if (!configQuery.data) return;
     // Don't overwrite in-progress edits from background refetches
     if (hasChangesRef.current) return;
 
-    if (configQuery.data) {
-      const cfg = configQuery.data;
-      const level = cfg.lint_level;
-      // For preset mode, defer until levelsQuery has resolved — otherwise
-      // levelRuleMap.get(level) returns undefined and we'd flash an
-      // all-disabled state until levels load. The effect re-runs when
-      // levelRuleMap changes.
-      if (level !== null && levelRuleMap.size === 0) return;
-      setLintLevel(level);
-      setSavedLevel(level);
-      if (level === null) {
-        const ruleSet = new Set(cfg.enabled_rules ?? []);
-        setEnabledRules(ruleSet);
-        setSavedRules(ruleSet);
-      } else {
-        const presetRules = levelRuleMap.get(level) ?? new Set<string>();
-        setEnabledRules(presetRules);
-        setSavedRules(presetRules);
-      }
-    } else if (configQuery.isError) {
-      setError(
-        configQuery.error instanceof Error
-          ? configQuery.error.message
-          : "Failed to load lint configuration"
-      );
+    const cfg = configQuery.data;
+    const level = cfg.lint_level;
+    // For preset mode, defer until levelsQuery has resolved — otherwise
+    // levelRuleMap.get(level) returns undefined and we'd flash an
+    // all-disabled state until levels load. The effect re-runs when
+    // levelRuleMap changes.
+    if (level !== null && levelRuleMap.size === 0) return;
+    setLintLevel(level);
+    setSavedLevel(level);
+    if (level === null) {
+      const ruleSet = new Set(cfg.enabled_rules ?? []);
+      setEnabledRules(ruleSet);
+      setSavedRules(ruleSet);
+    } else {
+      const presetRules = levelRuleMap.get(level) ?? new Set<string>();
+      setEnabledRules(presetRules);
+      setSavedRules(presetRules);
     }
-  }, [configQuery.data, configQuery.isError, configQuery.error, levelRuleMap]);
+  }, [configQuery.data, levelRuleMap]);
 
-  const isLoading = rulesQuery.isLoading || levelsQuery.isLoading || (!!accessToken && rules.length > 0 && configQuery.isLoading);
+  // The first read the choices still wait for. Until it answers they would show
+  // defaults, and saving those would replace what the project has.
+  const waitingFor = [
+    { query: rulesQuery, failure: "Failed to load lint rules" },
+    { query: levelsQuery, failure: "Failed to load lint levels" },
+    { query: configQuery, failure: configQuery.error?.message || "Failed to load lint configuration" },
+  ].find(({ query }) => query.data === undefined && (query.isLoading || query.isError));
+
+  // Trying again clears the query's error, so the failure stays, with its button
+  // and the keyboard focus, until an answer arrives.
+  const [retriedFailure, setRetriedFailure] = useState<string | null>(null);
+  const failure = waitingFor?.query.isError ? waitingFor.failure : waitingFor && retriedFailure;
 
   // Detect changes
   useEffect(() => {
@@ -311,7 +306,13 @@ export function LintConfigSection({
         </div>
       )}
 
-      {isLoading ? (
+      {waitingFor && failure ? (
+        <LoadFailure
+          message={failure}
+          isRetrying={waitingFor.query.isFetching}
+          onRetry={() => { setRetriedFailure(failure); void waitingFor.query.refetch(); }}
+        />
+      ) : waitingFor ? (
         <div className="flex h-16 items-center justify-center">
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
         </div>

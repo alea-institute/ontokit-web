@@ -186,6 +186,9 @@ export default function ProjectSettingsPage() {
   // Ontology index status via React Query
   const {
     data: indexQueryData,
+    error: indexError,
+    isFetching: isIndexFetching,
+    refetch: refetchIndex,
     dataUpdatedAt: indexUpdatedAt,
   } = useIndexStatus(projectId, session?.accessToken, {
     enabled: !!project?.source_file_path && !!session?.accessToken,
@@ -1549,6 +1552,10 @@ export default function ProjectSettingsPage() {
                     </p>
                   )}
                 </div>
+              ) : !(indexError instanceof ApiError && indexError.status === 404) ? (
+                <Loaded query={{ data: undefined, error: indexError, isFetching: isIndexFetching, refetch: refetchIndex }} message="Could not load the index status.">
+                  {null}
+                </Loaded>
               ) : (
                 <div className="rounded-md border border-slate-200 p-3 dark:border-slate-700">
                   <p className="text-sm text-slate-500 dark:text-slate-400">
