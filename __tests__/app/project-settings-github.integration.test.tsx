@@ -82,7 +82,8 @@ describe('repository connections through settings, the actual output picker and 
   });
 
   it('recovers an initial repository load error through debounced search and clears stale selection', async () => {
-    const h = mount(); h.fail('repos'); const ui = await setup(h); await ui.findByText('No repositories available');
+    const h = mount(); h.fail('repos'); const ui = await setup(h);
+    expect((await ui.findByRole('alert')).textContent).toBe('Could not load your repositories. Repositories refused'); expect(ui.queryByText('No repositories available')).toBeNull();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     h.fail(null); fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'ontology' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
@@ -98,9 +99,10 @@ describe('repository connections through settings, the actual output picker and 
     expect(new URL(String(calls.at(-1)![0])).searchParams.get('q')).toBe('absent');
   });
 
-  it('displays a search error as an empty result and reloads after cancel and reopen', async () => {
+  it('names a failed search and reloads after cancel and reopen', async () => {
     const h = mount(); const ui = await setup(h); await ui.findByRole('button', { name: /example\/ontology/ });
-    h.fail('repos'); fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'query' } }); await ui.findByText('No repositories found');
+    h.fail('repos'); fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'query' } });
+    expect((await ui.findByRole('alert')).textContent).toBe('Could not load your repositories. Repositories refused'); expect(ui.queryByText('No repositories found')).toBeNull();
     fireEvent.click(ui.getByRole('button', { name: 'Cancel' })); h.fail(null);
     fireEvent.click(ui.getByRole('button', { name: 'Connect to GitHub' })); await ui.findByRole('button', { name: /example\/ontology/ });
     expect((ui.getByPlaceholderText('Search by name...') as HTMLInputElement).value).toBe('');
@@ -155,5 +157,74 @@ describe('repository connections through settings, the actual output picker and 
     mount({ connected: true, syncStatus }); const ui = await section(); await ui.findByText(text);
     if (syncStatus !== 'syncing') expect(ui.getByText('Remote requires attention')).toBeDefined();
     expect(ui.queryByText('In sync', { selector: 'p' })).toBeNull();
+  });
+
+  describe('a sync that stopped', () => {
+    const stopped = { ...integration, sync_enabled: false, sync_status: 'error', sync_error: 'GitHub rejected the token' };
+    function sync(current: () => Record<string, unknown>, patch?: () => Response) {
+      const h = mount({ connected: true });
+      const answer = h.fetcher.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+      const patches: unknown[] = [];
+      h.fetcher.mockImplementation(async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith('/pr-settings')) return jsonResponse({ pr_approval_required: 0, github_integration: current() });
+        if (path.endsWith('/github-integration') && init?.method === 'GET') return jsonResponse(current());
+        if (path.endsWith('/github-integration') && init?.method === 'PATCH') {
+          patches.push(JSON.parse(String(init.body)));
+          return patch!();
+        }
+        return answer(input, init);
+      });
+      return patches;
+    }
+
+    it.each(['error', 'idle', 'syncing'])('never reads as in sync while it is off (status %s)', async sync_status => {
+      sync(() => ({ ...stopped, sync_status }));
+      const ui = await section();
+      expect(await ui.findByText('Sync stopped')).toBeDefined();
+      expect(ui.getByText('GitHub rejected the token')).toBeDefined();
+      expect(ui.queryByText('In sync', { selector: 'p' })).toBeNull();
+      expect(ui.queryByText('Syncing...')).toBeNull();
+    });
+
+    it('turns the sync back on and follows it until it finishes', async () => {
+      let current: Record<string, unknown> = stopped;
+      const patches = sync(() => current, () => { current = { ...integration, sync_status: 'syncing', sync_error: null }; return jsonResponse(current); });
+      const ui = await section();
+      const retry = await ui.findByRole('button', { name: 'Retry sync' });
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      fireEvent.click(retry);
+      await ui.findByText('Syncing...');
+      expect(patches).toEqual([{ sync_enabled: true }]);
+      current = { ...integration, sync_error: null };
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(await ui.findByText('In sync', { selector: 'p' })).toBeDefined();
+    });
+
+    it('says the retry was accepted while the server still reports the old error', async () => {
+      // The previous server turns the flag on and leaves the status for the next run.
+      sync(() => ({ ...stopped, sync_enabled: true }), () => jsonResponse({ ...stopped, sync_enabled: true }));
+      const ui = await section();
+      fireEvent.click(await ui.findByRole('button', { name: 'Retry sync' }));
+      expect(await ui.findByText('Sync is on again. This message clears after the next successful sync.')).toBeDefined();
+      expect(ui.getByText('Sync error')).toBeDefined();
+    });
+
+    it('keeps the reason and the control when the retry is refused', async () => {
+      sync(() => stopped, () => jsonResponse({ detail: 'Reconnect GitHub first' }, 409));
+      const ui = await section();
+      fireEvent.click(await ui.findByRole('button', { name: 'Retry sync' }));
+      expect((await ui.findByRole('alert')).textContent).toBe('Reconnect GitHub first');
+      expect(ui.getByText('GitHub rejected the token')).toBeDefined();
+      expect(ui.getByRole('button', { name: 'Retry sync' }).hasAttribute('disabled')).toBe(false);
+    });
+
+    it('offers no retry to a connection that must be made again', async () => {
+      sync(() => ({ ...stopped, connected_by_user_id: undefined }));
+      const ui = await section();
+      await ui.findByText('Sync stopped');
+      expect(ui.getByText('Legacy — reconnect to enable sync')).toBeDefined();
+      expect(ui.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+    });
   });
 });
