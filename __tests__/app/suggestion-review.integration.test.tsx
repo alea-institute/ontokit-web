@@ -30,7 +30,10 @@ function mount() {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
 }
-async function ready() { await screen.findByRole("heading", { name: "Review Suggestions" }); }
+async function ready() {
+  await screen.findByRole("heading", { name: "Review Suggestions" });
+  await waitFor(() => expect(screen.queryByText("Loading suggestions")).toBeNull());
+}
 function posted() { return fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"); }
 beforeEach(() => {
   auth.token = "review-token"; actionGate = undefined;
@@ -177,8 +180,13 @@ describe("Suggestion review page through real project hook, API client and revie
   });
 
   it("exposes a queue HTTP failure instead of presenting a false empty queue", async () => {
-    pendingStatus = 403; mount(); await screen.findByRole("heading", { name: /Queue unavailable/ });
+    pendingStatus = 403; mount();
+    expect((await screen.findByRole("alert")).textContent).toContain("Queue unavailable");
     expect(screen.queryByText("No pending suggestions")).toBeNull();
+    pendingStatus = 200;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findAllByRole("checkbox")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each(["Approve", "Dismiss"])("%s removes the individual item and its bulk selection", async action => {
@@ -236,10 +244,18 @@ describe("Suggestion review page through real project hook, API client and revie
     const ui = within(screen.getByRole("dialog"));
     fireEvent.change(ui.getByLabelText(label), { target: { value: "Please revise" } });
     fireEvent.click(ui.getByRole("button", { name: action }));
-    await screen.findByRole("heading", { name: /Review conflict/ });
+    // The dialog stays, with the reason and the reviewer's own words, to retry.
+    expect((await ui.findByRole("alert")).textContent).toContain("Review conflict");
+    expect((ui.getByLabelText(label) as HTMLTextAreaElement).value).toBe("Please revise");
     expect(items.map(item => item.session_id)).toEqual(["Ada", "Bea"]);
     expect(posted()).toHaveLength(1);
     expect(screen.queryByText("No pending suggestions")).toBeNull();
+    actionStatus = 200;
+    fireEvent.click(ui.getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("checkbox", { name: "Select suggestion from Ada" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Select suggestion from Bea" })).toBeDefined();
+    expect(posted()).toHaveLength(2);
   });
 
   it.each([["Reject", "Reason for rejection"], ["Request Changes", "Feedback"]])("dismisses %s with Escape without posting and clears its draft when reopened", async (action, label) => {
@@ -265,7 +281,8 @@ describe("Suggestion review page through real project hook, API client and revie
     bulk = () => json({ detail: "Batch conflict" }, 409); mount(); await ready();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select suggestion from Ada" }));
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    await screen.findByRole("heading", { name: /Batch conflict/ });
+    expect((await screen.findByRole("alert")).textContent).toContain("Batch conflict");
+    expect((screen.getByRole("checkbox", { name: "Select suggestion from Ada" }) as HTMLInputElement).checked).toBe(true);
     expect(posted()).toHaveLength(1);
     expect(items).toHaveLength(2);
   });
@@ -304,9 +321,22 @@ describe("Suggestion review page through real project hook, API client and revie
     actionStatus = 409; mount(); await ready();
     fireEvent.click(screen.getByRole("button", { name: /Ada.*Update Ada/ }));
     fireEvent.click(screen.getByRole("button", { name: action }));
-    await screen.findByRole("heading", { name: /Review conflict/ });
+    expect((await screen.findByRole("alert")).textContent).toContain("Review conflict");
+    expect(screen.getByRole("tabpanel")).toBeDefined();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     expect(items).toHaveLength(2);
     expect(posted()).toHaveLength(1);
+  });
+
+  it("keeps the open suggestion on screen while a refreshed session reloads the queue", async () => {
+    const view = mount(); await ready();
+    fireEvent.click(await screen.findByRole("button", { name: /Ada.*Update Ada/ }));
+    const panel = screen.getByRole("tabpanel");
+    auth.token = "refreshed-token";
+    view.rerender(<QueryClientProvider client={client}><SuggestionReviewPage /></QueryClientProvider>);
+    expect(panel.isConnected).toBe(true);
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes("/pending"))).toHaveLength(2));
+    expect(panel.isConnected).toBe(true);
   });
 
 });
