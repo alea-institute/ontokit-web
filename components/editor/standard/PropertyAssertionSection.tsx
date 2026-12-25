@@ -349,7 +349,10 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd, 
                 </>
               )}
             </div>
-            <DatatypeWarning id={warningId} value={dataValue} datatype={datatype} />
+            {/* Takes the width of the field, not of its own text, which would widen the column. */}
+            <div className="w-0 min-w-full">
+              <DatatypeWarning id={warningId} value={dataValue} datatype={datatype} />
+            </div>
           </>
         )}
       </div>
