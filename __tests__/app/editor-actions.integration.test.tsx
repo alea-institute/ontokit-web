@@ -243,7 +243,9 @@ beforeEach(() => {
       // The API serves no project-scoped class write (alea#56); any non-GET here is a regression.
       if (init?.method && init.method !== 'GET') { unexpected.push(init.method + ' ' + path); return json({ detail: 'Method Not Allowed' }, 405); }
       if (classDetailReady) await classDetailReady;
-      return json({ iri, labels: [{ value: 'Person', lang: 'en' }], comments: [], parent_iris: classParents, parent_labels: {}, annotations: classAnnotations, deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
+      const onDraft = String(input).includes(encodeURIComponent("suggestion/draft")) && suggestionBodies.at(-1);
+      const suggested = onDraft && parseBlockTriples(onDraft.content, iri)?.find(t => t.predicate.endsWith("#label"))?.object.value;
+      return json({ iri, labels: [{ value: suggested || 'Person', lang: 'en' }], comments: [], parent_iris: classParents, parent_labels: {}, annotations: classAnnotations, deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
     }
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/OldParent"))) return json({ parent_iris: [] });
     if (path.endsWith("/ontology/classes/" + encodeURIComponent("https://example.test/Sibling"))) return json({ iri: "https://example.test/Sibling", labels: [{ value: "Sibling", lang: "en" }], comments: [], parent_iris: [], parent_labels: {}, annotations: [], deprecated: false, equivalent_iris: [], disjoint_iris: [], child_count: 0, instance_count: 0, is_defined: true });
@@ -1507,6 +1509,43 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("heading", { name: "Health Check" })).toBeNull();
     expect(screen.getByText("Person")).toBeDefined(); expect(savedBodies).toEqual([]);
+  });
+
+  it("keeps an earlier suggestion when its class is opened and edited again", async () => {
+    extraTreeNodes = [{ iri: "https://example.test/Sibling", label: "Sibling", child_count: 0 }];
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    await editAndSave(await openSuggestionForm("class"), "Suggested label");
+    await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+
+    fireEvent.click(screen.getByText("Sibling"));
+    await waitFor(() => expect((screen.getByPlaceholderText("Label text") as HTMLInputElement).value).toBe("Sibling"));
+    fireEvent.click(screen.getByRole("treeitem", { name: /Suggested label/ }));
+    await waitFor(() => expect((screen.getByPlaceholderText("Label text") as HTMLInputElement).value).not.toBe("Sibling"));
+    const comment = screen.getByRole("textbox", { name: "Comment (en), row 1" });
+    fireEvent.change(comment, { target: { value: "A comment" } }); fireEvent.blur(comment);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(suggestionBodies).toHaveLength(2));
+    expect(suggestionBodies[1].content).toContain('"A comment"@en');
+    expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
+  });
+
+  it("keeps an earlier suggestion when its class is moved", async () => {
+    const destination = "https://example.test/Destination";
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }];
+    projectResponse = { ...projectResponse, user_role: "suggester" };
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    await editAndSave(await openSuggestionForm("class"), "Suggested label");
+    await waitFor(() => expect(suggestionBodies).toHaveLength(1));
+
+    const row = await screen.findByRole("treeitem", { name: /Suggested label/ }); row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await waitFor(() => expect(suggestionBodies).toHaveLength(2));
+    expect(parseBlockTriples(suggestionBodies[1].content, iri)).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
+    expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
   });
 
   it("discards an active suggestion session when switching the editor branch", async () => {
