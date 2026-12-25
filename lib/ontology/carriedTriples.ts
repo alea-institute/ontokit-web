@@ -1,12 +1,13 @@
 /**
  * What a form save must leave in place.
  *
- * A save regenerates an entity's block from the form. Whatever the form does
- * not hold (a class expression, an extra type, a typed comment) has to be
- * carried over from the existing block, or the save deletes it unseen.
+ * A save describes an entity from the form. Whatever the form does not hold (a
+ * class expression, an extra type, a typed comment) has to join that
+ * description from the existing statement, or the save deletes it unseen.
  */
 
-import { parseBlockText, parseObjectTerm, resolveTerm, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { parseObjectTerm, resolveTerm, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { literalKey, parseStatement, XSD_BOOLEAN, XSD_STRING, type Entry } from "@/lib/ontology/turtleStatement";
 import {
   escapeRegex,
   iriTurtleForms,
@@ -18,13 +19,11 @@ import {
   OWL_ANNOTATED_SOURCE_IRI,
   OWL_ANNOTATED_TARGET_IRI,
   OWL_AXIOM_IRI,
+  OWL_DEPRECATED_IRI,
   RDF_TYPE_IRI,
-  type ExistingTurtleBlock,
   type ParsedDeclarations,
 } from "@/lib/ontology/turtleUtils";
 
-const XSD_BOOLEAN = "http://www.w3.org/2001/XMLSchema#boolean";
-const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
 
 /** An IRI the form can show and write back, unlike a blank node or collection. */
 export function isNamedIri(object: ParsedObject): boolean {
@@ -52,71 +51,49 @@ export function isTrue(object: ParsedObject): boolean {
   return object.type === "literal" && object.datatype === XSD_BOOLEAN && /^(?:true|1)$/.test(object.value.trim());
 }
 
-/** Whether a comment closes the text, and so would swallow whatever is appended to that line. */
-function endsInComment(text: string): boolean {
-  const lastLine = text.slice(text.lastIndexOf("\n") + 1);
-  return lastLine.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|<[^<>\s]*>/g, "").includes("#");
-}
-
-function joinObjects(items: string[]): string {
-  return items.map((item) => (endsInComment(item) ? `${item}\n       ` : item)).join(", ");
+/**
+ * The data without a `deprecated` the source already agrees with, however
+ * it spells it, so a save leaves that spelling alone.
+ */
+export function withoutSettledFlag<T extends { deprecated?: boolean }>(data: T, entries: Entry[]): T {
+  const deprecated = entries.some(({ predicateIri, objects }) =>
+    predicateIri === OWL_DEPRECATED_IRI && objects.some(({ object }) => isTrue(object)));
+  return data.deprecated === deprecated ? { ...data, deprecated: undefined } : data;
 }
 
 /**
- * The predicate-object entries of an existing block that the regenerated one
- * must repeat: every object for which `isHeld` is false. An entry with
- * nothing held is repeated verbatim, comments included.
+ * The predicate-object pairs of an entity that the form does not speak for:
+ * every object for which `isHeld` is false. A save has to leave them in place.
  */
 export function carriedEntries(
-  existing: ExistingTurtleBlock,
-  declarations: ParsedDeclarations,
+  entries: Entry[],
   isHeld: (predicateIri: string, object: ParsedObject) => boolean,
 ): string[] {
-  const { prefixes, base } = declarations;
-  const carried: string[] = [];
-  for (const { predicate, text, leading = "" } of existing.predicateObjects) {
-    const predicateIri = predicate === "a" ? RDF_TYPE_IRI : resolveTerm(predicate, prefixes, base);
-    const items = splitObjectList(text.slice(predicate.length));
-    const unheld = items.filter((item) => !isHeld(predicateIri, parseObjectTerm(item, prefixes, base)));
-    if (unheld.length === 0) continue;
-    carried.push(unheld.length === items.length ? leading + text : `${leading}${predicate} ${joinObjects(unheld)}`);
-  }
-  return carried;
+  return entries.flatMap(({ predicate, predicateIri, objects }) =>
+    objects.filter(({ object }) => !isHeld(predicateIri, object)).map(({ token }) => `${predicate.text} ${token.text}`));
 }
 
-/** One key per RDF literal, whatever its Turtle spelling; null for anything else. */
-function literalKey(object: ParsedObject): string | null {
-  if (object.type === "iri") return null;
-  if (object.type === "boolean") return JSON.stringify([String(object.value), "", XSD_BOOLEAN]);
-  const datatype = object.lang || object.datatype === XSD_STRING ? "" : object.datatype ?? "";
-  return JSON.stringify([object.value, (object.lang ?? "").toLowerCase(), datatype]);
-}
-
-function literalTriples(block: string, declarations: ParsedDeclarations): Set<string> {
-  const keys = new Set<string>();
-  for (const { predicate, object } of parseBlockText(block, declarations) ?? []) {
-    const key = literalKey(object);
-    if (key !== null) keys.add(`${predicate} ${key}`);
-  }
-  return keys;
+function literalTriples(entries: Entry[]): Set<string> {
+  return new Set(entries.flatMap(({ predicateIri, objects }) =>
+    objects.filter(({ object }) => literalKey(object) !== null).map(({ key }) => `${predicateIri} ${key}`)));
 }
 
 /**
  * Drop the `owl:Axiom` provenance of literals a save deleted.
  *
- * An axiom goes only when it annotates a literal that `subjectIri` had in
- * `oldBlock` and lacks in `newBlock`. Terms compare by meaning, so an axiom
+ * An axiom goes only when it annotates a literal that `subjectIri` had among
+ * its `existing` entries and lacks in `newBlock`. Terms compare by meaning, so an axiom
  * may quote a literal differently from the block. An axiom that shares a line
  * with other content stays rather than risk erasing that content.
  */
 export function pruneOrphanedAxioms(
   source: string,
   subjectIri: string,
-  { oldBlock, newBlock }: { oldBlock: string; newBlock: string },
+  { existing, newBlock }: { existing: Entry[]; newBlock: string },
   declarations: ParsedDeclarations,
 ): string {
-  const kept = literalTriples(newBlock, declarations);
-  const deleted = new Set([...literalTriples(oldBlock, declarations)].filter((triple) => !kept.has(triple)));
+  const kept = literalTriples(parseStatement(newBlock, declarations).entries);
+  const deleted = new Set([...literalTriples(existing)].filter((triple) => !kept.has(triple)));
   if (deleted.size === 0) return source;
 
   const { prefixes, base } = declarations;

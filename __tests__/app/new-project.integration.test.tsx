@@ -207,6 +207,7 @@ describe('new project route through the real form and HTTP client', () => {
     if (retry) {
       reject(true); fireEvent.click(submit);
       expect(await screen.findByText('Repository unavailable')).toBeDefined();
+      expect(screen.getByText('Repository unavailable').closest('[role="alert"]')).not.toBeNull();
       expect(navigation.push).not.toHaveBeenCalled(); reject(false);
     }
     fireEvent.click(screen.getByRole('button', { name: 'Clone & Create Project' }));

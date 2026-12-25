@@ -17,6 +17,7 @@ import { readReviewParams, writeReviewParams } from "@/lib/review/reviewUrl";
 import { AddEntityDialog, type NewEntityInfo } from "@/components/editor/AddEntityDialog";
 import { useToast } from "@/lib/context/ToastContext";
 import { ModeSwitcher } from "@/components/editor/ModeSwitcher";
+import { ClassCount } from "@/components/editor/ClassCount";
 import { ViewerEditorSwitcher } from "@/components/editor/ViewerEditorSwitcher";
 import { readSelectionFromSearchParams } from "@/lib/utils/selectionUrl";
 import { DeveloperEditorLayout } from "@/components/editor/developer/DeveloperEditorLayout";
@@ -53,7 +54,10 @@ import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib
 import { describesEntity, isUsableIri, parseDeclarations } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
+  numericAfter,
+  numericLocalName,
   type IriSuffixPattern,
+  type NumericFormat,
 } from "@/lib/ontology/iriGeneration";
 import { commonPrefixes } from "@/lib/editor/languages/turtle";
 
@@ -323,6 +327,7 @@ export default function EditorPage() {
   // IRI pattern detection
   const [iriPattern, setIriPattern] = useState<IriSuffixPattern>("uuid");
   const [nextNumeric, setNextNumeric] = useState<number | undefined>(undefined);
+  const [numericFormat, setNumericFormat] = useState<NumericFormat | undefined>(undefined);
   const [ontologyNamespace, setOntologyNamespace] = useState("http://example.org/ont#");
   const [ontologyPrefix, setOntologyPrefix] = useState<string | undefined>(undefined);
   const iriPatternDetectedRef = useRef(false);
@@ -545,6 +550,7 @@ export default function EditorPage() {
     setIriPattern(result.pattern);
     if (result.nextNumeric !== undefined) {
       setNextNumeric(result.nextNumeric);
+      setNumericFormat(result.numericFormat);
     }
   }, [sourceIriIndex, sourceContent]);
 
@@ -589,12 +595,22 @@ export default function EditorPage() {
         ontologyNamespace,
       });
 
+      // The forms read the entity from the source, and the draft marks it as
+      // unsaved, so Source offers to save or revert it.
+      const addToSource = (content: string, revision: string | null) => {
+        if (canEdit) setSourceDraft({ content: content + snippet, baseContent: content, baseRevision: revision });
+        if (content === sourceContent) setSourceContent(content + snippet);
+        else setSourceSnapshot(content + snippet, revision!);
+      };
+
       if (canEdit && sourceEditorRef.current) {
         sourceEditorRef.current.insertAtEnd(snippet);
       } else if (canEdit && sourceDraft) {
         setSourceDraft({ ...sourceDraft, content: sourceDraft.content + snippet });
+        // While the draft holds nothing but added entities, the forms read them too.
+        if (sourceDraft.content === sourceContent) setSourceContent(sourceContent + snippet);
       } else if (sourceContent) {
-        setSourceContent((prev) => prev + snippet);
+        addToSource(sourceContent, sourceRevision);
       } else {
         // Source not yet loaded — fetch it first to avoid overwriting with just the snippet
         if (!projectId || !canWrite || !activeBranch) return;
@@ -609,18 +625,22 @@ export default function EditorPage() {
             toast.error(ENTITY_IRI_IN_USE);
             return;
           }
-          setSourceSnapshot(response.content + snippet, response.revision);
+          addToSource(response.content, response.revision);
         } catch {
           toast.error("Failed to load source before adding entity");
           return;
         }
       }
 
+      // The pattern is detected once per saved source, so a number used here
+      // would be offered again to the next entity, and merge the two.
+      setNextNumeric((next) => (next === undefined ? next : numericAfter(entity.iri, next)));
+
       if (entity.entityType === "class") {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
       }
     },
-    [canSuggest, trustGate.locked, ontologyPrefix, ontologyNamespace, addOptimisticNode, sourceContent, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
+    [canSuggest, trustGate.locked, ontologyPrefix, ontologyNamespace, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
   );
 
   const generatedEntityAccessToken = session?.accessToken;
@@ -743,6 +763,32 @@ export default function EditorPage() {
     return { content: response.content, revision: response.revision };
   }, [activeBranch, project?.git_ontology_path, projectId, session?.accessToken, setSourceSnapshot, sourceContent, sourceRevision]);
 
+  const saveEntitySource = useCallback(async (
+    content: string,
+    commitMessage: string,
+    snapshot: { content: string; revision: string },
+  ) => {
+    await saveDirectSource(content, commitMessage, snapshot.revision);
+    // This save also committed any entities added since the last one. A draft
+    // that holds nothing else is no longer unsaved.
+    setSourceDrafts((current) => {
+      if (current.get(sourceDraftScope)?.content !== snapshot.content) return current;
+      const next = new Map(current);
+      next.delete(sourceDraftScope);
+      return next;
+    });
+  }, [saveDirectSource, sourceDraftScope]);
+
+  // Undoing a draft in Source also takes back the entities it added.
+  const handleSourceDraftChange = useCallback((draft: SourceDraft | undefined) => {
+    if (!draft && sourceDraft && sourceDraft.baseRevision === sourceRevision && sourceDraft.baseContent !== sourceContent) {
+      setSourceContent(sourceDraft.baseContent);
+      setSourceIriIndex(new Map());
+      loadRootClasses();
+    }
+    setSourceDraft(draft);
+  }, [sourceDraft, sourceRevision, sourceContent, setSourceContent, setSourceIriIndex, loadRootClasses, setSourceDraft]);
+
   const refreshAfterDirectEntitySave = useCallback(() => {
     setDetailRefreshKey((key) => key + 1);
     setSourceIriIndex(new Map());
@@ -823,11 +869,7 @@ export default function EditorPage() {
         );
       }
 
-      await saveDirectSource(
-        modifiedSource,
-        `Delete class ${deleteTargetLabel}`,
-        snapshot.revision,
-      );
+      await saveEntitySource(modifiedSource, `Delete class ${deleteTargetLabel}`, snapshot);
       toast.success(`Deleted "${deleteTargetLabel}"`);
       // Reload tree to ensure consistency
       loadRootClasses();
@@ -842,7 +884,7 @@ export default function EditorPage() {
       // Reload tree to restore state
       loadRootClasses();
     }
-  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update class (form-based editing)
   // Routes through source save: modifies the Turtle text and commits via PUT /source
@@ -858,18 +900,19 @@ export default function EditorPage() {
 
     // Apply the update to the Turtle source text
     const modifiedSource = updateClassInTurtle(snapshot.content, classIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
 
     // Save via the source endpoint (the only project-level write path)
     const label = data.labels[0]?.value || getLocalName(classIri);
     const commitMessage = `Update class ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
 
     // Update the tree node label in-place (preserves expansion state)
     updateNodeLabel(classIri, label);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, updateNodeLabel, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, updateNodeLabel, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update property (form-based editing)
   const handleUpdateProperty = useCallback(async (propertyIri: string, data: TurtlePropertyUpdateData) => {
@@ -883,13 +926,14 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updatePropertyInTurtle(snapshot.content, propertyIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(propertyIri);
     const commitMessage = `Update property ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update individual (form-based editing)
   const handleUpdateIndividual = useCallback(async (individualIri: string, data: TurtleIndividualUpdateData) => {
@@ -903,13 +947,14 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updateIndividualInTurtle(snapshot.content, individualIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(individualIri);
     const commitMessage = `Update individual ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle suggestion-mode class update
   // Instead of directly committing, sends modified source to the suggestion branch
@@ -929,6 +974,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateClassInTurtle(source, classIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(classIri);
 
     await saveSuggestionUpdate({
@@ -962,6 +1008,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updatePropertyInTurtle(source, propertyIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(propertyIri);
 
     await saveSuggestionUpdate({
@@ -994,6 +1041,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateIndividualInTurtle(source, individualIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(individualIri);
 
     await saveSuggestionUpdate({
@@ -1044,6 +1092,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = modify(source);
+    if (modifiedSource === source) return;
 
     const saved = await anonymousSuggestion.saveToSession(modifiedSource, entityIri, label);
     if (!saved) {
@@ -1232,7 +1281,6 @@ export default function EditorPage() {
   const reviewActive = reviewState.active;
   const reviewActions = useRef<ReviewActions | null>(null);
   const [reviewBranch, setReviewBranch] = useState<string>();
-  const [reviewBarHeight, setReviewBarHeight] = useState(0);
   // The review provider writes the URL itself, so this only points the editor at the branch.
   const switchBranchForReview = useCallback((branchName: string) => {
     // Review's code can load after the tree has opened a link's class; entering keeps that class.
@@ -1494,7 +1542,7 @@ export default function EditorPage() {
         actionsRef={reviewActions}
       >
       <Header />
-      <main id="main-content" className={`min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900${reviewActive ? " md:flex md:h-[calc(100vh-4rem-1px)] md:min-h-0 md:flex-col md:overflow-hidden" : ""}`} style={{ "--review-bar-h": `${reviewBarHeight}px` } as React.CSSProperties}>
+      <main id="main-content" className="min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900 md:flex md:h-[calc(100vh-4rem-1px)] md:min-h-0 md:flex-col md:overflow-hidden">
         {sourceRevisionConflict && (
           <SourceRevisionConflictBanner
             conflict={sourceRevisionConflict}
@@ -1516,7 +1564,7 @@ export default function EditorPage() {
               >
                 {project.name}
               </h1>
-              <span className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400">{totalClasses} classes</span>
+              <ClassCount total={totalClasses} className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400" />
               {/* Viewer / Editor switcher */}
               <ViewerEditorSwitcher projectId={projectId} />
               {/* Standard / Developer mode switcher — stays on phones so a stored Developer preference is never a dead end */}
@@ -1739,20 +1787,19 @@ export default function EditorPage() {
         )}
 
         {/* Review bar — present only in review mode; the panes below give up its height. */}
-        {reviewActive && <ReviewBarSlot onHeightChange={setReviewBarHeight} />}
+        {reviewActive && <ReviewBarSlot />}
 
         {/* Main Editor Layout — mode-dependent */}
         {/* Phones: the page itself scrolls instead of fixed-height panes. */}
-        {/* In review the panes take what the header rows and the review bar leave, however those wrap. */}
-        <div className={reviewActive
-          ? "relative flex max-md:h-auto max-md:min-h-[calc(100dvh-4rem)] md:min-h-0 md:flex-1"
-          : "relative flex h-[calc(100vh-4rem-3.5rem-var(--review-bar-h,0px))] max-md:h-auto max-md:min-h-[calc(100dvh-4rem)]"}>
+        {/* The panes take what the header rows and the review bar leave, however those wrap. */}
+        <div className="relative flex max-md:h-auto max-md:min-h-[calc(100dvh-4rem)] md:min-h-0 md:flex-1">
           <div className="flex-1 flex min-w-0 overflow-hidden max-md:overflow-visible">
             {editorMode === "developer" ? (
               <div className="flex min-w-0 flex-1 flex-col">
                 <DeveloperEditorLayout
                   projectId={projectId}
                   accessToken={session?.accessToken}
+                  userId={session?.user?.id}
                   activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                   classSourceBranch={reviewActive ? undefined : classSourceBranch}
                   canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1793,7 +1840,7 @@ export default function EditorPage() {
                   sourceEditorRef={sourceEditorRef}
                   sourceRevision={sourceRevision}
                   sourceDraft={sourceDraft}
-                  onSourceDraftChange={setSourceDraft}
+                  onSourceDraftChange={handleSourceDraftChange}
                   onSaveSource={handleSaveSource}
                   onAddEntity={handleAddEntity}
                   onDeleteClass={handleDeleteClass}
@@ -1840,6 +1887,7 @@ export default function EditorPage() {
               <StandardEditorLayout
                 projectId={projectId}
                 accessToken={session?.accessToken}
+                userId={session?.user?.id}
                 activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                 classSourceBranch={reviewActive ? undefined : classSourceBranch}
                 canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1934,6 +1982,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Revision History (available in both modes) */}
           <RevisionHistoryPanel
+            key={session?.user?.id}
             projectId={projectId}
             accessToken={session?.accessToken}
             isOpen={showHistory}
@@ -1960,6 +2009,7 @@ export default function EditorPage() {
           checkIri={checkNewEntityIri}
           iriPattern={iriPattern}
           nextNumeric={nextNumeric}
+          nextNumericName={nextNumeric === undefined ? undefined : numericLocalName(nextNumeric, numericFormat)}
           ontologyNamespace={ontologyNamespace}
           parentIri={addEntityParentIri}
           parentLabel={addEntityParentLabel}

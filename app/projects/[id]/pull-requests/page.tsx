@@ -106,7 +106,7 @@ export default function PullRequestsPage() {
           </div>
 
           {/* PR List */}
-          <PRList projectId={projectId} accessToken={session?.accessToken} />
+          <PRList key={session?.user?.id} projectId={projectId} accessToken={session?.accessToken} />
 
           {/* Create Modal */}
           {session?.accessToken && (

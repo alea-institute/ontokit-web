@@ -49,7 +49,7 @@ for (const mode of ["standard", "developer"] as const) {
       for (const [url] of searchCalls) expect(new URL(String(url), "http://localhost").searchParams.get("branch")).toBe("work");
     });
 
-    it("shows an empty result after a search failure, then recovers on the next query", async () => {
+    it("names a search failure, retries it, then recovers on the next query", async () => {
       const transport = vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(String(input), "http://localhost");
         if (url.pathname.includes("/translation/")) return layoutFetch()(input);
@@ -62,11 +62,19 @@ for (const mode of ["standard", "developer"] as const) {
       fireEvent.click(screen.getByRole("button", { name: "Search entities" }));
       const input = screen.getByPlaceholderText("Search classes, properties, individuals...");
       fireEvent.change(input, { target: { value: "broken" } });
-      await screen.findByText("No results found");
+      await screen.findByText("The search failed, so matches may exist.");
+      expect(screen.queryByText("No results found")).toBeNull();
+      const attempts = () => transport.mock.calls.filter(([url]) => String(url).includes("q=broken")).length;
+      expect(attempts()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Search again" }));
+      expect(document.activeElement).toBe(input);
+      await waitFor(() => expect(attempts()).toBe(2));
+      await screen.findByText("The search failed, so matches may exist.");
       fireEvent.change(input, { target: { value: "relation" } });
       fireEvent.click(await screen.findByText("Recovered relation"));
       expect(props.navigateToNode).toHaveBeenCalledWith(layoutNs + "first");
-      await waitFor(() => expect(screen.queryByText("No results found")).toBeNull());
+      await waitFor(() => expect(screen.queryByText("The search failed, so matches may exist.")).toBeNull());
+      expect(screen.queryByText("No results found")).toBeNull();
     });
 
     it("passes the parent IRI from the real context menu to entity creation", async () => {

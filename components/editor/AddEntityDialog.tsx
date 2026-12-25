@@ -39,6 +39,8 @@ interface AddEntityDialogProps {
   checkIri?: (iri: string) => string | null;
   iriPattern: IriSuffixPattern;
   nextNumeric?: number;
+  /** `nextNumeric` written as the ontology writes its names, such as `GO_0000043`. */
+  nextNumericName?: string;
   ontologyNamespace: string;
   parentIri?: string;
   /** Human-readable label for the parent entity (shown in dialog description) */
@@ -71,6 +73,7 @@ export function AddEntityDialog({
   checkIri,
   iriPattern,
   nextNumeric,
+  nextNumericName = String(nextNumeric ?? 1),
   ontologyNamespace,
   parentIri,
   parentLabel,
@@ -110,13 +113,13 @@ export function AddEntityDialog({
           }
           return ontologyNamespace + "...";
         case "numeric":
-          return ontologyNamespace + String(nextNumeric ?? 1);
+          return ontologyNamespace + nextNumericName;
         case "uuid":
         default:
           return ontologyNamespace + uuidLocalNameRef.current;
       }
     },
-    [iriPattern, nextNumeric, ontologyNamespace],
+    [iriPattern, nextNumericName, ontologyNamespace],
   );
 
   // Reset the form only when the dialog opens. The page derives the
@@ -305,7 +308,7 @@ export function AddEntityDialog({
                   )}
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {iriPattern === "uuid" && "Auto-generated UUID-based IRI"}
-                    {iriPattern === "numeric" && `Sequential numeric IRI (next: ${nextNumeric ?? 1})`}
+                    {iriPattern === "numeric" && `Sequential numeric IRI (next: ${nextNumericName})`}
                     {iriPattern === "named" && "Derived from label"}
                   </p>
                 </div>
