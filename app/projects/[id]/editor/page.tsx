@@ -596,21 +596,60 @@ export default function EditorPage() {
       // Trust gate (R8): the dialog already disables Create, but the confirm
       // path is the one the server would refuse, so it carries the guard too.
       if (trustGate.locked) return;
-      const snippet = generateTurtleSnippet({
+      const snippetFor = (source: string) => generateTurtleSnippet({
         iri: entity.iri,
         label: entity.label,
         entityType: entity.entityType,
         parentIri: entity.parentIri,
-        ontologyPrefix,
-        ontologyNamespace,
+        source,
       });
 
-      if (canEdit && sourceEditorRef.current) {
-        sourceEditorRef.current.insertAtEnd(snippet);
+      // The forms read the entity from the source, and the draft marks it as
+      // unsaved, so Source offers to save or revert it.
+      const addToSource = (content: string, revision: string | null) => {
+        const snippet = snippetFor(content);
+        if (canEdit) setSourceDraft({ content: content + snippet, baseContent: content, baseRevision: revision });
+        if (content === sourceContent) setSourceContent(content + snippet);
+        else setSourceSnapshot(content + snippet, revision!);
+      };
+
+      if (isSuggestionMode) {
+        // A suggester has no Save button for the source. Like a form edit, the
+        // entity goes to the suggestion at once, or it would be lost on leaving.
+        try {
+          if (resumeAcceptanceLockedReason) throw new Error(resumeAcceptanceLockedReason);
+          if (!activeBranch) throw new Error("No branch selected");
+          const content = sourceContent || (await revisionsApi.getFileAtVersion(
+            projectId, activeBranch, session?.accessToken, project?.git_ontology_path,
+          )).content;
+          if (describesEntity(content, entity.iri)) throw new Error(ENTITY_IRI_IN_USE);
+          const next = content + snippetFor(content);
+          await saveSuggestionUpdate({
+            isSessionActive: Boolean(suggestionSession.sessionId),
+            session: suggestionSession,
+            content: next,
+            entityIri: entity.iri,
+            entityLabel: entity.label,
+            onSaved: () => {
+              setSourceContent(next);
+              toast.success(`Suggested new entity "${entity.label}"`);
+              setSourceIriIndex(new Map());
+              iriPatternDetectedRef.current = false;
+            },
+          });
+        } catch (err) {
+          toast.error("Entity not added", err instanceof Error ? err.message : undefined);
+          return;
+        }
+      } else if (canEdit && sourceEditorRef.current) {
+        sourceEditorRef.current.insertAtEnd(snippetFor(sourceEditorRef.current.getValue()));
       } else if (canEdit && sourceDraft) {
+        const snippet = snippetFor(sourceDraft.content);
         setSourceDraft({ ...sourceDraft, content: sourceDraft.content + snippet });
+        // While the draft holds nothing but added entities, the forms read them too.
+        if (sourceDraft.content === sourceContent) setSourceContent(sourceContent + snippet);
       } else if (sourceContent) {
-        setSourceContent((prev) => prev + snippet);
+        addToSource(sourceContent, sourceRevision);
       } else {
         // Source not yet loaded — fetch it first to avoid overwriting with just the snippet
         if (!projectId || !canWrite || !activeBranch) return;
@@ -625,7 +664,7 @@ export default function EditorPage() {
             toast.error(ENTITY_IRI_IN_USE);
             return;
           }
-          setSourceSnapshot(response.content + snippet, response.revision);
+          addToSource(response.content, response.revision);
         } catch {
           toast.error("Failed to load source before adding entity");
           return;
@@ -640,7 +679,7 @@ export default function EditorPage() {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
       }
     },
-    [canSuggest, trustGate.locked, ontologyPrefix, ontologyNamespace, addOptimisticNode, sourceContent, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
+    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, isSuggestionMode, resumeAcceptanceLockedReason, suggestionSession, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft, setSourceIriIndex],
   );
 
   const generatedEntityAccessToken = session?.accessToken;
@@ -763,6 +802,32 @@ export default function EditorPage() {
     return { content: response.content, revision: response.revision };
   }, [activeBranch, project?.git_ontology_path, projectId, session?.accessToken, setSourceSnapshot, sourceContent, sourceRevision]);
 
+  const saveEntitySource = useCallback(async (
+    content: string,
+    commitMessage: string,
+    snapshot: { content: string; revision: string },
+  ) => {
+    await saveDirectSource(content, commitMessage, snapshot.revision);
+    // This save also committed any entities added since the last one. A draft
+    // that holds nothing else is no longer unsaved.
+    setSourceDrafts((current) => {
+      if (current.get(sourceDraftScope)?.content !== snapshot.content) return current;
+      const next = new Map(current);
+      next.delete(sourceDraftScope);
+      return next;
+    });
+  }, [saveDirectSource, sourceDraftScope]);
+
+  // Undoing a draft in Source also takes back the entities it added.
+  const handleSourceDraftChange = useCallback((draft: SourceDraft | undefined) => {
+    if (!draft && sourceDraft && sourceDraft.baseRevision === sourceRevision && sourceDraft.baseContent !== sourceContent) {
+      setSourceContent(sourceDraft.baseContent);
+      setSourceIriIndex(new Map());
+      loadRootClasses();
+    }
+    setSourceDraft(draft);
+  }, [sourceDraft, sourceRevision, sourceContent, setSourceContent, setSourceIriIndex, loadRootClasses, setSourceDraft]);
+
   const refreshAfterDirectEntitySave = useCallback(() => {
     setDetailRefreshKey((key) => key + 1);
     setSourceIriIndex(new Map());
@@ -843,11 +908,7 @@ export default function EditorPage() {
         );
       }
 
-      await saveDirectSource(
-        modifiedSource,
-        `Delete class ${deleteTargetLabel}`,
-        snapshot.revision,
-      );
+      await saveEntitySource(modifiedSource, `Delete class ${deleteTargetLabel}`, snapshot);
       toast.success(`Deleted "${deleteTargetLabel}"`);
       // Reload tree to ensure consistency
       loadRootClasses();
@@ -862,7 +923,7 @@ export default function EditorPage() {
       // Reload tree to restore state
       loadRootClasses();
     }
-  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update class (form-based editing)
   // Routes through source save: modifies the Turtle text and commits via PUT /source
@@ -884,13 +945,13 @@ export default function EditorPage() {
     const label = data.labels[0]?.value || getLocalName(classIri);
     const commitMessage = `Update class ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
 
     // Update the tree node label in-place (preserves expansion state)
     updateNodeLabel(classIri, label);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, updateNodeLabel, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, updateNodeLabel, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update property (form-based editing)
   const handleUpdateProperty = useCallback(async (propertyIri: string, data: TurtlePropertyUpdateData) => {
@@ -908,10 +969,10 @@ export default function EditorPage() {
     const label = data.labels[0]?.value || getLocalName(propertyIri);
     const commitMessage = `Update property ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update individual (form-based editing)
   const handleUpdateIndividual = useCallback(async (individualIri: string, data: TurtleIndividualUpdateData) => {
@@ -929,10 +990,10 @@ export default function EditorPage() {
     const label = data.labels[0]?.value || getLocalName(individualIri);
     const commitMessage = `Update individual ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle suggestion-mode class update
   // Instead of directly committing, sends modified source to the suggestion branch
@@ -1821,7 +1882,7 @@ export default function EditorPage() {
                   sourceEditorRef={sourceEditorRef}
                   sourceRevision={sourceRevision}
                   sourceDraft={sourceDraft}
-                  onSourceDraftChange={setSourceDraft}
+                  onSourceDraftChange={handleSourceDraftChange}
                   onSaveSource={handleSaveSource}
                   onAddEntity={handleAddEntity}
                   onDeleteClass={handleDeleteClass}
