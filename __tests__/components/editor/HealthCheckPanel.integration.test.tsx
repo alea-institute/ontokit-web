@@ -219,6 +219,27 @@ describe("health panel real API and socket integration", () => {
     expect(screen.getByRole("alert").textContent).toBe("A check started elsewhere did not report back. Run a new one to see the current state.");
   });
 
+  it.each([
+    { tab: "Consistency", kind: "consistency", idle: "Run Check", job: "/quality/jobs/job-1", result: { issues: [] }, clear: "No consistency issues" },
+    { tab: "Duplicates", kind: "duplicates", idle: "Find Duplicates", job: "/quality/duplicates/jobs/job-1", result: { clusters: [] }, clear: "No duplicates detected" },
+  ])("does not disown this panel's $kind check after polling has shown its result", async ({ tab, kind, idle, job, result, clear }) => {
+    route = url => url.pathname.endsWith(job) ? response(result) : undefined;
+    render(<HealthCheckPanel {...props} />);
+    const ws = await socket("quality");
+    act(() => ws.open());
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    const run = await screen.findByRole("button", { name: idle });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(run); });
+    // The start is announced to everyone; the end message is the one that gets lost.
+    act(() => ws.send({ type: `${kind}_started`, project_id: props.projectId, branch: "review" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText(clear)).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(clear)).toBeTruthy();
+  });
+
   it.each(["error", "close"] as const)("polls authenticated consistency results after the quality socket %s", async (event) => {
     let polls = 0;
     route = url => {
