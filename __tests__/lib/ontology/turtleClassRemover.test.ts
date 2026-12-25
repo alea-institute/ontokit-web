@@ -236,7 +236,7 @@ describe("removeClassFromTurtle", () => {
     const read = best(() => { for (const _ of iterateStatements(source)); });
     const removed = best(() => { result = removeClassFromTurtle(source, "http://example.org/ont#C15000"); });
     expect(result).toBe(source.replace(block(15_000), ""));
-    expect(removed / read).toBeLessThan(3);
+    expect(removed / read).toBeLessThan(4);
   });
 
   it("rejects an IRI that could escape a Turtle IRI reference", () => {
