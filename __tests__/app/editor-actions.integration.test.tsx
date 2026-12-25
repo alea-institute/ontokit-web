@@ -2245,3 +2245,31 @@ it("retains anonymous proposal source and retry/discard controls after submissio
   expect(suggestionBodies[0].content).toBe(sourceBeforeSubmit);
   expect(savedBodies).toEqual([]);
 });
+
+it.each([
+  ["repeats an entity's IRI", "https://vocabulary.test/custom#Altar", "An entity with this IRI already exists. Change the label or the IRI."],
+  ["repeats an IRI declared later on a line", "https://vocabulary.test/custom#Font", "An entity with this IRI already exists. Change the label or the IRI."],
+  ["holds a space", "https://vocabulary.test/custom#High Altar", "This IRI is not valid. Enter a full address with no spaces, such as https://example.org/Name."],
+  ["is not absolute", "HighAltar", "This IRI is not valid. Enter a full address with no spaces, such as https://example.org/Name."],
+])("refuses a new entity whose IRI %s, and leaves the source alone", async (_case, iri, reason) => {
+  sourceContent = `@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix custom: <https://vocabulary.test/custom#> .
+custom:Altar a owl:Class . custom:Font a owl:Class .
+`;
+  const original = sourceContent;
+  mount(); await screen.findByText("Person");
+  await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });
+  fireEvent.keyDown(document, { key: "n", ctrlKey: true });
+  const dialog = await screen.findByRole("dialog", { name: "Add Entity" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+  await waitFor(() => expect((within(dialog).getByLabelText("IRI") as HTMLInputElement).value).toMatch(/^https:\/\/vocabulary/));
+  fireEvent.change(within(dialog).getByLabelText("Label"), { target: { value: "High altar" } });
+  fireEvent.change(within(dialog).getByLabelText("IRI"), { target: { value: iri } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(reason);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  const source = await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(source.value).toBe(original));
+});

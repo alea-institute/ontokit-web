@@ -32,6 +32,11 @@ interface AddEntityDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: (entity: NewEntityInfo) => void;
+  /**
+   * Why no new entity can take this IRI, or null. A reason keeps the dialog
+   * open: a second block under a used IRI would merge the two entities.
+   */
+  checkIri?: (iri: string) => string | null;
   iriPattern: IriSuffixPattern;
   nextNumeric?: number;
   /** `nextNumeric` written as the ontology writes its names, such as `GO_0000043`. */
@@ -65,6 +70,7 @@ export function AddEntityDialog({
   open,
   onOpenChange,
   onConfirm,
+  checkIri,
   iriPattern,
   nextNumeric,
   nextNumericName = String(nextNumeric ?? 1),
@@ -78,6 +84,9 @@ export function AddEntityDialog({
   const [entityType, setEntityType] = useState<EntityType>("class");
   const [iri, setIri] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  // A refusal is about one IRI, so it shows only while that IRI stands.
+  const [refusal, setRefusal] = useState<{ iri: string; reason: string } | null>(null);
+  const iriError = refusal?.iri === iri.trim() ? refusal.reason : null;
   const inputRef = useRef<HTMLInputElement>(null);
   const iriManuallyEdited = useRef(false);
   // Subclass creation locks the type to Class, including when the parent
@@ -122,6 +131,7 @@ export function AddEntityDialog({
       setLabel("");
       setEntityType("class");
       setShowAdvanced(false);
+      setRefusal(null);
       iriManuallyEdited.current = false;
       // Fresh UUID local name for this dialog session
       uuidLocalNameRef.current = uuidToBase62();
@@ -145,6 +155,12 @@ export function AddEntityDialog({
     const trimmedLabel = label.trim();
     const trimmedIri = iri.trim();
     if (!trimmedLabel || !trimmedIri) return;
+    const problem = checkIri?.(trimmedIri) ?? null;
+    if (problem) {
+      setRefusal({ iri: trimmedIri, reason: problem });
+      setShowAdvanced(true);
+      return;
+    }
 
     onConfirm({
       iri: trimmedIri,
@@ -281,8 +297,15 @@ export function AddEntityDialog({
                       setIri(e.target.value);
                     }}
                     disabled={mintingLocked}
+                    aria-invalid={iriError !== null}
+                    aria-describedby={iriError ? "entity-iri-error" : undefined}
                     className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs placeholder:text-slate-400 focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:placeholder:text-slate-500"
                   />
+                  {iriError && (
+                    <p id="entity-iri-error" role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {iriError}
+                    </p>
+                  )}
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {iriPattern === "uuid" && "Auto-generated UUID-based IRI"}
                     {iriPattern === "numeric" && `Sequential numeric IRI (next: ${nextNumericName})`}
