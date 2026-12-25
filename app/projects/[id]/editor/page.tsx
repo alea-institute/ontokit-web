@@ -17,6 +17,7 @@ import { readReviewParams, writeReviewParams } from "@/lib/review/reviewUrl";
 import { AddEntityDialog, type NewEntityInfo } from "@/components/editor/AddEntityDialog";
 import { useToast } from "@/lib/context/ToastContext";
 import { ModeSwitcher } from "@/components/editor/ModeSwitcher";
+import { ClassCount } from "@/components/editor/ClassCount";
 import { ViewerEditorSwitcher } from "@/components/editor/ViewerEditorSwitcher";
 import { readSelectionFromSearchParams } from "@/lib/utils/selectionUrl";
 import { DeveloperEditorLayout } from "@/components/editor/developer/DeveloperEditorLayout";
@@ -1543,7 +1544,7 @@ export default function EditorPage() {
               >
                 {project.name}
               </h1>
-              <span className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400">{totalClasses} classes</span>
+              <ClassCount total={totalClasses} className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400" />
               {/* Viewer / Editor switcher */}
               <ViewerEditorSwitcher projectId={projectId} />
               {/* Standard / Developer mode switcher — stays on phones so a stored Developer preference is never a dead end */}
