@@ -30,6 +30,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The server refused this reader the resource: sign in again, no access, or not found. */
+export function isAccessRefused(error: unknown): boolean {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
+
 /** Parses a Retry-After value (delta-seconds or HTTP date) into whole seconds. */
 export function parseRetryAfter(value: string | null | undefined, now = Date.now()): number | null {
   if (!value) return null;
