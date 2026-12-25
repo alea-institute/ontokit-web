@@ -49,6 +49,7 @@ export default function ProjectDashboardPage() {
   const [showJoinForm, setShowJoinForm] = useState(false);
   const [joinMessage, setJoinMessage] = useState("");
   const [isSubmittingJoin, setIsSubmittingJoin] = useState(false);
+  const [isWithdrawing, setIsWithdrawing] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [pendingJoinCount, setPendingJoinCount] = useState(0);
   const [reviewerLanguages, setReviewerLanguages] = useState<string[]>([]);
@@ -92,16 +93,18 @@ export default function ProjectDashboardPage() {
     setJoinError(null);
 
     try {
-      await joinRequestApi.create(
+      const request = await joinRequestApi.create(
         project.id,
         { message: joinMessage },
         session.accessToken
       );
-      const jrStatus = await joinRequestApi.getMine(
-        project.id,
-        session.accessToken
+      // The request is in. If the follow-up read fails, show what was sent
+      // rather than an error that invites sending it again.
+      setJoinRequestStatus(
+        await joinRequestApi
+          .getMine(project.id, session.accessToken)
+          .catch(() => ({ has_pending_request: true, request }))
       );
-      setJoinRequestStatus(jrStatus);
       setShowJoinForm(false);
       setJoinMessage("");
     } catch (err) {
@@ -122,6 +125,7 @@ export default function ProjectDashboardPage() {
       return;
 
     setJoinError(null);
+    setIsWithdrawing(true);
     try {
       await joinRequestApi.withdraw(
         project.id,
@@ -136,6 +140,8 @@ export default function ProjectDashboardPage() {
       setJoinError(
         err instanceof Error ? err.message : "Failed to withdraw request"
       );
+    } finally {
+      setIsWithdrawing(false);
     }
   };
 
@@ -307,6 +313,7 @@ export default function ProjectDashboardPage() {
                           variant="outline"
                           size="sm"
                           onClick={handleWithdrawJoinRequest}
+                          disabled={isWithdrawing}
                         >
                           <X className="mr-1 h-3.5 w-3.5" />
                           Withdraw
