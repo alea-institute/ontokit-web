@@ -22,7 +22,7 @@ import {
   OWL_DEPRECATED_IRI,
   RDF_TYPE_IRI,
 } from "@/lib/ontology/turtleUtils";
-import { carriedEntries, holdsIri, isPlainText, isTrue, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
+import { carriedEntries, holdsIri, isPlainText, isTrue, pruneOrphanedAxioms, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
 import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
 import { blockText, entriesOf, parseStatements } from "@/lib/ontology/turtleStatement";
 import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
@@ -251,5 +251,10 @@ export function updatePropertyInTurtle(
     !detail?.kindAssumed || data.propertyType !== detail.propertyType,
     carriedEntries(existing, heldByForm(settled, detail)),
   );
-  return patchStatements(source, parsed, newBlock, declarations);
+  return pruneOrphanedAxioms(
+    patchStatements(source, parsed, newBlock, declarations),
+    propertyIri,
+    { existing, newBlock },
+    declarations,
+  );
 }
