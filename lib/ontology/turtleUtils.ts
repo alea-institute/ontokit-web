@@ -306,10 +306,14 @@ export function toTurtle(iri: string, rev: Map<string, string>): string {
 }
 
 // Turtle PN_CHARS_BASE / PN_CHARS, used for existing unescaped local names.
-// Escaped spellings are not synthesized from an IRI here.
 export const PN_CHARS_BASE = "A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}";
 export const PN_CHARS = `${PN_CHARS_BASE}_0-9\\-\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
-const UNESCAPED_LOCAL_NAME = new RegExp(`^[${PN_CHARS_BASE}_:0-9](?:[${PN_CHARS}.:]*[${PN_CHARS}:])?$`, "u");
+const PERCENT = "%[0-9A-Fa-f]{2}";
+const UNESCAPED_LOCAL_NAME = new RegExp(`^(?:[${PN_CHARS_BASE}_:0-9]|${PERCENT})(?:(?:[${PN_CHARS}.:]|${PERCENT})*(?:[${PN_CHARS}:]|${PERCENT}))?$`, "u");
+const ESCAPABLE_LOCAL_NAME = new RegExp(`^(?:[${PN_CHARS}.:~!$&'()*+,;=/?#@]|${PERCENT})+$`, "u");
+
+/** An absolute IRI of any scheme, such as `mailto:` or `doi:`, which `@base` leaves alone. */
+export const ABSOLUTE_IRI = /^[a-z][a-z0-9+.-]*:/i;
 
 /**
  * Get all possible Turtle representations of an IRI.
@@ -330,8 +334,12 @@ export function iriTurtleForms(
   for (const [alias, ns] of Object.entries(prefixes)) {
     if (iri.startsWith(ns)) {
       const local = iri.slice(ns.length);
-      if (local && UNESCAPED_LOCAL_NAME.test(local)) {
-        forms.push(alias === "" ? `:${local}` : `${alias}:${local}`);
+      if (UNESCAPED_LOCAL_NAME.test(local)) {
+        forms.push(`${alias}:${local}`);
+      } else if (ESCAPABLE_LOCAL_NAME.test(local)) {
+        // Only what Turtle requires, as serializers write it: `ex:Act_\(1998\)`.
+        const escaped = local.replace(/[~!$&'()*+,;=/?#@]/g, "\\$&").replace(/^[-.]|\.$/g, "\\$&");
+        forms.push(`${alias}:${escaped}`);
       }
     }
   }
@@ -482,7 +490,8 @@ export function scanStatementEnd(source: string, from: number): number {
       continue;
     }
 
-    if (c === "[" || c === "(") depth++;
+    if (c === "\\") k++; // punctuation in a local name, such as `ex:O\'Hara`
+    else if (c === "[" || c === "(") depth++;
     else if (c === "]" || c === ")") depth--;
     else if (c === "." && depth === 0) {
       const next = source[k + 1];
@@ -632,7 +641,8 @@ export function splitObjectList(objects: string): string[] {
       quote = c;
       continue;
     }
-    if (c === "[" || c === "(") depth++;
+    if (c === "\\") k++;
+    else if (c === "[" || c === "(") depth++;
     else if (c === "]" || c === ")") depth--;
     else if (c === "," && depth === 0) {
       const item = objects.slice(start, k).trim();
@@ -709,4 +719,26 @@ export function isIriValue(value: string): boolean {
     value.startsWith("https://") ||
     value.startsWith("urn:")
   );
+}
+
+/** Lexical forms Turtle reads back as the same typed literal when written bare. */
+const BARE_LITERALS: Record<string, RegExp> = {
+  "http://www.w3.org/2001/XMLSchema#boolean": /^(?:true|false)$/,
+  "http://www.w3.org/2001/XMLSchema#integer": /^[+-]?[0-9]+$/,
+  "http://www.w3.org/2001/XMLSchema#decimal": /^[+-]?[0-9]*\.[0-9]+$/,
+};
+
+/**
+ * The Turtle object for an annotation value held by a form: a tagged literal,
+ * a typed literal, an IRI for an untagged value that looks like one, or a
+ * plain literal. A literal has a language or a datatype, never both.
+ */
+export function annotationObject(
+  { value, lang, datatype }: { value: string; lang: string; datatype?: string },
+  rev: Map<string, string>,
+): string {
+  if (!lang && datatype && BARE_LITERALS[datatype]?.test(value)) return value;
+  if (!lang && datatype) return `"${esc(value)}"^^${toTurtle(datatype, rev)}`;
+  if (!lang && isIriValue(value)) return toTurtle(value, rev);
+  return literal(value, lang);
 }

@@ -4,7 +4,7 @@
  */
 
 import { parseBlockTriples, type ParsedTriple } from "@/lib/ontology/turtleBlockParser";
-import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
+import type { LocalizedString, AnnotationUpdate, AnnotationValue } from "@/lib/api/client";
 import {
   LABEL_IRI,
   COMMENT_IRI,
@@ -44,6 +44,7 @@ const OWL_DEPRECATED = "http://www.w3.org/2002/07/owl#deprecated";
 // OWL individual predicates
 const OWL_NAMED_INDIVIDUAL = "http://www.w3.org/2002/07/owl#NamedIndividual";
 const OWL_SAME_AS = "http://www.w3.org/2002/07/owl#sameAs";
+const XSD_BOOLEAN = "http://www.w3.org/2001/XMLSchema#boolean";
 const OWL_DIFFERENT_FROM = "http://www.w3.org/2002/07/owl#differentFrom";
 
 export const PROPERTY_CHARACTERISTIC_TYPES = [
@@ -160,12 +161,12 @@ function isDeprecated(triples: ParsedTriple[]): boolean {
 /**
  * Group remaining annotation triples into AnnotationUpdate[].
  *
- * The form models an annotation value as a string with a language tag, and
- * writes an untagged value that looks like an IRI back as an IRI. An IRI
- * object therefore becomes an untagged value, and a predicate with any value
- * the form would write back differently (a typed literal, a boolean, or a
- * plain literal that looks like an IRI) is left out, so a save carries its
- * triples verbatim instead of rewriting them.
+ * The form models an annotation value as a string with a language tag or a
+ * datatype, and writes an untagged, untyped value that looks like an IRI back
+ * as an IRI. An IRI object therefore becomes a bare value, and a predicate
+ * with any value the form would write back differently or drop (a plain
+ * literal that looks like an IRI, an IRI of another scheme, a blank literal)
+ * is left out, so a save carries its triples verbatim instead of rewriting them.
  *
  * `iriObjects: "assertions"` is for individuals, whose IRI objects are
  * object property assertions and are written from those instead.
@@ -175,17 +176,21 @@ function groupAnnotations(
   excludeIris: Set<string>,
   iriObjects: "values" | "assertions" = "values",
 ): { annotations: AnnotationUpdate[]; locked: string[] } {
-  const groups = new Map<string, { value: string; lang: string }[]>();
+  const groups = new Map<string, AnnotationValue[]>();
   const unrepresentable = new Set<string>();
 
   for (const t of triples) {
     if (excludeIris.has(t.predicate)) continue;
     const obj = t.object;
-    let value: { value: string; lang: string } | null = null;
+    let value: AnnotationValue | null = null;
     if (obj.type === "iri") {
       if (iriObjects === "assertions") continue;
       value = isIriValue(obj.value) ? { value: obj.value, lang: "" } : null;
-    } else if (obj.type === "literal" && !obj.datatype && (obj.lang || !isIriValue(obj.value))) {
+    } else if (obj.type === "boolean") {
+      value = { value: String(obj.value), lang: "", datatype: XSD_BOOLEAN };
+    } else if (obj.value.trim() && obj.datatype) {
+      value = { value: obj.value, lang: "", datatype: obj.datatype };
+    } else if (obj.value.trim() && (obj.lang || !isIriValue(obj.value))) {
       value = { value: obj.value, lang: obj.lang || "" };
     }
     if (!value) {
@@ -292,7 +297,7 @@ export function extractIndividualDetail(
     dataPropertyAssertions.push(t.object.type === "boolean" ? {
       propertyIri: t.predicate,
       value: String(t.object.value),
-      datatype: "http://www.w3.org/2001/XMLSchema#boolean",
+      datatype: XSD_BOOLEAN,
     } : {
       propertyIri: t.predicate,
       value: t.object.value,

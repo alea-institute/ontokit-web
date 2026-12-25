@@ -1044,9 +1044,11 @@ export default function EditorPage() {
     if (!saved) {
       // A concurrent save was in flight (or the save failed — errors already
       // toast via onError). Do NOT report success or update local state for a
-      // change that never reached the session branch.
-      toast.error("Change not saved", "A previous save was still in progress or the save failed — please retry.");
-      return;
+      // change that never reached the session branch. Throwing keeps the
+      // author's draft: returning would tell the form it was saved.
+      const reason = "A previous save was still in progress or the save failed — please retry.";
+      toast.error("Change not saved", reason);
+      throw new Error(reason);
     }
 
     setSourceContent(modifiedSource);

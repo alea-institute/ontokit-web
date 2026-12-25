@@ -9,7 +9,7 @@ function isHttpUrl(url: string): boolean {
   }
 }
 
-import { useState, useEffect, useMemo, useRef, type SyntheticEvent } from "react";
+import { useCallback, useState, useEffect, useMemo, useRef, type SyntheticEvent } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,6 +19,7 @@ import { GithubIcon as Github } from "@/components/icons/github";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { ProjectForm } from "@/components/projects/project-form";
+import { GitHubSyncStatus } from "@/components/projects/GitHubSyncStatus";
 import { MemberList } from "@/components/projects/member-list";
 import { MemberTrustControl } from "@/components/projects/MemberTrustControl";
 import { TrustLadderSection } from "@/components/projects/TrustLadderSection";
@@ -26,7 +27,7 @@ import { AuditLogSection } from "@/components/projects/AuditLogSection";
 import { UserSearchInput } from "@/components/projects/user-search-input";
 import { Loaded, LoadFailure } from "@/components/projects/LoadFailure";
 import { LabelPreferences } from "@/components/projects/label-preferences";
-import { ApiError, projectOntologyApi, type IndexStatusResponse, type IndexStatus } from "@/lib/api/client";
+import { ApiError, getApiErrorMessage, projectOntologyApi, type IndexStatusResponse, type IndexStatus } from "@/lib/api/client";
 import { IndexWebSocketManager, type IndexWebSocketMessage } from "@/lib/api/indexStatus";
 import {
   projectApi,
@@ -52,6 +53,7 @@ import {
 } from "@/lib/api/userSettings";
 import {
   normalizationApi,
+  type JobStatusResponse,
   type NormalizationStatusResponse,
   type NormalizationRunResponse,
 } from "@/lib/api/normalization";
@@ -100,6 +102,21 @@ const NormalizationDiffViewer = dynamic(
     ),
   }
 );
+
+/** At one poll every 2 seconds, about 30 seconds without an answer. */
+const MAX_MISSED_NORMALIZATION_POLLS = 15;
+const NORMALIZATION_LOST_CONTACT = "Lost contact with the normalization job";
+
+/**
+ * Why a normalization job failed, or null if it has not. A failed run may end as
+ * `failed`, or as `complete` with the failure recorded in its result.
+ */
+function normalizationJobFailure({ status, error, result }: JobStatusResponse): string | null {
+  const recorded = typeof result?.error === "string" && result.error ? result.error : null;
+  const failed = status === "failed" || status === "not_found"
+    || (status === "complete" && (result?.status === "failed" || !!recorded));
+  return failed ? error || recorded || "Normalization job failed" : null;
+}
 
 export default function ProjectSettingsPage() {
   const { data: session, status } = useSession();
@@ -181,6 +198,7 @@ export default function ProjectSettingsPage() {
   // Background job state
   const [normalizationJobId, setNormalizationJobId] = useState<string | null>(null);
   const [normalizationJobStatus, setNormalizationJobStatus] = useState<string | null>(null);
+  const [normalizationFailure, setNormalizationFailure] = useState<{ title: string; reason: string } | null>(null);
   const normalizationPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Ontology index status via React Query
@@ -760,6 +778,8 @@ export default function ProjectSettingsPage() {
     try {
       const status = await normalizationApi.getStatus(project.id, session.accessToken);
       setNormalizationStatus(status);
+      // The notice sent the reader here; a failed job's reason stays until the next run.
+      setNormalizationFailure((failure) => failure?.title === NORMALIZATION_LOST_CONTACT ? null : failure);
       queryClient.invalidateQueries({ queryKey: normalizationQueryKeys.status(projectId, session.accessToken) });
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to check normalization status");
@@ -773,6 +793,7 @@ export default function ProjectSettingsPage() {
 
     setIsRunningNormalization(true);
     setLocalError(null);
+    setNormalizationFailure(null);
 
     try {
       if (dryRun) {
@@ -822,44 +843,57 @@ export default function ProjectSettingsPage() {
         setNormalizationJobStatus("queued");
         setSuccessMessage("Normalization job queued - processing in background...");
 
+        const finish = () => {
+          clearInterval(normalizationPollRef.current!);
+          normalizationPollRef.current = null;
+          setNormalizationJobId(null);
+          setNormalizationJobStatus(null);
+          setIsRunningNormalization(false);
+          // The "queued" message is out of date however the job ended.
+          setSuccessMessage(null);
+        };
+
         // Poll for completion (ref-based so useEffect cleanup can cancel, token from ref to avoid stale closure)
-        normalizationPollRef.current = setInterval(async () => {
+        let missedPolls = 0;
+        const poll = setInterval(async () => {
+          const token = accessTokenRef.current;
+          let jobStatus: JobStatusResponse;
           try {
-            const token = accessTokenRef.current;
-            const jobStatus = await normalizationApi.getJobStatus(
-              project.id,
-              queueResult.job_id,
-              token
-            );
-
-            setNormalizationJobStatus(jobStatus.status);
-
-            if (jobStatus.status === "complete") {
-              clearInterval(normalizationPollRef.current!);
-              normalizationPollRef.current = null;
-              setNormalizationJobId(null);
-              setNormalizationJobStatus(null);
-              setIsRunningNormalization(false);
-
-              // Refresh status
-              const newStatus = await normalizationApi.getStatus(project.id, token);
-              setNormalizationStatus(newStatus);
-              queryClient.invalidateQueries({ queryKey: normalizationQueryKeys.status(projectId, token) });
-              setSuccessMessage("Normalization completed successfully");
-              setTimeout(() => setSuccessMessage(null), 3000);
-            } else if (jobStatus.status === "failed" || jobStatus.status === "not_found") {
-              clearInterval(normalizationPollRef.current!);
-              normalizationPollRef.current = null;
-              setNormalizationJobId(null);
-              setNormalizationJobStatus(null);
-              setIsRunningNormalization(false);
-              setLocalError(jobStatus.error || "Normalization job failed");
-            }
+            jobStatus = await normalizationApi.getJobStatus(project.id, queueResult.job_id, token);
           } catch (pollErr) {
-            // Continue polling on error
             console.error("Error polling job status:", pollErr);
+            missedPolls += 1;
+            if (missedPolls >= MAX_MISSED_NORMALIZATION_POLLS && normalizationPollRef.current === poll) {
+              finish();
+              setNormalizationFailure({
+                title: NORMALIZATION_LOST_CONTACT,
+                reason: "It may still finish. Use Check Status to see.",
+              });
+            }
+            return;
+          }
+          // A slow answer can arrive after a later one has already ended the job.
+          if (normalizationPollRef.current !== poll) return;
+          missedPolls = 0;
+          setNormalizationJobStatus(jobStatus.status);
+
+          const failure = normalizationJobFailure(jobStatus);
+          if (failure) {
+            finish();
+            setNormalizationFailure({ title: "Normalization failed", reason: failure });
+          } else if (jobStatus.status === "complete") {
+            finish();
+            setSuccessMessage("Normalization completed successfully");
+            setTimeout(() => setSuccessMessage(null), 3000);
+            try {
+              setNormalizationStatus(await normalizationApi.getStatus(project.id, token));
+              queryClient.invalidateQueries({ queryKey: normalizationQueryKeys.status(projectId, token) });
+            } catch (statusErr) {
+              console.error("Error refreshing normalization status:", statusErr);
+            }
           }
         }, 2000); // Poll every 2 seconds
+        normalizationPollRef.current = poll;
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to run normalization");
@@ -1250,6 +1284,16 @@ export default function ProjectSettingsPage() {
                 to clean up the source file.
               </p>
 
+              {normalizationFailure && (
+                <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+                  <div className="flex items-center gap-2">
+                    <XCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                    <p className="text-sm font-medium text-red-700 dark:text-red-300">{normalizationFailure.title}</p>
+                  </div>
+                  <p className="mt-1 break-words text-xs text-red-600 dark:text-red-400">{normalizationFailure.reason}</p>
+                </div>
+              )}
+
               {/* Status indicator */}
               {normalizationStatus && (
                 <div className="mb-4">
@@ -1270,6 +1314,10 @@ export default function ProjectSettingsPage() {
                       <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
                         The ontology source file can be optimized for better formatting and smaller diffs.
                       </p>
+                    </div>
+                  ) : normalizationStatus.needs_normalization === null ? (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-700/50">
+                      <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Not checked yet</p>
                     </div>
                   ) : (
                     <div className="rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-800 dark:bg-green-900/20">
@@ -1395,14 +1443,14 @@ export default function ProjectSettingsPage() {
                       ) : (
                         <>
                           <Play className="mr-2 h-4 w-4" />
-                          {normalizationStatus?.needs_normalization
-                            ? "Run Normalization"
-                            : "Re-normalize"}
+                          {normalizationStatus?.needs_normalization === false
+                            ? "Re-normalize"
+                            : "Run Normalization"}
                         </>
                       )}
                     </Button>
                   </div>
-                  {!normalizationStatus?.needs_normalization && !normalizationJobId && (
+                  {normalizationStatus?.needs_normalization === false && !normalizationJobId && (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       Re-normalizing will apply canonical blank node identifiers for more stable diffs.
                     </p>
@@ -1669,7 +1717,7 @@ export default function ProjectSettingsPage() {
                   Add a new member
                 </h3>
                 {addMemberError && (
-                  <div className="mb-3 rounded-sm bg-red-50 p-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">
+                  <div role="alert" className="mb-3 rounded-sm bg-red-50 p-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">
                     {addMemberError}
                   </div>
                 )}
@@ -1694,6 +1742,7 @@ export default function ProjectSettingsPage() {
                         "dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
                       )}
                       disabled={isAddingMember}
+                      aria-label="Role"
                     >
                       {isOwner && <option value="admin">Admin</option>}
                       <option value="editor">Editor</option>
@@ -1871,6 +1920,7 @@ export default function ProjectSettingsPage() {
                           size="sm"
                           onClick={handleRemoveGitHub}
                           className="text-red-600 hover:text-red-700"
+                          aria-label={`Disconnect ${githubIntegration.repo_owner}/${githubIntegration.repo_name}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -1904,59 +1954,12 @@ export default function ProjectSettingsPage() {
                     </div>
                   )}
 
-                  {/* Sync status indicators */}
-                  {githubIntegration.sync_status === "idle" && (
-                    <div className="flex items-center gap-2 rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-900/50 dark:bg-green-900/20">
-                      <div className="h-2 w-2 rounded-full bg-green-500" />
-                      <p className="text-sm text-green-700 dark:text-green-300">
-                        In sync
-                        {githubIntegration.ontology_file_path && (
-                          <span className="ml-1 text-green-600 dark:text-green-400">
-                            &mdash; {githubIntegration.ontology_file_path}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  )}
-                  {githubIntegration.sync_status === "syncing" && (
-                    <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-900/20">
-                      <RefreshCw className="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
-                      <p className="text-sm text-blue-700 dark:text-blue-300">Syncing...</p>
-                    </div>
-                  )}
-                  {githubIntegration.sync_status === "conflict" && (
-                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-900/50 dark:bg-red-900/20">
-                      <div className="flex items-center gap-2">
-                        <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400" />
-                        <p className="text-sm font-medium text-red-700 dark:text-red-300">
-                          Merge conflict detected
-                        </p>
-                      </div>
-                      {githubIntegration.sync_error && (
-                        <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                          {githubIntegration.sync_error}
-                        </p>
-                      )}
-                      <p className="mt-2 text-xs text-red-500 dark:text-red-400">
-                        Sync is paused. Resolve the conflict by force-pushing from OntoKit or resetting to the remote version.
-                      </p>
-                    </div>
-                  )}
-                  {githubIntegration.sync_status === "error" && (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/50 dark:bg-amber-900/20">
-                      <div className="flex items-center gap-2">
-                        <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                        <p className="text-sm font-medium text-amber-700 dark:text-amber-300">
-                          Sync error
-                        </p>
-                      </div>
-                      {githubIntegration.sync_error && (
-                        <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-                          {githubIntegration.sync_error}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                  <GitHubSyncStatus
+                    projectId={projectId}
+                    integration={githubIntegration}
+                    accessToken={session?.accessToken}
+                    onIntegrationUpdate={setGithubIntegration}
+                  />
                 </div>
               ) : showGitHubSetup ? (
                 <div className="space-y-4">
@@ -3247,6 +3250,10 @@ const MODEL_DEFAULTS: Record<EmbeddingProvider, string> = {
   voyage: "voyage-3-lite",
 };
 
+// About 30 seconds of unanswered status checks.
+const MAX_MISSED_EMBEDDING_POLLS = 15;
+const EMBEDDING_LOST_CONTACT = "Lost contact with the embedding job. It may still finish. Reload this page to see.";
+
 function EmbeddingSettingsSection({
   projectId,
   accessToken,
@@ -3260,12 +3267,43 @@ function EmbeddingSettingsSection({
   const [isSaving, setIsSaving] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // The form is filled once; later loads must not replace what someone is typing.
+  const formFilledRef = useRef(false);
   const [success, setSuccess] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const accessTokenRef = useRef(accessToken);
   useEffect(() => {
     accessTokenRef.current = accessToken;
   }, [accessToken]);
+
+  const startPolling = useCallback(() => {
+    if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    let missedPolls = 0;
+    const poll = setInterval(async () => {
+      const stop = () => {
+        clearInterval(poll);
+        pollTimerRef.current = null;
+        setIsGenerating(false);
+      };
+      try {
+        const updated = await embeddingsApi.getStatus(projectId, accessTokenRef.current!);
+        if (pollTimerRef.current !== poll) return;
+        missedPolls = 0;
+        setStatus(updated);
+        if (!updated.job_in_progress) stop();
+      } catch {
+        // One missed answer is no news; a long silence must not look like progress.
+        if (pollTimerRef.current !== poll) return;
+        missedPolls += 1;
+        if (missedPolls < MAX_MISSED_EMBEDDING_POLLS) return;
+        stop();
+        setError(EMBEDDING_LOST_CONTACT);
+      }
+    }, 2000);
+    pollTimerRef.current = poll;
+  }, [projectId]);
 
   // Clean up polling on unmount
   useEffect(() => {
@@ -3284,7 +3322,6 @@ function EmbeddingSettingsSection({
   useEffect(() => {
     if (!accessToken) return;
     const load = async () => {
-      setIsLoading(true);
       try {
         const [cfg, st] = await Promise.all([
           embeddingsApi.getConfig(projectId, accessToken).catch((err) => {
@@ -3298,40 +3335,30 @@ function EmbeddingSettingsSection({
         ]);
         if (cfg) {
           setConfig(cfg);
-          setProvider(cfg.provider);
-          setAutoEmbed(cfg.auto_embed_on_save);
+          if (!formFilledRef.current) {
+            setProvider(cfg.provider);
+            setAutoEmbed(cfg.auto_embed_on_save);
+          }
         }
+        formFilledRef.current = true;
+        setLoadError(null);
         if (st) {
           setStatus(st);
+          setError((current) => current === EMBEDDING_LOST_CONTACT ? null : current);
           // Resume polling if a job is already in progress
           if (st.job_in_progress) {
             setIsGenerating(true);
-            if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-            pollTimerRef.current = setInterval(async () => {
-              try {
-                const updated = await embeddingsApi.getStatus(projectId, accessTokenRef.current!);
-                setStatus(updated);
-                if (!updated.job_in_progress) {
-                  if (pollTimerRef.current) {
-                    clearInterval(pollTimerRef.current);
-                    pollTimerRef.current = null;
-                  }
-                  setIsGenerating(false);
-                }
-              } catch {
-                // Ignore polling errors
-              }
-            }, 2000);
+            startPolling();
           }
         }
-      } catch {
-        // Config may not exist yet
+      } catch (err) {
+        if (!formFilledRef.current) setLoadError(getApiErrorMessage(err, ""));
       } finally {
         setIsLoading(false);
       }
     };
     load();
-  }, [projectId, accessToken]);
+  }, [projectId, accessToken, loadAttempt, startPolling]);
 
   const handleSave = async () => {
     if (!accessToken) return;
@@ -3358,6 +3385,8 @@ function EmbeddingSettingsSection({
       }
       const updated = await embeddingsApi.updateConfig(projectId, update, accessToken);
       setConfig(updated);
+      formFilledRef.current = true;
+      setLoadError(null);
       setApiKey("");
       setSuccess("Embedding configuration saved");
       setTimeout(() => setSuccess(null), 3000);
@@ -3380,22 +3409,7 @@ function EmbeddingSettingsSection({
       const st = await embeddingsApi.getStatus(projectId, accessToken).catch(() => null);
       if (st) setStatus(st);
       // Start polling for progress updates
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-      pollTimerRef.current = setInterval(async () => {
-        try {
-          const updated = await embeddingsApi.getStatus(projectId, accessTokenRef.current!);
-          setStatus(updated);
-          if (!updated.job_in_progress) {
-            if (pollTimerRef.current) {
-              clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-            }
-            setIsGenerating(false);
-          }
-        } catch {
-          // Ignore polling errors
-        }
-      }, 2000);
+      startPolling();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start generation");
       setIsGenerating(false);
@@ -3425,6 +3439,17 @@ function EmbeddingSettingsSection({
         </div>
       ) : (
         <div className="space-y-4">
+          {loadError !== null && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+              <p role="alert">
+                {`Could not load the embedding settings, so the choices below may not match what is saved. ${loadError}`.trim()}
+              </p>
+              <Button variant="outline" size="sm" className="mt-2" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+                Try again
+              </Button>
+            </div>
+          )}
+
           {/* Provider selector */}
           <div>
             <label className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -3434,6 +3459,8 @@ function EmbeddingSettingsSection({
               {PROVIDER_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
+                  type="button"
+                  aria-pressed={provider === opt.value}
                   onClick={() => setProvider(opt.value)}
                   className={cn(
                     "rounded-lg border p-3 text-left transition-all",
@@ -3529,7 +3556,7 @@ function EmbeddingSettingsSection({
           )}
 
           {error && (
-            <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
           )}
           {success && (
             <p className="text-sm text-green-600 dark:text-green-400">{success}</p>
