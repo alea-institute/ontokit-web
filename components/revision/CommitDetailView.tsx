@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   revisionsApi,
   type RevisionCommit,
   type RevisionDiffResponse,
 } from "@/lib/api/revisions";
+import { isAccessRefused } from "@/lib/api/client";
 import { PatchLines } from "@/components/revision/PatchLines";
 import { cn } from "@/lib/utils";
 import {
@@ -51,6 +52,10 @@ export function CommitDetailView({
   const [copiedHash, setCopiedHash] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState<Set<string>>(new Set());
 
+  // The commit whose diff is on screen. A refreshed token asks for the same diff
+  // again, so that load runs behind it and replaces it only with an answer.
+  const shownRef = useRef<string | null>(null);
+
   const loadDiff = useCallback(async () => {
     if (!commit.parent_hashes.length) {
       // Initial commit - no parent to diff against
@@ -58,8 +63,13 @@ export function CommitDetailView({
       return;
     }
 
-    setIsLoadingDiff(true);
-    setDiffError(null);
+    const asked = JSON.stringify([projectId, commit.hash, !!accessToken]);
+    const isBehind = shownRef.current === asked;
+    if (!isBehind) {
+      shownRef.current = null;
+      setIsLoadingDiff(true);
+      setDiffError(null);
+    }
 
     try {
       // Diff from first parent to this commit
@@ -69,10 +79,13 @@ export function CommitDetailView({
         commit.hash,
         accessToken
       );
+      shownRef.current = asked;
       setDiff(response);
       // Expand all files by default
-      setExpandedFiles(new Set(response.changes.map((c) => c.path)));
+      if (!isBehind) setExpandedFiles(new Set(response.changes.map((c) => c.path)));
     } catch (err) {
+      if (isBehind && !isAccessRefused(err)) return;
+      shownRef.current = null;
       const message =
         err instanceof Error ? err.message : "Failed to load diff";
       setDiffError(message);

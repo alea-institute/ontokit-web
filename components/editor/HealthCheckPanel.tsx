@@ -2,7 +2,7 @@
 
 import { NotificationSocketManager } from "@/lib/api/notificationSocket";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import {
   XCircle,
   AlertTriangle,
@@ -47,7 +47,8 @@ interface HealthCheckPanelProps {
   canRunLint?: boolean;
 }
 
-type HealthTab = "lint" | "consistency" | "duplicates";
+const HEALTH_TABS = ["lint", "consistency", "duplicates"] as const;
+type HealthTab = (typeof HEALTH_TABS)[number];
 type IssueFilter = "all" | "error" | "warning" | "info";
 
 const issueIcons = {
@@ -77,6 +78,8 @@ type ResultState = "unknown" | "never-checked" | "loaded";
 
 /** A 404 means no check has run yet, which is not a failure. */
 const neverChecked = (err: unknown) => err instanceof ApiError && err.status === 404;
+/** A stored answer with no findings and no check time is the server's blank, not a clean result. */
+const hasRun = (result: { checked_at?: string | null }, found: unknown[]) => found.length > 0 || !!result.checked_at;
 
 /** Longer than this panel polls for its own checks. */
 const UNREPORTED_CHECK_MS = 120_000;
@@ -91,6 +94,7 @@ export function HealthCheckPanel({
   onNavigateToClass,
 }: HealthCheckPanelProps) {
   const [activeTab, setActiveTab] = useState<HealthTab>("lint");
+  const tabsId = useId();
   const [summary, setSummary] = useState<LintSummary | null>(null);
   const [issues, setIssues] = useState<LintIssue[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -164,14 +168,14 @@ export function HealthCheckPanel({
     return () => { scopeRef.current = scope + 1; };
   }, [projectId, branch, accessToken, isOpen]);
 
-  const showConsistencyResult = useCallback((found: ConsistencyIssue[]) => {
+  const showConsistencyResult = useCallback((found: ConsistencyIssue[], ran = true) => {
     setConsistencyIssues(found);
-    setConsistencyResult("loaded");
+    setConsistencyResult(ran ? "loaded" : "never-checked");
     setConsistencyLoadError(null);
   }, []);
-  const showDuplicatesResult = useCallback((found: DuplicateCluster[]) => {
+  const showDuplicatesResult = useCallback((found: DuplicateCluster[], ran = true) => {
     setDuplicateClusters(found);
-    setDuplicatesResult("loaded");
+    setDuplicatesResult(ran ? "loaded" : "never-checked");
     setDuplicatesLoadError(null);
   }, []);
 
@@ -495,7 +499,7 @@ export function HealthCheckPanel({
         if (cancelled) return;
         setIsLoadingCachedConsistency(true);
         qualityApi.getConsistencyIssues(projectId, accessToken, branch)
-          .then((r) => { if (!cancelled && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues); })
+          .then((r) => { if (!cancelled && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues, hasRun(r, r.issues)); })
           .catch((err) => {
             console.error("Failed to load cached consistency issues", { projectId, err });
             if (cancelled || consistencyRequest !== consistencyRequestRef.current) return;
@@ -512,7 +516,7 @@ export function HealthCheckPanel({
         if (cancelled) return;
         setIsLoadingCachedDuplicates(true);
         qualityApi.getLatestDuplicates(projectId, accessToken, branch)
-          .then((r) => { if (!cancelled && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters); })
+          .then((r) => { if (!cancelled && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters, hasRun(r, r.clusters)); })
           .catch((err) => {
             console.error("Failed to load cached duplicates", { projectId, err });
             if (cancelled || duplicatesRequest !== duplicatesRequestRef.current) return;
@@ -618,10 +622,10 @@ export function HealthCheckPanel({
           const consistencyRequest = consistencyRequestRef.current;
           const duplicatesRequest = duplicatesRequestRef.current;
           qualityApi.getConsistencyIssues(projectId, accessToken, branch)
-            .then(r => { if (isActive && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues); })
+            .then(r => { if (isActive && consistencyRequest === consistencyRequestRef.current) showConsistencyResult(r.issues, hasRun(r, r.issues)); })
             .catch((err) => { if (isActive && consistencyRequest === consistencyRequestRef.current && !neverChecked(err)) setConsistencyLoadError("Failed to recover consistency results"); });
           qualityApi.getLatestDuplicates(projectId, accessToken, branch)
-            .then(r => { if (isActive && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters); })
+            .then(r => { if (isActive && duplicatesRequest === duplicatesRequestRef.current) showDuplicatesResult(r.clusters, hasRun(r, r.clusters)); })
             .catch((err) => { if (isActive && duplicatesRequest === duplicatesRequestRef.current && !neverChecked(err)) setDuplicatesLoadError("Failed to recover duplicate results"); });
         }
         opened = true;
@@ -694,6 +698,17 @@ export function HealthCheckPanel({
 
   // Issues are now pre-filtered by the API, no client-side filtering needed
   const filteredIssues = issues;
+
+  // Arrow keys move between the tabs; the tab a key lands on opens.
+  const handleTabKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const at = HEALTH_TABS.indexOf(activeTab);
+    const last = HEALTH_TABS.length - 1;
+    const next = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setActiveTab(HEALTH_TABS[next]);
+    document.getElementById(`${tabsId}-${HEALTH_TABS[next]}`)?.focus();
+  };
 
   if (!isOpen) return null;
 
@@ -774,11 +789,18 @@ export function HealthCheckPanel({
           </div>
         </div>
         {/* Tabs */}
-        <div className="flex px-4">
-          {(["lint", "consistency", "duplicates"] as HealthTab[]).map((tab) => (
+        <div role="tablist" aria-label="Health checks" className="flex px-4">
+          {HEALTH_TABS.map((tab) => (
             <button
               key={tab}
+              type="button"
+              role="tab"
+              id={`${tabsId}-${tab}`}
+              aria-selected={activeTab === tab}
+              aria-controls={activeTab === tab ? `${tabsId}-panel` : undefined}
+              tabIndex={activeTab === tab ? 0 : -1}
               onClick={() => setActiveTab(tab)}
+              onKeyDown={handleTabKey}
               className={cn(
                 "border-b-2 px-3 py-1.5 text-xs font-medium transition-colors",
                 activeTab === tab
@@ -792,6 +814,8 @@ export function HealthCheckPanel({
         </div>
       </div>
 
+      {/* One panel for whichever tab is open; the tab names it. */}
+      <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${activeTab}`} className="flex min-h-0 flex-1 flex-col">
       {/* Lint Tab */}
       {activeTab === "lint" && (
       <>
@@ -1044,6 +1068,7 @@ export function HealthCheckPanel({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -1073,7 +1098,9 @@ function SummaryCard({ label, count, color, active, onClick }: SummaryCardProps)
 
   return (
     <button
+      type="button"
       onClick={onClick}
+      aria-pressed={!!active}
       className={cn(
         "rounded-lg p-2 text-center transition-all",
         bgClasses[color],

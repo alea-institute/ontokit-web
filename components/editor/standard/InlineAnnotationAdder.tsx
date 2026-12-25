@@ -177,27 +177,31 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
 
       {/* Value + lang + placeholder for delete button */}
       <div className="min-w-0 flex-1">
-        <div className="flex items-start gap-2">
+        {/* A value and its language save together, once focus leaves both. */}
+        <div
+          className="flex items-start gap-2"
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) handleCommit(); }}
+        >
           <input
             ref={valueInputRef}
             type="text"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleValueKeyDown}
-            onBlur={() => {
-              if (selectedProperty && value.trim()) handleCommit();
-            }}
             placeholder={selectedProperty ? "Enter value..." : "Select a property first"}
             disabled={!selectedProperty}
             aria-label="Annotation value"
             className={cn(
-              "flex-1 rounded-md border px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500",
+              "min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500",
               selectedProperty
                 ? "border-dashed border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                 : "border-dashed border-slate-200 bg-slate-50 text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500"
             )}
           />
-          <LanguagePicker value={lang} onChange={setLang} disabled={!selectedProperty} />
+          {/* Safari does not focus a clicked button, so a click here would read as leaving. */}
+          <div onMouseDown={(e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }}>
+            <LanguagePicker value={lang} onChange={setLang} disabled={!selectedProperty} />
+          </div>
           {/* Invisible placeholder to align with delete buttons above */}
           <div className="shrink-0 rounded-sm p-1">
             <div className="h-3.5 w-3.5" />

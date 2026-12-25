@@ -29,6 +29,9 @@ const OTHER_LANGUAGES: LanguageOption[] = ALL_LANGUAGES.filter(
 /** O(1) lookup map for the cmdk filter function */
 const LANG_BY_CODE = new Map(ALL_LANGUAGES.map((l) => [l.code, l]));
 
+/** A BCP 47 tag's shape: a 2–3 letter language or a private `x-` tag, then subtags. */
+const CUSTOM_TAG = /^(?:[a-z]{2,3}|x(?=-))(?:-[a-z0-9]{1,8})*$/i;
+
 /** Strip diacritics for accent-insensitive search (e.g. "francais" matches "Francais") */
 function stripDiacritics(s: string): string {
   return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -43,8 +46,8 @@ const GROUP_HEADING_CLASS =
  *
  * Uses `cmdk` for keyboard-accessible filtering. The trigger button shows
  * the country flag emoji + language code, matching the width of the previous
- * plain `<input>` it replaces. When the search text doesn't match any known
- * language, a "Use custom code" option appears so users can enter arbitrary
+ * plain `<input>` it replaces. When the search text is a code the
+ * list lacks, a "Use custom code" option appears last so users can enter arbitrary
  * BCP 47 tags (e.g. `grc`, `cu`, `sga`).
  */
 export function LanguagePicker({ value, onChange, disabled, ariaLabel = "Language tag" }: LanguagePickerProps) {
@@ -104,10 +107,11 @@ export function LanguagePicker({ value, onChange, disabled, ariaLabel = "Languag
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
-  // Show "Use custom code" when search text is non-empty and doesn't exactly match a known code
+  // Offer a custom code for text that can be a tag and is not a known code. It comes
+  // last, so typing a language's name and pressing Enter picks that language.
   const trimmedSearch = search.trim();
   const showCustomOption =
-    trimmedSearch.length > 0 && !findLanguageByCode(trimmedSearch);
+    CUSTOM_TAG.test(trimmedSearch) && !findLanguageByCode(trimmedSearch);
 
   return (
     <div ref={containerRef} className="relative shrink-0">
@@ -155,25 +159,6 @@ export function LanguagePicker({ value, onChange, disabled, ariaLabel = "Languag
                 {showCustomOption ? "" : "No matching languages"}
               </Command.Empty>
 
-              {showCustomOption && (
-                <Command.Group heading="Custom" className={GROUP_HEADING_CLASS} forceMount>
-                  <Command.Item
-                    value={`__custom__${trimmedSearch}`}
-                    onSelect={() => handleSelect(trimmedSearch)}
-                    className="flex cursor-pointer items-center gap-2 px-2 py-1 text-xs aria-selected:bg-slate-100 dark:aria-selected:bg-slate-600"
-                    forceMount
-                  >
-                    <span className="inline-flex w-5 shrink-0 items-center justify-center text-sm leading-none text-slate-400">
-                      +
-                    </span>
-                    <span className="text-slate-700 dark:text-slate-200">
-                      Use custom code{" "}
-                      <span className="font-medium">&ldquo;{trimmedSearch}&rdquo;</span>
-                    </span>
-                  </Command.Item>
-                </Command.Group>
-              )}
-
               <Command.Group heading="Frequently used" className={GROUP_HEADING_CLASS}>
                 {FREQUENT_LANGUAGES.map((lang) => (
                   <LanguageItem
@@ -195,6 +180,25 @@ export function LanguagePicker({ value, onChange, disabled, ariaLabel = "Languag
                   />
                 ))}
               </Command.Group>
+
+              {showCustomOption && (
+                <Command.Group heading="Custom" className={GROUP_HEADING_CLASS} forceMount>
+                  <Command.Item
+                    value={`__custom__${trimmedSearch}`}
+                    onSelect={() => handleSelect(trimmedSearch)}
+                    className="flex cursor-pointer items-center gap-2 px-2 py-1 text-xs aria-selected:bg-slate-100 dark:aria-selected:bg-slate-600"
+                    forceMount
+                  >
+                    <span className="inline-flex w-5 shrink-0 items-center justify-center text-sm leading-none text-slate-400">
+                      +
+                    </span>
+                    <span className="text-slate-700 dark:text-slate-200">
+                      Use custom code{" "}
+                      <span className="font-medium">&ldquo;{trimmedSearch}&rdquo;</span>
+                    </span>
+                  </Command.Item>
+                </Command.Group>
+              )}
             </Command.List>
           </Command>
         </div>

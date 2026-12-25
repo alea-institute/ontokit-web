@@ -34,6 +34,7 @@ import {
 import { projectOntologyApi, type OWLClassDetail, type ClassUpdatePayload, type AnnotationUpdate } from "@/lib/api/client";
 import type { LocalizedString } from "@/lib/api/client";
 import { lintApi, type LintIssue } from "@/lib/api/lint";
+import { labelRowName } from "@/lib/editor/labelRowName";
 import { cn, getLocalName, getPreferredLabel } from "@/lib/utils";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
@@ -1240,9 +1241,7 @@ function ClassDetailContent({
             <Section title="Primary Label" tooltip="rdfs:label" icon={<Tag className="h-4 w-4" />}>
               <div className="space-y-2">
                 {editLabels.map((label, index) => {
-                  const language = label.lang || "no language";
-                  const repeated = editLabels.some((other, otherIndex) => otherIndex !== index && (other.lang || "no language") === language);
-                  const rowName = `(${language})${repeated ? `, row ${index + 1}` : ""}`;
+                  const rowName = labelRowName(editLabels, index);
                   return (
                     <div key={index} className="flex items-center gap-2">
                       <label htmlFor={`${labelId}-${index}`} className="sr-only">Primary label {rowName}</label>
@@ -1253,7 +1252,7 @@ function ClassDetailContent({
                         onChange={(e) => updateLabel(index, "value", e.target.value)}
                         onBlur={() => triggerSave()}
                         placeholder="Label text"
-                        className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                        className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                       />
                       <LanguagePicker
                         ariaLabel={`Primary label language ${rowName}`}
@@ -1394,7 +1393,7 @@ function ClassDetailContent({
                         onBlur={() => triggerSave()}
                         placeholder={isGhost ? "Add another Comment \u2014 or translation." : ""}
                         rows={isGhost ? 1 : 2}
-                        className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                        className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                       />
                       <div className="mt-1 shrink-0">
                         <LanguagePicker

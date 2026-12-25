@@ -78,6 +78,7 @@ describe("ConfirmDialog", () => {
       await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
     });
     expect(screen.getByText("Server error")).toBeDefined();
+    expect(screen.getByText("Server error").closest('[role="alert"]')).not.toBeNull();
   });
 
   it("shows generic error when non-Error is thrown", async () => {
