@@ -102,7 +102,7 @@ export function PRList({
   return (
     <div className={cn("space-y-4", className)}>
       {/* Filters */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div className="flex gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
           {statusTabs.map((tab) => (
             <button
@@ -122,8 +122,8 @@ export function PRList({
           ))}
         </div>
 
-        {/* A failed load leaves the last tab's total behind, so say nothing. */}
-        {!error && (
+        {/* Until this tab's answer arrives, the total is the last tab's or none, so say nothing. */}
+        {!error && !isLoading && (
           <span className="text-sm text-slate-500">
             {total} pull request{total !== 1 ? "s" : ""}
           </span>

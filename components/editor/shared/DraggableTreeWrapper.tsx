@@ -2,11 +2,19 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { DndContext, PointerSensor, KeyboardSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { DndContext, PointerSensor, KeyboardSensor, pointerWithin, rectIntersection, useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
 import type { DragStartEvent, DragOverEvent, DragEndEvent } from "@dnd-kit/core";
 import { GripVertical, Plus } from "lucide-react";
 import { RootDropZone } from "./RootDropZone";
 import type { DragMode } from "@/lib/hooks/useTreeDragDrop";
+
+/**
+ * Drop on the row under the pointer. The default compares row rectangles, and
+ * the root drop zone pushes the rows down as a drag starts, so in a tree too
+ * short to scroll the default picks the next row. A keyboard has no pointer.
+ */
+const dropTarget: CollisionDetection = (args) =>
+  args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args);
 
 interface DraggableTreeWrapperProps {
   children: React.ReactNode;
@@ -85,6 +93,7 @@ export function DraggableTreeWrapper({
   return (
     <DndContext
       sensors={sensors}
+      collisionDetection={dropTarget}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragEnd={onDragEnd}
