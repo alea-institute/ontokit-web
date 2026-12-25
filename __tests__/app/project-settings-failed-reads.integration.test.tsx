@@ -11,10 +11,12 @@ const session: Session = { user: { id: 'owner', name: 'Fixture Owner' }, accessT
 
 function mount(...broken: string[]) {
   const failing = new Set(broken);
+  let hold: Promise<void> | undefined;
   class Socket extends EventTarget { static OPEN = 1; static CONNECTING = 0; readyState = 1; close = vi.fn(); }
   vi.stubGlobal('WebSocket', Socket);
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
+    if (hold && broken.some((end) => path.endsWith(end))) await hold;
     for (const end of failing) if (path.endsWith(end)) return jsonResponse({ detail: 'Refused for now' }, 403);
     if (path === '/api/v1/projects/project') return jsonResponse({ id: 'project', name: 'Ontology', user_role: 'owner', owner_id: 'owner', member_count: 1, label_preferences: [], source_file_path: null, is_public: true });
     if (path.endsWith('/pr-party/me')) return jsonResponse({ is_reviewer: false });
@@ -31,7 +33,12 @@ function mount(...broken: string[]) {
   vi.stubGlobal('fetch', fetcher);
   const { wrapper: QueryWrapper } = llmHookHarness();
   render(<SessionProvider session={session} refetchOnWindowFocus={false}><QueryWrapper><ToastProvider><ProjectSettingsPage /></ToastProvider></QueryWrapper></SessionProvider>);
-  return { recover: () => failing.clear(), fetcher };
+  return {
+    recover: () => failing.clear(),
+    /** Leaves the next answers unsent until the returned function runs. */
+    pause: () => { let release = () => {}; hold = new Promise((resolve) => { release = () => { hold = undefined; resolve(); }; }); return release; },
+    fetcher,
+  };
 }
 const section = async (name: string) => within((await screen.findByRole('heading', { name })).closest('section')!);
 async function retry(ui: Awaited<ReturnType<typeof section>>, message: string) {
@@ -56,6 +63,39 @@ describe('settings sections whose data did not load', () => {
     expect(ui.queryByRole('button', { name: 'Connect to GitHub' })).toBeNull();
     h.recover(); again();
     expect(await ui.findByRole('button', { name: 'Connect to GitHub' })).toBeDefined();
+  });
+
+  it.each([
+    { path: '/pr-settings', name: 'Pull Request Settings', message: 'Could not load the pull request settings.', loaded: 'Required Approvals' },
+    { path: '/pr-settings', name: 'GitHub Integration', message: 'Could not load the GitHub connection.', loaded: 'Connect to GitHub' },
+    { path: '/join-requests', name: 'Join Requests', message: 'Could not load the join requests.', loaded: 'No pending join requests.' },
+    { path: '/projects/project/members', name: 'Team Members', message: 'Could not load the team members.', loaded: 'Fixture Owner' },
+  ])('keeps the $name failure and its button in place while it tries again', async ({ path, name, message, loaded }) => {
+    const h = mount(path); const ui = await section(name);
+    const again = await retry(ui, message);
+    const button = ui.getByRole('button', { name: 'Try again' }); button.focus();
+    h.recover(); const release = h.pause(); again();
+    expect(await ui.findByRole('button', { name: 'Trying again...' })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(ui.getByRole('alert').textContent).toContain(message);
+    expect(ui.queryByLabelText('Required Approvals')).toBeNull();
+    expect(ui.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(ui.queryByRole('button', { name: 'Connect to GitHub' })).toBeNull();
+    expect(ui.queryByText('No pending join requests.')).toBeNull();
+    release();
+    await waitFor(() => expect(ui.queryByRole('alert')).toBeNull());
+    const [first] = [...ui.queryAllByLabelText(loaded), ...ui.queryAllByText(new RegExp(loaded))];
+    expect(first).toBeDefined();
+  });
+
+  it('offers neither the approval count nor a GitHub setup before the first answer', async () => {
+    const h = mount('/pr-settings'); h.recover(); const release = h.pause();
+    const pulls = await section('Pull Request Settings'); const github = await section('GitHub Integration');
+    expect(pulls.queryByLabelText('Required Approvals')).toBeNull();
+    expect(github.queryByRole('button', { name: 'Connect to GitHub' })).toBeNull();
+    release();
+    expect((await pulls.findByLabelText('Required Approvals') as HTMLInputElement).value).toBe('2');
+    expect(await github.findByRole('button', { name: 'Connect to GitHub' })).toBeDefined();
   });
 
   it('does not claim that nobody asked to join', async () => {

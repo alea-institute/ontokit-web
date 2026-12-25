@@ -24,7 +24,7 @@ import { MemberTrustControl } from "@/components/projects/MemberTrustControl";
 import { TrustLadderSection } from "@/components/projects/TrustLadderSection";
 import { AuditLogSection } from "@/components/projects/AuditLogSection";
 import { UserSearchInput } from "@/components/projects/user-search-input";
-import { LoadFailure } from "@/components/projects/LoadFailure";
+import { Loaded, LoadFailure } from "@/components/projects/LoadFailure";
 import { LabelPreferences } from "@/components/projects/label-preferences";
 import { ApiError, projectOntologyApi, type IndexStatusResponse, type IndexStatus } from "@/lib/api/client";
 import { IndexWebSocketManager, type IndexWebSocketMessage } from "@/lib/api/indexStatus";
@@ -1565,14 +1565,8 @@ export default function ProjectSettingsPage() {
                 </div>
               </div>
 
-              {joinRequestsQuery.isError && !joinRequestsQuery.data ? (
-                <LoadFailure
-                  message="Could not load the join requests."
-                  error={joinRequestsQuery.error}
-                  isRetrying={joinRequestsQuery.isFetching}
-                  onRetry={() => void joinRequestsQuery.refetch()}
-                />
-              ) : joinRequests.length === 0 ? (
+              <Loaded query={joinRequestsQuery} message="Could not load the join requests.">
+              {joinRequests.length === 0 ? (
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   No pending join requests.
                 </p>
@@ -1626,6 +1620,7 @@ export default function ProjectSettingsPage() {
                   ))}
                 </div>
               )}
+              </Loaded>
             </section>
           )}
 
@@ -1710,14 +1705,8 @@ export default function ProjectSettingsPage() {
               </form>
             )}
 
-            {membersQuery.isError && !membersData ? (
-              <LoadFailure
-                message="Could not load the team members."
-                error={membersQuery.error}
-                isRetrying={membersQuery.isFetching}
-                onRetry={() => void membersQuery.refetch()}
-              />
-            ) : <MemberList
+            <Loaded query={membersQuery} message="Could not load the team members.">
+            <MemberList
               members={members}
               total={membersData?.total}
               currentUserId={session?.user?.id || ""}
@@ -1745,7 +1734,8 @@ export default function ProjectSettingsPage() {
                   />
                 );
               }}
-            />}
+            />
+            </Loaded>
           </section>
 
           {/* Contribution Trust Section — owners and admins */}
@@ -1766,14 +1756,8 @@ export default function ProjectSettingsPage() {
                 </h2>
               </div>
 
-              {prSettingsQuery.isError && !prSettingsQuery.data ? (
-                <LoadFailure
-                  message="Could not load the pull request settings."
-                  error={prSettingsQuery.error}
-                  isRetrying={prSettingsQuery.isFetching}
-                  onRetry={() => void prSettingsQuery.refetch()}
-                />
-              ) : <div className="space-y-4">
+              <Loaded query={prSettingsQuery} message="Could not load the pull request settings.">
+              <div className="space-y-4">
                 <div>
                   <label
                     htmlFor="pr-approval"
@@ -1808,7 +1792,8 @@ export default function ProjectSettingsPage() {
                     </Button>
                   </div>
                 </div>
-              </div>}
+              </div>
+              </Loaded>
             </section>
           )}
 
@@ -1822,14 +1807,8 @@ export default function ProjectSettingsPage() {
                 </h2>
               </div>
 
-              {prSettingsQuery.isError && !prSettingsQuery.data ? (
-                <LoadFailure
-                  message="Could not load the GitHub connection."
-                  error={prSettingsQuery.error}
-                  isRetrying={prSettingsQuery.isFetching}
-                  onRetry={() => void prSettingsQuery.refetch()}
-                />
-              ) : githubIntegration ? (
+              <Loaded query={prSettingsQuery} message="Could not load the GitHub connection.">
+              {githubIntegration ? (
                 <div className="space-y-4">
                   <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-700/50">
                     <div className="flex items-center justify-between">
@@ -1965,14 +1944,8 @@ export default function ProjectSettingsPage() {
                 </div>
               ) : showGitHubSetup ? (
                 <div className="space-y-4">
-                  {githubTokenStatusQuery.isError && !githubTokenStatusQuery.data ? (
-                    <LoadFailure
-                      message="Could not check your GitHub account."
-                      error={githubTokenStatusQuery.error}
-                      isRetrying={githubTokenStatusQuery.isFetching}
-                      onRetry={() => void githubTokenStatusQuery.refetch()}
-                    />
-                  ) : hasGithubToken === false ? (
+                  <Loaded query={githubTokenStatusQuery} message="Could not check your GitHub account.">
+                  {hasGithubToken === false ? (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/50 dark:bg-amber-900/20">
                       <p className="text-sm text-amber-700 dark:text-amber-300">
                         This project has no GitHub connection yet, so there is
@@ -2095,6 +2068,7 @@ export default function ProjectSettingsPage() {
                       </div>
                     </>
                   )}
+                  </Loaded>
                 </div>
               ) : (
                 <div>
@@ -2107,6 +2081,7 @@ export default function ProjectSettingsPage() {
                   </Button>
                 </div>
               )}
+              </Loaded>
             </section>
           )}
 
