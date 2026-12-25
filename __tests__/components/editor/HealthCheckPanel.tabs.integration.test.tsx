@@ -13,7 +13,7 @@ beforeEach(() => {
     if (pathname.endsWith("/lint/issues")) return response({ items: [] });
     if (pathname.endsWith("/lint/config")) return response({ lint_level: 1, effective_rules: [] });
     if (pathname.endsWith("/lint/levels")) return response({ levels: [] });
-    if (pathname.endsWith("/quality/issues")) return response({ issues: [] });
+    if (pathname.endsWith("/quality/issues")) return response({ issues: [], checked_at: "2026-09-26T00:00:00Z" });
     return response({ clusters: [] });
   }));
 });
