@@ -19,11 +19,16 @@ import {
   findBlock,
   literal,
   isIriValue,
-  iriTurtleForms,
+  isStructuralObjectText,
   parseExistingTurtleBlock,
+  OWL_DEPRECATED_IRI,
+  RDF_TYPE_IRI,
 } from "@/lib/ontology/turtleUtils";
+import { carriedEntries, holdsIri, isPlainText, isTrue } from "@/lib/ontology/carriedTriples";
+import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractPropertyDetail,
+  type ParsedPropertyDetail,
   type PropertyType,
 } from "@/lib/ontology/entityDetailExtractors";
 
@@ -65,6 +70,11 @@ const CHARACTERISTIC_CURIE_MAP: Record<string, string> = {
   "http://www.w3.org/2002/07/owl#IrreflexiveProperty": "owl:IrreflexiveProperty",
 };
 
+/** Blank nodes and collections are carried from the existing block, never written from the form. */
+function namedIris(iris: string[]): string[] {
+  return iris.filter((iri) => !isStructuralObjectText(iri));
+}
+
 // ── Block generator ───────────────────────────────────────────────────
 
 function genPropertyBlock(
@@ -103,42 +113,42 @@ function genPropertyBlock(
     po.push(`${toTurtle(DEFINITION_IRI, rev)} ${literal(d.value, d.lang)}`);
   }
 
-  for (const d of data.domainIris) {
+  for (const d of namedIris(data.domainIris)) {
     po.push(`${toTurtle("http://www.w3.org/2000/01/rdf-schema#domain", rev)} ${toTurtle(d, rev)}`);
   }
 
-  for (const r of data.rangeIris) {
+  for (const r of namedIris(data.rangeIris)) {
     po.push(`${toTurtle("http://www.w3.org/2000/01/rdf-schema#range", rev)} ${toTurtle(r, rev)}`);
   }
 
-  for (const p of data.parentIris) {
+  for (const p of namedIris(data.parentIris)) {
     po.push(`${toTurtle("http://www.w3.org/2000/01/rdf-schema#subPropertyOf", rev)} ${toTurtle(p, rev)}`);
   }
 
-  if (data.inverseOf) {
+  if (data.inverseOf && !isStructuralObjectText(data.inverseOf)) {
     po.push(`${toTurtle("http://www.w3.org/2002/07/owl#inverseOf", rev)} ${toTurtle(data.inverseOf, rev)}`);
   }
 
   if (data.equivalentIris) {
-    for (const e of data.equivalentIris) {
+    for (const e of namedIris(data.equivalentIris)) {
       po.push(`${toTurtle("http://www.w3.org/2002/07/owl#equivalentProperty", rev)} ${toTurtle(e, rev)}`);
     }
   }
 
   if (data.disjointIris) {
-    for (const d of data.disjointIris) {
+    for (const d of namedIris(data.disjointIris)) {
       po.push(`${toTurtle("http://www.w3.org/2002/07/owl#propertyDisjointWith", rev)} ${toTurtle(d, rev)}`);
     }
   }
 
   if (data.seeAlsoIris) {
-    for (const s of data.seeAlsoIris) {
+    for (const s of namedIris(data.seeAlsoIris)) {
       po.push(`${toTurtle(SEE_ALSO_IRI, rev)} ${toTurtle(s, rev)}`);
     }
   }
 
   if (data.isDefinedByIris) {
-    for (const d of data.isDefinedByIris) {
+    for (const d of namedIris(data.isDefinedByIris)) {
       po.push(`${toTurtle(IS_DEFINED_BY_IRI, rev)} ${toTurtle(d, rev)}`);
     }
   }
@@ -170,6 +180,54 @@ function genPropertyBlock(
   return lines.join("\n");
 }
 
+const OWL_INVERSE_OF_IRI = "http://www.w3.org/2002/07/owl#inverseOf";
+
+/** Object lists the form holds as named IRIs, by predicate. */
+const IRI_FIELDS: Record<string, keyof TurtlePropertyUpdateData> = {
+  "http://www.w3.org/2000/01/rdf-schema#domain": "domainIris",
+  "http://www.w3.org/2000/01/rdf-schema#range": "rangeIris",
+  "http://www.w3.org/2000/01/rdf-schema#subPropertyOf": "parentIris",
+  "http://www.w3.org/2002/07/owl#equivalentProperty": "equivalentIris",
+  "http://www.w3.org/2002/07/owl#propertyDisjointWith": "disjointIris",
+  [SEE_ALSO_IRI]: "seeAlsoIris",
+  [IS_DEFINED_BY_IRI]: "isDefinedByIris",
+};
+
+/**
+ * Which existing triples the form speaks for, and so may change or remove.
+ * Everything else about the property is carried through the save.
+ */
+function heldByForm(data: TurtlePropertyUpdateData, detail: ParsedPropertyDetail | null) {
+  // A predicate the form could not hold keeps its existing triples even if a
+  // value for it arrives anyway (the annotation picker, a suggestion).
+  const locked = new Set(detail?.lockedAnnotationIris);
+  const annotated = new Set(data.annotations?.map(({ property_iri }) => property_iri).filter((iri) => !locked.has(iri)));
+  const primaryTypes = Object.values(PROPERTY_TYPE_MAP);
+
+  return (predicate: string, object: ParsedObject): boolean => {
+    switch (predicate) {
+      case RDF_TYPE_IRI: {
+        const type = String(object.value);
+        if (type in CHARACTERISTIC_CURIE_MAP) return true;
+        // Two property types at once: the form shows one, so keep the other
+        // until the author picks a different type.
+        return primaryTypes.includes(type)
+          && (data.propertyType !== detail?.propertyType || type === PROPERTY_TYPE_MAP[data.propertyType]);
+      }
+      case LABEL_IRI:
+      case COMMENT_IRI:
+      case DEFINITION_IRI:
+        return isPlainText(object);
+      case OWL_DEPRECATED_IRI:
+        return isTrue(object) || !!data.deprecated;
+      case OWL_INVERSE_OF_IRI:
+        return object.value === detail?.inverseOf && holdsIri(data.inverseOf ? [data.inverseOf] : [], object);
+    }
+    if (predicate in IRI_FIELDS) return holdsIri(data[IRI_FIELDS[predicate]] as string[] | undefined, object);
+    return annotated.has(predicate);
+  };
+}
+
 // ── Public API ────────────────────────────────────────────────────────
 
 /**
@@ -182,7 +240,8 @@ export function updatePropertyInTurtle(
   propertyIri: string,
   data: TurtlePropertyUpdateData,
 ): string {
-  const { prefixes, base } = parseDeclarations(source);
+  const declarations = parseDeclarations(source);
+  const { prefixes, base } = declarations;
   const rev = reverseMap(prefixes);
   const lines = source.split("\n");
 
@@ -196,35 +255,8 @@ export function updatePropertyInTurtle(
   const existing = parseExistingTurtleBlock(
     lines.slice(block.startLine, block.endLine + 1).join("\n"),
   );
-  // A predicate the form could not hold keeps its existing triples even if a
-  // value for it arrives anyway (the annotation picker, a suggestion): carry
-  // them and let the new value sit alongside, rather than replace them.
-  const locked = new Set(extractPropertyDetail(source, propertyIri)?.lockedAnnotationIris ?? []);
-  const described = new Set<string>(["a"]);
-  const describedIris = [
-    "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
-    "http://www.w3.org/2000/01/rdf-schema#label",
-    "http://www.w3.org/2000/01/rdf-schema#comment",
-    "http://www.w3.org/2004/02/skos/core#definition",
-    "http://www.w3.org/2000/01/rdf-schema#domain",
-    "http://www.w3.org/2000/01/rdf-schema#range",
-    "http://www.w3.org/2000/01/rdf-schema#subPropertyOf",
-    "http://www.w3.org/2002/07/owl#inverseOf",
-    "http://www.w3.org/2002/07/owl#deprecated",
-    "http://www.w3.org/2002/07/owl#equivalentProperty",
-    "http://www.w3.org/2002/07/owl#propertyDisjointWith",
-    "http://www.w3.org/2000/01/rdf-schema#seeAlso",
-    "http://www.w3.org/2000/01/rdf-schema#isDefinedBy",
-    ...(data.annotations ?? [])
-      .map((annotation) => annotation.property_iri)
-      .filter((iri) => !locked.has(iri)),
-  ];
-  for (const iri of describedIris) {
-    for (const form of iriTurtleForms(iri, prefixes, base)) described.add(form);
-  }
-  const carriedPredicateObjects = existing.predicateObjects
-    .filter(({ predicate }) => !described.has(predicate))
-    .map(({ leading, text }) => (leading ?? "") + text);
+  const detail = extractPropertyDetail(source, propertyIri);
+  const carriedPredicateObjects = carriedEntries(existing, declarations, heldByForm(data, detail));
   const newBlock = genPropertyBlock(propertyIri, data, rev, carriedPredicateObjects);
   const before = lines.slice(0, block.startLine);
   const after = lines.slice(block.endLine + 1);

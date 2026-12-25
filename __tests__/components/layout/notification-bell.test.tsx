@@ -83,6 +83,8 @@ describe("NotificationBell", () => {
     render(<NotificationBell />);
 
     expect(screen.getByText("99+")).toBeDefined();
+    const bell = screen.getByRole("button", { name: "Notifications" });
+    expect(document.getElementById(bell.getAttribute("aria-describedby")!)?.textContent).toBe("150 unread");
   });
 
   it("opens dropdown when bell is clicked", async () => {
