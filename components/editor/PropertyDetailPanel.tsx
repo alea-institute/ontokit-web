@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
@@ -1187,21 +1188,31 @@ function IriList({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ iri: string; label?: string }[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!query.trim()) { setResults([]); setIsSearching(false); return; }
+    if (!query.trim()) { setResults([]); setIsSearching(false); setSearchFailed(false); return; }
+    let cancelled = false;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
         const { projectOntologyApi } = await import("@/lib/api/client");
         const response = await projectOntologyApi.searchEntities(projectId, query.trim(), accessToken, branch, entityFilter);
+        if (cancelled) return;
         setResults(response.results.filter((r: { iri: string }) => !iris.includes(r.iri)));
-      } catch { setResults([]); } finally { setIsSearching(false); }
+        setSearchFailed(false);
+      } catch { if (!cancelled) { setResults([]); setSearchFailed(true); } } finally { if (!cancelled) setIsSearching(false); }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [query, projectId, accessToken, branch, entityFilter, iris]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, projectId, accessToken, branch, entityFilter, iris, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    containerRef.current?.querySelector("input")?.focus();
+  };
 
   useEffect(() => {
     if (!isFocused) return;
@@ -1254,6 +1265,8 @@ function IriList({
                       </button>
                     ))}
                   </div>
+                ) : searchFailed ? (
+                  <SearchFailure onRetry={retrySearch} />
                 ) : (
                   <p className="py-4 text-center text-sm text-slate-500 dark:text-slate-400">No results found</p>
                 )}

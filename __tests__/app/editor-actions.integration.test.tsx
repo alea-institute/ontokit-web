@@ -1398,6 +1398,36 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(triples).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "Renamed", lang: "en" } });
   });
 
+  it.each([["standard", false], ["developer", false], ["developer", true]] as const)("keeps a drag to a new parent when the open class form saves next (%s, edit waiting: %s)", async (mode, waiting) => {
+    useEditorModeStore.getState().setEditorMode(mode);
+    const destination = "https://example.test/Destination";
+    extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }, { iri: "https://example.test/Sibling", label: "Sibling", child_count: 0 }];
+    installTreeGeometry({ [iri]: 100, [destination]: 125 });
+    mount(); fireEvent.click(await screen.findByText("Person"));
+    await waitFor(() => expect((screen.getByPlaceholderText("Label text") as HTMLInputElement).value).toBe("Person"));
+    if (waiting) {
+      const label = screen.getByPlaceholderText("Label text");
+      fireEvent.change(label, { target: { value: "Renamed" } }); fireEvent.blur(label);
+    }
+
+    const row = await screen.findByRole("treeitem", { name: /Person/ }); row.focus();
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await screen.findByText("Drop here to make root class");
+    await act(async () => { fireEvent.keyDown(document, { key: "ArrowDown", code: "ArrowDown" }); });
+    classParents = [destination];
+    fireEvent.keyDown(document, { key: " ", code: "Space" });
+    await screen.findByText('Moved "Person"');
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    await act(async () => {}); // the class reloads
+
+    if (waiting) fireEvent.click(screen.getByText("Sibling"));
+    else await editAndSave(screen.getByPlaceholderText("Label text") as HTMLInputElement, "Renamed");
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    const triples = parseBlockTriples((savedBodies[1] as { content: string }).content, iri);
+    expect(triples).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#subClassOf", object: { type: "iri", value: destination } });
+    expect(triples).toContainEqual({ predicate: "http://www.w3.org/2000/01/rdf-schema#label", object: { type: "literal", value: "Renamed", lang: "en" } });
+  });
+
   it.each([200, 403])("restores a changed class URL after branch initialization (ancestor HTTP %i)", async status => {
     ancestorStatus = status;
     const view = mount();
