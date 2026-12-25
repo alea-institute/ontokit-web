@@ -24,6 +24,29 @@ export interface IriPatternDetectionResult {
   pattern: IriSuffixPattern;
   confidence: number;
   nextNumeric?: number;
+  /** How the ontology writes its numbers. Present with `nextNumeric`. */
+  numericFormat?: NumericFormat;
+}
+
+/** The text around the number of a numeric local name: `GO_` and 7 for `GO_0000042`. */
+export interface NumericFormat {
+  stem: string;
+  /** Digits to pad the number to with zeros; 0 when the ontology writes none. */
+  width: number;
+}
+
+/** The local name for a number, written as the ontology writes the ones it has. */
+export function numericLocalName(value: number, format?: NumericFormat): string {
+  return format ? format.stem + String(value).padStart(format.width, "0") : String(value);
+}
+
+/**
+ * The next free number once an entity named `localName` exists. A name with no
+ * number at its end, or an earlier one, leaves `next` as it is.
+ */
+export function numericAfter(localName: string, next: number): number {
+  const digits = localName.match(NUMERIC_SUFFIX_RE)?.[1];
+  return digits ? Math.max(next, Number.parseInt(digits, 10) + 1) : next;
 }
 
 export interface GenerateIriOptions {
@@ -106,6 +129,7 @@ export function detectIriPattern(localNames: string[]): IriPatternDetectionResul
   let uuidCount = 0;
   let numericCount = 0;
   let maxNumeric = 0;
+  const formats = new Map<string, { count: number; width: number }>();
 
   for (const name of localNames) {
     if (UUID_RE.test(name)) {
@@ -116,6 +140,11 @@ export function detectIriPattern(localNames: string[]): IriPatternDetectionResul
       numericCount++;
       const n = parseInt(numMatch[1], 10);
       if (n > maxNumeric) maxNumeric = n;
+      const stem = name.slice(0, -numMatch[1].length);
+      const format = formats.get(stem) ?? { count: 0, width: 0 };
+      format.count++;
+      if (numMatch[1].startsWith("0")) format.width = Math.max(format.width, numMatch[1].length);
+      formats.set(stem, format);
     }
   }
 
@@ -125,10 +154,13 @@ export function detectIriPattern(localNames: string[]): IriPatternDetectionResul
     return { pattern: "uuid", confidence: uuidCount / total };
   }
   if (numericCount / total > 0.5) {
+    const [stem, { width }] = [...formats].reduce((most, format) => (format[1].count > most[1].count ? format : most));
     return {
       pattern: "numeric",
       confidence: numericCount / total,
+      // Past every number in use, whatever its stem, so the name is free.
       nextNumeric: maxNumeric + 1,
+      numericFormat: { stem, width },
     };
   }
   return { pattern: "named", confidence: 1 - (uuidCount + numericCount) / total };
