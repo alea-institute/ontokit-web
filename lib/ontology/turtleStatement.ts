@@ -54,6 +54,20 @@ export function parseStatements(statements: TurtleStatement[], declarations: Par
   return statements.map((statement) => ({ ...parseStatement(statement.text, declarations), statement }));
 }
 
+/**
+ * A complete block for `subject`, one predicate per line. The updaters write
+ * one to describe what a form holds. `ex:X .` stands for nothing at all.
+ */
+export function blockText(subject: string, predicateObjects: string[]): string {
+  return `${[subject, predicateObjects.join(" ;\n    ")].filter(Boolean).join(" ")} .`;
+}
+
+/** Whether the entity has this `rdf:type`. A save must not add one its author never wrote. */
+export function hasType(entries: Entry[], typeIri: string): boolean {
+  return entries.some(({ predicateIri, objects }) =>
+    predicateIri === RDF_TYPE_IRI && objects.some(({ object }) => object.type === "iri" && object.value === typeIri));
+}
+
 /** Everything the statements say, as one list. */
 export function entriesOf(statements: ParsedStatement[]): Entry[] {
   return statements.flatMap(({ entries }) => entries);

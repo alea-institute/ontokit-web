@@ -65,6 +65,9 @@ const PROPERTY_TYPE_LABELS: Record<PropertyType, { label: string; letter: string
   annotation: { label: "Annotation Property", letter: "A", color: "bg-amber-100 border-amber-300 text-amber-700 dark:bg-amber-900/30 dark:border-amber-700 dark:text-amber-400" },
 };
 
+/** For a property whose source names none of the three kinds, such as a bare `rdf:Property`. */
+const UNSTATED_KIND_LABEL = { label: "Property", letter: "P", color: "bg-slate-100 border-slate-300 text-slate-700 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-300" };
+
 interface PropertyDetailPanelProps {
   projectId: string;
   propertyIri: string | null;
@@ -172,6 +175,7 @@ function PropertyDetailContent({
   const [editPropertyType, setEditPropertyType] = useState<PropertyType>("object");
 
   const editInitializedRef = useRef(false);
+  const loadedFormRef = useRef<object | null>(null);
   const toast = useToast();
 
   // Build draft entry for auto-save
@@ -192,6 +196,7 @@ function PropertyDetailContent({
       deprecated: detail?.deprecated ?? false,
       equivalentIris: detail?.equivalentIris ?? [],
       disjointIris: detail?.disjointIris ?? [],
+      base: loadedFormRef.current ?? undefined,
       updatedAt: Date.now(),
     };
   }, [editPropertyType, editLabels, editComments, editDefinitions, editDomainIris, editRangeIris, editParentIris, editInverseOf, editCharacteristics, editAnnotations, editRelationships, detail]);
@@ -327,6 +332,7 @@ function PropertyDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    loadedRef: loadedFormRef,
     form: {
       propertyType: editPropertyType, labels: editLabels, comments: editComments,
       definitions: editDefinitions, domainIris: editDomainIris, rangeIris: editRangeIris,
@@ -394,6 +400,7 @@ function PropertyDetailContent({
       setEditCharacteristics(d.characteristics);
       setEditAnnotations(d.annotations);
       setEditRelationships(d.relationships);
+      loadedFormRef.current = d.base ?? null;
       editInitializedRef.current = true;
       setIsEditing(true);
       clearRestoredDraft();
@@ -686,7 +693,7 @@ function PropertyDetailContent({
     );
   }
 
-  const typeInfo = PROPERTY_TYPE_LABELS[detail.propertyType];
+  const typeInfo = detail.kindAssumed ? UNSTATED_KIND_LABEL : PROPERTY_TYPE_LABELS[detail.propertyType];
   const displayLabel = detail.labels.length > 0 ? detail.labels[0].value : getLocalName(propertyIri);
 
   return (
@@ -752,7 +759,7 @@ function PropertyDetailContent({
               <div className="space-y-2">
                 {editLabels.map((label, index) => (
                   <div key={index} className="flex items-center gap-2">
-                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" aria-label={`Label ${labelRowName(editLabels, index)}`} className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
+                    <input type="text" value={label.value} onChange={(e) => updateLabel(index, "value", e.target.value)} onBlur={() => triggerSave()} placeholder="Label text" aria-label={`Label ${labelRowName(editLabels, index)}`} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white" />
                     <LanguagePicker ariaLabel={`Label language ${labelRowName(editLabels, index)}`} value={label.lang} onChange={(code) => { updateLabel(index, "lang", code); triggerSave(); }} />
                     {editLabels.length > 1 ? (
                       <button onClick={() => removeLabel(index)} className="rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400" title="Remove" aria-label={`Remove label ${labelRowName(editLabels, index)}`}><Trash2 className="h-3.5 w-3.5" /></button>
