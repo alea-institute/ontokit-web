@@ -3,6 +3,7 @@
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useEffect, useId, useRef, useState } from "react";
 import { useBranch } from "@/lib/context/BranchContext";
+import { useKeepOnScreen } from "@/lib/hooks/useKeepOnScreen";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -83,6 +84,7 @@ export function BranchSelector({
   const listRef = useRef<HTMLDivElement>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(menuRef, isOpen);
   const [focusRowOnOpen, setFocusRowOnOpen] = useState(false);
 
   /** The current branch's row, or the first row when the list does not name it. */
@@ -309,7 +311,7 @@ export function BranchSelector({
           />
 
           {/* Menu */}
-          <div ref={menuRef} onKeyDown={handleMenuKey} className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-800">
+          <div ref={menuRef} onKeyDown={handleMenuKey} className="absolute right-0 top-full z-50 mt-1 w-64 max-w-[calc(100vw-1rem)] rounded-md border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-800">
             {/* Error message */}
             {error && (
               <div role="alert" className="flex items-center gap-2 border-b border-slate-200 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-slate-700 dark:bg-red-900/20 dark:text-red-400">

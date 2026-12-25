@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useNotifications, NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
 import { useDismissableMenu } from "@/lib/hooks/useDismissableMenu";
+import { useKeepOnScreen } from "@/lib/hooks/useKeepOnScreen";
 import type { NotificationType } from "@/lib/api/notifications";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
@@ -129,6 +130,8 @@ export function NotificationBell() {
   } = useNotifications();
 
   const { isOpen, setIsOpen, containerRef, triggerRef } = useDismissableMenu();
+  const panelRef = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(panelRef, isOpen);
   const panelId = useId();
   const unreadId = useId();
   const router = useRouter();
@@ -167,7 +170,7 @@ export function NotificationBell() {
       </button>
 
       {isOpen && (
-        <div id={panelId} className="absolute right-0 mt-2 w-80 rounded-md bg-white dark:bg-slate-800 shadow-lg ring-1 ring-black ring-opacity-5 z-50">
+        <div ref={panelRef} id={panelId} className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1rem)] rounded-md bg-white dark:bg-slate-800 shadow-lg ring-1 ring-black ring-opacity-5 z-50">
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-700">
             <p className="text-sm font-medium text-slate-900 dark:text-white">
