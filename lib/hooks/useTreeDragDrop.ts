@@ -26,19 +26,28 @@ export interface UndoAction {
   classLabel: string;
   oldParentIris: string[];
   newParentIris: string[];
+  /** Every parent the class had before the move, including any the tree does not show. */
+  allOldParentIris?: string[];
 }
+
+/**
+ * Give a class new parents. Resolves to all the parents it had before, when
+ * known. `restoreParentIris` overrides the other lists with that exact set.
+ */
+export type ReparentHandler = (
+  classIri: string,
+  oldParentIris: string[],
+  newParentIris: string[],
+  mode: DragMode,
+  restoreParentIris?: string[],
+) => Promise<string[] | void>;
 
 interface UseTreeDragDropOptions {
   nodes: ClassTreeNode[];
   canEdit: boolean;
   editingIri?: string | null;
   expandNode: (iri: string) => void;
-  onReparent: (
-    classIri: string,
-    oldParentIris: string[],
-    newParentIris: string[],
-    mode: DragMode,
-  ) => Promise<void>;
+  onReparent: ReparentHandler;
   /** Optional screen reader announcement callback */
   onAnnounce?: (message: string) => void;
 }
@@ -341,8 +350,8 @@ export function useTreeDragDrop({
 
       // Execute reparent
       try {
-        await onReparent(draggedIri, oldParentIris, newParentIris, mode);
-        setUndoAction(undoInfo);
+        const allOldParentIris = await onReparent(draggedIri, oldParentIris, newParentIris, mode);
+        setUndoAction(allOldParentIris ? { ...undoInfo, allOldParentIris } : undoInfo);
         const targetNode = targetIri ? findNode(nodes, targetIri) : null;
         const targetLabel = targetNode?.label ?? (targetIri ? "root" : "root");
         onAnnounce?.(`Moved ${undoInfo.classLabel} under ${targetLabel}`);
@@ -369,9 +378,12 @@ export function useTreeDragDrop({
   const handleUndo = useCallback(() => {
     if (!undoAction) return;
     // Undo = reparent back to old parents
-    const { classIri, oldParentIris, newParentIris } = undoAction;
+    const { classIri, oldParentIris, newParentIris, allOldParentIris } = undoAction;
     setUndoAction(null);
-    onReparent(classIri, newParentIris, oldParentIris, "move").catch(() => {
+    const undone = allOldParentIris
+      ? onReparent(classIri, newParentIris, oldParentIris, "move", allOldParentIris)
+      : onReparent(classIri, newParentIris, oldParentIris, "move");
+    undone.catch(() => {
       // Undo failed — will be caught by caller's error handling
     });
   }, [undoAction, onReparent]);

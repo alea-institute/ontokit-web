@@ -6,7 +6,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export class ApiError extends Error {
   public readonly detail: unknown;
+  /** Text fit to show a person; `message` holds the same text. */
   public readonly userMessage: string;
+  /** The response body as received, for callers that parse it. */
+  public readonly rawBody: string;
   /** Seconds to wait before retrying, from a `Retry-After` header (429/503). */
   public readonly retryAfterSeconds: number | null;
 
@@ -16,12 +19,20 @@ export class ApiError extends Error {
     rawBody: string,
     retryAfter?: string | null
   ) {
-    super(rawBody);
+    const detail = apiErrorDetail(rawBody);
+    // Screens show `error.message`, so it must never be a JSON body or a proxy's HTML page.
+    super(apiErrorDisplayMessage(detail, rawBody, statusText));
+    this.rawBody = rawBody;
     this.retryAfterSeconds = parseRetryAfter(retryAfter);
     this.name = "ApiError";
-    this.detail = apiErrorDetail(rawBody);
-    this.userMessage = apiErrorDisplayMessage(this.detail, rawBody, statusText);
+    this.detail = detail;
+    this.userMessage = this.message;
   }
+}
+
+/** The server refused this reader the resource: sign in again, no access, or not found. */
+export function isAccessRefused(error: unknown): boolean {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
 /** Parses a Retry-After value (delta-seconds or HTTP date) into whole seconds. */
@@ -51,12 +62,37 @@ function apiErrorDisplayMessage(
   rawBody: string,
   statusText: string
 ): string {
-  if (typeof detail === "string") return detail;
-  if (detail && typeof detail === "object" && "message" in detail) {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map(validationMessage).filter(Boolean);
+    if (messages.length) return [...new Set(messages)].join(" ");
+  } else if (detail && typeof detail === "object" && "message" in detail) {
     const message = (detail as { message?: unknown }).message;
-    if (typeof message === "string") return message;
+    if (typeof message === "string" && message) return message;
   }
-  return rawBody || statusText || "Request failed";
+  return plainText(rawBody.trim()) || statusText || "Request failed";
+}
+
+/** One FastAPI validation entry: `{ loc: ["body", "name"], msg: "Field required" }` reads "name: Field required." */
+function validationMessage(entry: unknown): string {
+  if (!entry || typeof entry !== "object") return "";
+  const { loc, msg } = entry as { loc?: unknown; msg?: unknown };
+  if (typeof msg !== "string" || !msg) return "";
+  const field = Array.isArray(loc) ? loc.slice(1).join(".") : "";
+  const text = msg.replace(/^Value error, /, "");
+  return `${field ? `${field}: ` : ""}${text}${/[.!?]$/.test(text) ? "" : "."}`;
+}
+
+/** The part of an error body a person can read: plain text, or a JSON body's own `message`. */
+function plainText(body: string): string {
+  if (body.startsWith("<")) return "";
+  if (!/^[[{]/.test(body)) return body;
+  try {
+    const message = (JSON.parse(body) as { message?: unknown }).message;
+    return typeof message === "string" ? message : "";
+  } catch {
+    return body;
+  }
 }
 
 export function getApiErrorMessage(error: unknown, fallback: string): string {
@@ -715,10 +751,20 @@ export { analyticsApi } from "./analytics";
 export { remoteSyncApi } from "./remoteSync";
 export { llmApi } from "./llm";
 
+/**
+ * An annotation value the property and individual forms hold. They read and
+ * write Turtle source directly, so `datatype` never reaches a JSON endpoint;
+ * the class detail endpoint does not report one.
+ */
+export interface AnnotationValue extends LocalizedString {
+  /** Datatype IRI of a typed literal. Absent for plain, tagged and IRI values. */
+  datatype?: string;
+}
+
 // Annotation update — a single annotation property with its values
 export interface AnnotationUpdate {
   property_iri: string;
-  values: LocalizedString[];
+  values: AnnotationValue[];
 }
 
 // Class update payload for structured editing
