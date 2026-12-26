@@ -142,6 +142,10 @@ function IndividualDetailContent({
   const [editRelationships, setEditRelationships] = useState<RelationshipGroup[]>([]);
 
 
+  // Fields taken in from outside that the form shows only on its next render.
+  const incomingRef = useRef<Partial<IndividualDraftEntry>>({});
+  useEffect(() => { incomingRef.current = {}; });
+
   const editInitializedRef = useRef(false);
   const loadedFormRef = useRef<object | null>(null);
   const toast = useToast();
@@ -160,6 +164,7 @@ function IndividualDetailContent({
       annotations: editAnnotations,
       relationships: editRelationships,
       deprecated: detail?.deprecated ?? false,
+      ...incomingRef.current,
       base: loadedFormRef.current ?? undefined,
       updatedAt: Date.now(),
     };
@@ -298,6 +303,12 @@ function IndividualDetailContent({
     toForm,
     apply: (fields) => {
       applyForm(fields);
+      const { objectAssertions, dataAssertions, ...others } = fields;
+      incomingRef.current = {
+        ...others,
+        ...(objectAssertions && { objectPropertyAssertions: objectAssertions }),
+        ...(dataAssertions && { dataPropertyAssertions: dataAssertions }),
+      };
       if (individualIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", individualIri))) {
         triggerSave();
       }

@@ -134,6 +134,30 @@ describe("class detail real editing and suggestion chains", () => {
     expect(output).toContain('"Added by a colleague"@en');
   });
 
+  it("stores an outside change with a waiting edit before the form shows it", async () => {
+    const { client } = llmHookHarness(); clients.push(client);
+    const save = vi.fn(async () => {});
+    const panel = (refreshKey: number) => <QueryClientProvider client={client}><TooltipProvider><ToastProvider><ClassDetailPanel {...scope} classIri={iri} canEdit onUpdateClass={save} refreshKey={refreshKey} /></ToastProvider></TooltipProvider></QueryClientProvider>;
+    const { rerender } = render(panel(0));
+    const field = await screen.findByDisplayValue("Person");
+    fireEvent.change(field, { target: { value: "Human" } }); fireEvent.blur(field);
+    await waitFor(() => expect(useDraftStore.getState().getDraft(key)).toBeDefined());
+
+    let shown: boolean | undefined; let stored: unknown;
+    const stop = useDraftStore.subscribe(({ drafts }) => {
+      if (shown !== undefined) return;
+      shown = screen.queryByDisplayValue("Added by a colleague") !== null;
+      stored = drafts[key];
+    });
+    currentDetail = { ...detail(), comments: [{ value: "Added by a colleague", lang: "en" }] };
+    rerender(panel(1));
+    await screen.findByDisplayValue("Added by a colleague");
+    stop();
+    expect(shown).toBe(false);
+    const comments = [{ value: "Added by a colleague", lang: "en" }, { value: "" }];
+    expect(stored).toMatchObject({ labels: [{ value: "Human" }], comments, base: { comments } });
+  });
+
   it.each([true, false])("offers sign-in without creating an editable draft when proposals are enabled: %s", async canPropose => {
     const signIn = vi.fn();
     const propose = vi.fn();
