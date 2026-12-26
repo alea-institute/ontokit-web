@@ -136,6 +136,8 @@ function sharedStorage(): PersistStorage<StoredDrafts> | undefined {
         const kept = { ...theirs[account] };
         for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
           if (before[key] === now[key]) continue;
+          // Another tab stored a newer text, as while this one could not write.
+          if (kept[key]?.updatedAt > (now[key] ?? before[key]).updatedAt) continue;
           if (now[key]) kept[key] = now[key];
           else delete kept[key];
         }
