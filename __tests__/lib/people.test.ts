@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSamePerson, peopleWithheld, personName } from "@/lib/people";
+import { isSamePerson, mergedByText, peopleWithheld, personName } from "@/lib/people";
 
 describe("reader privacy helpers", () => {
   it("names a person from the display name, then the ID", () => {
@@ -26,5 +26,18 @@ describe("reader privacy helpers", () => {
     expect(isSamePerson(null, null)).toBe(false);
     expect(isSamePerson(null, "")).toBe(false);
     expect(isSamePerson("u1", undefined)).toBe(false);
+  });
+
+  it.each([
+    ["github", null, "on GitHub"],
+    ["github:octocat", null, "by octocat on GitHub"],
+    ["github:", null, "on GitHub"],
+    ["github:octocat", { name: "Ada" }, "by octocat on GitHub"],
+    ["u1", { name: "Ada" }, "by Ada"],
+    ["u1", null, null],
+    [null, null, null],
+    [undefined, undefined, null],
+  ])("puts who merged %s (%o) in plain words", (mergedBy, user, text) => {
+    expect(mergedByText(mergedBy, user)).toBe(text);
   });
 });
