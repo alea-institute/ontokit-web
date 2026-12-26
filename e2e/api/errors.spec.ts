@@ -11,7 +11,8 @@ for (const rejection of ["anonymous", "unrelated", "invalid Turtle", "invalid sc
     if (rejection === "unrelated") {
       const publicRead = await unrelatedApi.get(`${projectsPath}/${project.id}`);
       expect(publicRead.status()).toBe(200);
-      expect((await publicRead.json()).owner_id).toBe(project.owner_id);
+      // The API hides the owner from readers who are not project members.
+      expect((await publicRead.json()).owner_id).toBeNull();
     }
     const api = rejection === "anonymous" ? anonymousApi : rejection === "unrelated" ? unrelatedApi : ownerApi;
     const data = {
