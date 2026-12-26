@@ -44,6 +44,30 @@ describe("drafts of several tabs", () => {
     expect(labels(await openTab())).toEqual({ [FORUM]: "Forum 1" });
   });
 
+  it("stores a draft that did not fit, along with the next one", async () => {
+    const tab = await openTab();
+    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    expect(() => tab().setDraft(COURT, draft("Court 1"))).toThrow("Full");
+    tab().setDraft(FORUM, draft("Forum 1"));
+    expect(labels(await openTab())).toEqual({ [COURT]: "Court 1", [FORUM]: "Forum 1" });
+  });
+
+  it.each([["was cleared", null], ["cannot be read", "{broken"]])("stores every draft again when the stored copy %s", async (_, copy) => {
+    const tab = await openTab();
+    tab().setDraft(COURT, draft("Court 1"));
+    localStorage.clear();
+    if (copy) localStorage.setItem("ontokit-drafts", copy);
+    tab().setDraft(FORUM, draft("Forum 1"));
+    expect(labels(await openTab())).toEqual({ [COURT]: "Court 1", [FORUM]: "Forum 1" });
+  });
+
+  it("opens over a stored copy that cannot be read", async () => {
+    localStorage.setItem("ontokit-drafts", "{broken");
+    const tab = await openTab();
+    tab().setDraft(COURT, draft("Court 1"));
+    expect(labels(await openTab())).toEqual({ [COURT]: "Court 1" });
+  });
+
   it("keeps the drafts of two accounts apart", async () => {
     const [ann, bo] = [await openTab("ann"), await openTab("bo")];
     ann().setDraft(COURT, draft("Ann's"));
@@ -51,5 +75,39 @@ describe("drafts of several tabs", () => {
     ann().setDraft(FORUM, draft("Ann's forum"));
     expect(labels(await openTab("bo"))).toEqual({ [COURT]: "Bo's" });
     expect(labels(await openTab("ann"))).toEqual({ [COURT]: "Ann's", [FORUM]: "Ann's forum" });
+  });
+
+  describe("after a write that failed", () => {
+    const failOnce = () => vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    const later = { updatedAt: Date.now() + 60_000 };
+
+    it("does not put its older text over a newer one of another tab", async () => {
+      const [a, b] = [await openTab(), await openTab()];
+      failOnce();
+      expect(() => b().setDraft(COURT, draft("Older"))).toThrow("Full");
+      a().setDraft(COURT, { ...draft("Newer"), ...later });
+      b().setDraft(FORUM, draft("Forum"));
+      expect(labels(await openTab())).toEqual({ [COURT]: "Newer", [FORUM]: "Forum" });
+    });
+
+    it("does not remove a newer draft of another tab", async () => {
+      const a = await openTab();
+      a().setDraft(COURT, draft("Shared"));
+      const b = await openTab();
+      failOnce();
+      expect(() => b().clearDraft(COURT)).toThrow("Full");
+      a().setDraft(COURT, { ...draft("Newer"), ...later });
+      b().setDraft(FORUM, draft("Forum"));
+      expect(labels(await openTab())).toEqual({ [COURT]: "Newer", [FORUM]: "Forum" });
+    });
+
+    it("still stores its own text when that is the newer one", async () => {
+      const [a, b] = [await openTab(), await openTab()];
+      a().setDraft(COURT, draft("Older"));
+      failOnce();
+      expect(() => b().setDraft(COURT, { ...draft("Newer"), ...later })).toThrow("Full");
+      b().setDraft(FORUM, draft("Forum"));
+      expect(labels(await openTab())).toEqual({ [COURT]: "Newer", [FORUM]: "Forum" });
+    });
   });
 });

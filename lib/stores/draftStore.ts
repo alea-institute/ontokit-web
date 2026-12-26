@@ -110,6 +110,15 @@ function sharedStorage(): PersistStorage<StoredDrafts> | undefined {
   const byAccount = (state: Partial<StoredDrafts> | undefined) =>
     allDrafts({ ownerId: null, drafts: state?.drafts ?? {}, otherDrafts: state?.otherDrafts ?? {} });
 
+  /** The stored copy, or null when there is none or it cannot be read. */
+  const readStored = (name: string) => {
+    try {
+      return stored.getItem(name) as { state?: StoredDrafts } | null;
+    } catch {
+      return null;
+    }
+  };
+
   return {
     getItem: (name) => {
       const value = stored.getItem(name) as ReturnType<PersistStorage<StoredDrafts>["getItem"]> & { state?: StoredDrafts } | null;
@@ -118,20 +127,26 @@ function sharedStorage(): PersistStorage<StoredDrafts> | undefined {
     },
     setItem: (name, value) => {
       const mine = byAccount(value.state);
-      const theirs = byAccount((stored.getItem(name) as { state?: StoredDrafts } | null)?.state);
-      for (const account of new Set([...Object.keys(known), ...Object.keys(mine)])) {
-        const [before = {}, now = {}] = [known[account], mine[account]];
+      const copy = readStored(name);
+      const theirs = byAccount(copy?.state);
+      // With no copy to add to, such as after the browser cleared it, write every draft of this tab.
+      const written = copy ? known : {};
+      for (const account of new Set([...Object.keys(written), ...Object.keys(mine)])) {
+        const [before = {}, now = {}] = [written[account], mine[account]];
         const kept = { ...theirs[account] };
         for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
           if (before[key] === now[key]) continue;
+          // Another tab stored a newer text, as while this one could not write.
+          if (kept[key]?.updatedAt > (now[key] ?? before[key]).updatedAt) continue;
           if (now[key]) kept[key] = now[key];
           else delete kept[key];
         }
         theirs[account] = kept;
       }
-      known = mine;
       const { drafts, otherDrafts } = openDrafts(null, theirs);
-      return stored.setItem(name, { ...value, state: { drafts, otherDrafts } });
+      stored.setItem(name, { ...value, state: { drafts, otherDrafts } });
+      // Only now: a write that fails, as in a full storage, leaves its drafts for the next one.
+      known = mine;
     },
     removeItem: (name) => {
       known = {};
