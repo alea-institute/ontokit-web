@@ -30,6 +30,7 @@ import { useProject } from "@/lib/hooks/useProject";
 import { useProjectViewer } from "@/lib/hooks/useProjectViewer";
 import { useLLMGate } from "@/lib/hooks/useLLMGate";
 import { ConnectionStatus } from "@/components/ui/ConnectionStatus";
+import { draftKey, useDraftStore } from "@/lib/stores/draftStore";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
@@ -915,6 +916,13 @@ export default function EditorPage() {
   const handleDeleteConfirm = useCallback(async () => {
     if (!deleteTargetIri || !canWrite) return;
 
+    // An unsaved draft goes with the class. Taken out first, so that a form closing
+    // on it saves nothing, and put back if the class stays.
+    const { getDraft, clearDraft, setDraft } = useDraftStore.getState();
+    const deletedDraftKey = draftKey(projectId, activeBranch || "main", deleteTargetIri);
+    const draft = getDraft(deletedDraftKey);
+    if (draft) clearDraft(deletedDraftKey);
+
     // Optimistic removal
     removeOptimisticNode(deleteTargetIri);
 
@@ -938,6 +946,7 @@ export default function EditorPage() {
     } catch (err) {
       // A stale revision is captured by the source guard, which shows the
       // conflict recovery UI; the toast explains why the class came back.
+      if (draft && !getDraft(deletedDraftKey)) setDraft(deletedDraftKey, draft);
       toast.error(
         "Failed to delete class",
         err instanceof Error ? err.message : "Unknown error"
@@ -945,7 +954,7 @@ export default function EditorPage() {
       // Reload tree to restore state
       loadRootClasses();
     }
-  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, saveEntityEdit, refreshAfterDirectEntitySave]);
+  }, [projectId, deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, saveEntityEdit, refreshAfterDirectEntitySave]);
 
   // Handle update class (form-based editing)
   // Routes through source save: modifies the Turtle text and commits via PUT /source
