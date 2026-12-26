@@ -1,8 +1,8 @@
 /** Stands where "No results" would, so a failed search never reads as an empty one. */
-export function SearchFailure({ onRetry }: { onRetry: () => void }) {
+export function SearchFailure({ onRetry, message = "The search failed, so matches may exist." }: { onRetry: () => void; message?: string }) {
   return (
     <div className="flex flex-col items-center gap-2 px-3 py-3 text-center text-sm">
-      <p role="alert" className="text-red-700 dark:text-red-400">The search failed, so matches may exist.</p>
+      <p role="alert" className="text-red-700 dark:text-red-400">{message}</p>
       <button
         type="button"
         onClick={onRetry}

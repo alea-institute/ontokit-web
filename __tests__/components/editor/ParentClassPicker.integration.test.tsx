@@ -108,6 +108,41 @@ describe("parent selection through search, ranking and Turtle persistence", () =
     expect(screen.queryByRole("button", { name: /Parent/ })).toBeNull();
   });
 
+  it("settles every result, and the next search, from the short list of subclasses", async () => {
+    const names = ["Below", ...Array.from({ length: 19 }, (_, i) => `Other${i}`)];
+    route = url => {
+      if (url.pathname.endsWith("/ontology/search")) return json({ results: names.map(n => ({ iri: `https://example.test/${n}`, label: `${n} for ${url.searchParams.get("q")}`, entity_type: "class", deprecated: false })), total: 20 });
+      if (url.pathname.endsWith("/children")) return json({ nodes: [{ iri: "https://example.test/Below", label: "Below", child_count: 0 }], total_classes: 21 });
+      return url.pathname.includes("/ontology/classes/") ? json({ parent_iris: decodeURIComponent(url.pathname).endsWith("/Below") ? [child] : [], child_count: 1 }) : undefined;
+    };
+    mount(); search("a");
+    expect((await screen.findByRole("button", { name: /Below for a .*Sits below this class/ }) as HTMLButtonElement).disabled).toBe(true);
+    search("ab");
+    await screen.findByRole("button", { name: /Below for ab .*Sits below this class/ });
+    expect(request.mock.calls.filter(([url]) => /\/ontology\/(classes|tree)\//.test(String(url)))).toHaveLength(2);
+  });
+
+  it("offers the classes it could check when one check fails, and checks that one again", async () => {
+    let status = 403;
+    route = url => {
+      if (url.pathname.endsWith("/ontology/search")) return json({ results: ["Parent", "Other"].map(n => ({ iri: `https://example.test/${n}`, label: n, entity_type: "class", deprecated: false })), total: 2 });
+      if (!url.pathname.includes("/ontology/classes/")) return undefined;
+      return decodeURIComponent(url.pathname).endsWith("/Other") ? json({ parent_iris: [], child_count: 1 }, status) : json({ parent_iris: [], child_count: 1 });
+    };
+    const view = mount(); search("e");
+    const other = await screen.findByRole("button", { name: /Other Could not check where this class sits/ }) as HTMLButtonElement;
+    expect(other.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Parent$/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("alert").textContent).toBe("Some classes could not be checked.");
+    status = 200;
+    const asked = () => request.mock.calls.filter(([url]) => String(url).includes("/ontology/classes/")).length;
+    const before = asked();
+    fireEvent.click(screen.getByRole("button", { name: "Search again" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Other$/ }));
+    expect(asked()).toBe(before + 1);
+    expect(view.select).toHaveBeenCalledExactlyOnceWith("https://example.test/Other", "Other");
+  });
+
   it("cancels a queued search when unmounted before the debounce expires", async () => {
     vi.useFakeTimers();
     try {

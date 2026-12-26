@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { AlertTriangle, CornerDownRight, Loader2 } from "lucide-react";
 import { ParentClassPicker } from "@/components/editor/ParentClassPicker";
 import { Button } from "@/components/ui/button";
@@ -75,6 +75,8 @@ function OrphanDialogBody({ prompt, session, projectId, accessToken, branch }: O
   const [expanded, setExpanded] = useState(false);
   const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
 
+  const orphanIris = useMemo(() => orphans.map(({ iri }) => iri), [orphans]);
+
   const options = [...suggestions.filter(({ iri }) => !(shared && iri === shared.iri)), ...added.filter(({ iri }) => !suggestions.some((known) => known.iri === iri))];
   const needsPick = policy === "reparent" && parent === EACH && !everyClassHasOne;
   const selected = prompt.item ? [prompt.item.change_id] : [];
@@ -140,7 +142,8 @@ function OrphanDialogBody({ prompt, session, projectId, accessToken, branch }: O
           projectId={projectId}
           accessToken={accessToken}
           branch={branch}
-          excludeIris={orphans.map(({ iri }) => iri)}
+          excludeIris={orphanIris}
+          movedIris={orphanIris}
           onSelect={(iri, label) => {
             setAdded((known) => (known.some((entry) => entry.iri === iri) ? known : [...known, { iri, label }]));
             setParent(iri);
