@@ -172,10 +172,11 @@ export function EntitySearchCombobox({
           )}
           title={searchMode === "semantic" ? "Semantic search (on)" : "Switch to semantic search"}
           aria-label="Toggle semantic search"
+          aria-pressed={searchMode === "semantic"}
         >
           <Brain className="h-3.5 w-3.5" />
         </button>
-        <button onClick={onClose} className="rounded-sm p-0.5 hover:bg-slate-100 dark:hover:bg-slate-600">
+        <button type="button" onClick={onClose} aria-label="Close search" className="rounded-sm p-0.5 hover:bg-slate-100 dark:hover:bg-slate-600">
           <X className="h-3.5 w-3.5 text-slate-400" />
         </button>
       </div>

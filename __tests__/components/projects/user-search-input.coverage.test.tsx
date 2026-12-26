@@ -126,7 +126,7 @@ describe("UserSearchInput through the real user settings API and client", () => 
     await search();
     fireEvent.mouseDown(screen.getAllByRole("option")[0]);
     expect(screen.getByText("coverage-a")).toBeDefined();
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(input().value).toBe("");
     expect(document.activeElement).toBe(input());
     expect(screen.getByText("none")).toBeDefined();
