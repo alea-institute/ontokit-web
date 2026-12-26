@@ -6,7 +6,8 @@ import type { OWLClassDetail } from "@/lib/api/client";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { RELATIONSHIP_PROPERTY_IRIS } from "@/lib/ontology/annotationProperties";
-import type { SaveOrigin } from "@/lib/editor/autoSave";
+import type { SaveOrigin, UpdateClassHandler } from "@/lib/editor/autoSave";
+import { mergeForm } from "@/lib/editor/mergeForm";
 import { useOpenForm } from "@/lib/editor/openForms";
 
 export type SaveStatus = "idle" | "draft" | "saving" | "saved" | "error";
@@ -19,8 +20,12 @@ interface UseAutoSaveOptions {
   classDetail: OWLClassDetail | null;
   /** The form as last loaded, kept with each draft so that a later restore can tell what the author changed. */
   loadedFormRef?: React.RefObject<object | null>;
+  /** When `classDetail` was requested, on the `performance.now()` clock. */
+  detailLoadedAt?: number;
+  /** The form that a class fills in. */
+  toForm?: (detail: OWLClassDetail) => EditState;
   canEdit: boolean;
-  onUpdateClass?: (classIri: string, data: ClassUpdatePayload) => Promise<void>;
+  onUpdateClass?: UpdateClassHandler;
   onError?: (msg: string) => void;
   /** Announces the first successful navigate-away auto-save for this browser profile. */
   onFirstAutoSave?: () => void;
@@ -30,7 +35,7 @@ interface UseAutoSaveOptions {
   onSuggestSave?: (classIri: string, data: ClassUpdatePayload, label: string) => Promise<void>;
 }
 
-interface EditState {
+export interface EditState {
   labels: LocalizedString[];
   comments: LocalizedString[];
   parentIris: string[];
@@ -52,12 +57,44 @@ export interface UseAutoSaveReturn {
   clearRestoredDraft: () => void;
 }
 
+/** Everything a save writes: the form, and what the class holds that the form does not show. */
+function toPayload(form: EditState, detail: OWLClassDetail | null): ClassUpdatePayload {
+  const cleanAnnotations = annotationsToSave(form.annotations, detail?.annotations);
+
+  // Explicit empty updates remove managed predicates after a group is
+  // cleared or changes property. Omitted unrelated annotations stay intact.
+  const relationshipAnnotations: AnnotationUpdate[] = form.relationships
+    .map((g) => ({
+      property_iri: g.property_iri,
+      values: g.targets.map((t) => ({ value: t.iri, lang: "" })),
+    }));
+
+  for (const annotation of detail?.annotations ?? []) {
+    if (RELATIONSHIP_PROPERTY_IRIS.has(annotation.property_iri)
+      && !relationshipAnnotations.some((group) => group.property_iri === annotation.property_iri)) {
+      relationshipAnnotations.push({ property_iri: annotation.property_iri, values: [] });
+    }
+  }
+
+  return {
+    labels: form.labels.filter((l) => l.value.trim()),
+    comments: form.comments.filter((c) => c.value.trim()),
+    parent_iris: form.parentIris,
+    annotations: [...cleanAnnotations, ...relationshipAnnotations],
+    deprecated: detail?.deprecated,
+    equivalent_iris: detail?.equivalent_iris ?? undefined,
+    disjoint_iris: detail?.disjoint_iris ?? undefined,
+  };
+}
+
 export function useAutoSave({
   projectId,
   branch,
   classIri,
   classDetail,
   loadedFormRef,
+  detailLoadedAt,
+  toForm,
   canEdit,
   onUpdateClass,
   onError,
@@ -79,6 +116,7 @@ export function useAutoSave({
   // Refs to hold current edit state so flush closure reads latest values
   const editStateRef = useRef<EditState | null>(null);
   const classDetailRef = useRef<OWLClassDetail | null>(null);
+  const detailLoadedAtRef = useRef(detailLoadedAt);
   const scopeKey = JSON.stringify([projectId, branch, classIri]);
   const scopeRef = useRef({ key: scopeKey });
   if (scopeRef.current.key !== scopeKey) scopeRef.current = { key: scopeKey };
@@ -92,9 +130,12 @@ export function useAutoSave({
   // in that gap still needs the values the form shows but does not edit.
   const detailScopeRef = useRef(scopeKey);
   useEffect(() => {
-    if (classDetail || detailScopeRef.current !== scopeKey) classDetailRef.current = classDetail;
+    if (classDetail || detailScopeRef.current !== scopeKey) {
+      classDetailRef.current = classDetail;
+      detailLoadedAtRef.current = detailLoadedAt;
+    }
     detailScopeRef.current = scopeKey;
-  }, [classDetail, scopeKey]);
+  }, [classDetail, detailLoadedAt, scopeKey]);
 
   // Check for restored draft on class change, and once the session says whose drafts these are
   useEffect(() => {
@@ -200,40 +241,22 @@ export function useAutoSave({
     setSaveError(null);
 
     try {
-      const cleanAnnotations = annotationsToSave(draft.annotations, detail?.annotations);
-
-      // Explicit empty updates remove managed predicates after a group is
-      // cleared or changes property. Omitted unrelated annotations stay intact.
-      const relationshipAnnotations: AnnotationUpdate[] = draft.relationships
-        .map((g) => ({
-          property_iri: g.property_iri,
-          values: g.targets.map((t) => ({ value: t.iri, lang: "" })),
-        }));
-
-      for (const annotation of detail?.annotations ?? []) {
-        if (RELATIONSHIP_PROPERTY_IRIS.has(annotation.property_iri)
-          && !relationshipAnnotations.some((group) => group.property_iri === annotation.property_iri)) {
-          relationshipAnnotations.push({ property_iri: annotation.property_iri, values: [] });
-        }
-      }
-
-      const validLabels = draft.labels.filter((l) => l.value.trim());
-
-      const payload: ClassUpdatePayload = {
-        labels: validLabels,
-        comments: draft.comments.filter((c) => c.value.trim()),
-        parent_iris: draft.parentIris,
-        annotations: [...cleanAnnotations, ...relationshipAnnotations],
-        deprecated: detail?.deprecated,
-        equivalent_iris: detail?.equivalent_iris ?? undefined,
-        disjoint_iris: detail?.disjoint_iris ?? undefined,
-      };
+      const payload = toPayload(draft, detail);
 
       if (saveMode === "suggest" && onSuggestSave) {
-        const label = validLabels[0]?.value || classIri;
+        const label = payload.labels[0]?.value || classIri;
         await onSuggestSave(classIri, payload, label);
       } else if (onUpdateClass) {
-        await onUpdateClass(classIri, payload);
+        const { base } = draft;
+        const loadedAt = classDetailRef.current ? detailLoadedAtRef.current : undefined;
+        if (base && toForm && loadedAt !== undefined) {
+          await onUpdateClass(classIri, payload, {
+            loadedAt,
+            rebase: (current) => toPayload({ ...draft, ...mergeForm(base as EditState, draft, toForm(current)) }, current),
+          });
+        } else {
+          await onUpdateClass(classIri, payload);
+        }
       }
       // A successful write owns only the exact draft it submitted. A timestamp
       // cannot distinguish edits made in the same clock tick.
@@ -266,7 +289,7 @@ export function useAutoSave({
     } finally {
       if (flushingRef.current === scope) flushingRef.current = null;
     }
-  }, [classIri, branch, projectId, canEdit, saveMode, onUpdateClass, onSuggestSave, getDraft, clearDraft]);
+  }, [classIri, branch, projectId, canEdit, saveMode, toForm, onUpdateClass, onSuggestSave, getDraft, clearDraft]);
 
   useOpenForm(flushToGit, classIri && branch ? draftKey(projectId, branch, classIri) : null);
 
