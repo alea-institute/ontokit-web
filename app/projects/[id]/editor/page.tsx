@@ -388,6 +388,7 @@ export default function EditorPage() {
     projectId,
     accessToken: session?.accessToken,
     activeBranch,
+    ontologyPath: project?.git_ontology_path,
     sourceRevision,
     setSourceSnapshot,
     reloadSourceContent,

@@ -964,6 +964,21 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(screen.queryByText('Updated "Unsaved human"')).toBeNull();
   });
 
+  it("finds a save whose answer was lost in a project whose file has another name", async () => {
+    projectResponse = { ...projectResponse, git_ontology_path: "terms/law.ttl" };
+    const answer = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(input, "http://localhost");
+      if (pathname.endsWith("/revisions/file") && searchParams.get("filename") !== "terms/law.ttl") return json({ detail: "No such file" }, 404);
+      const response = await answer(input, init);
+      if (pathname.endsWith("/source")) throw new TypeError("Failed to fetch");
+      return response;
+    }));
+    await editAndSave(await openSuggestionForm("class"), "Human");
+    await screen.findByText('Updated "Human"');
+    expect(savedBodies).toHaveLength(1);
+  });
+
   it.each(["class", "objectProperty", "individual"])("adds a %s snippet to the loaded source without losing existing entities", async entityType => {
     mount(); await screen.findByText("Person");
     await act(async () => { fireEvent.mouseEnter(screen.getByRole("button", { name: "Source" })); });

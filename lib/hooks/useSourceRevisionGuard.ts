@@ -24,6 +24,8 @@ interface UseSourceRevisionGuardOptions {
   projectId: string;
   accessToken?: string;
   activeBranch?: string;
+  /** The project's file, as the source is read by. */
+  ontologyPath?: string;
   sourceRevision: string | null;
   setSourceSnapshot: (content: string, revision: string) => void;
   reloadSourceContent: () => Promise<RevisionFileResponse | undefined>;
@@ -34,6 +36,7 @@ export function useSourceRevisionGuard({
   projectId,
   accessToken,
   activeBranch,
+  ontologyPath,
   sourceRevision,
   setSourceSnapshot,
   reloadSourceContent,
@@ -99,9 +102,9 @@ export function useSourceRevisionGuard({
     const answered = error instanceof ApiError && error.status !== 502 && error.status !== 504;
     if (answered && !(error.status === 409 && unansweredRef.current === content)) return null;
     unansweredRef.current = content;
-    const stored = await revisionsApi.getFileAtVersion(projectId, branch, token).catch(() => null);
+    const stored = await revisionsApi.getFileAtVersion(projectId, branch, token, ontologyPath).catch(() => null);
     return stored?.revision && stored.content === content ? stored.revision : null;
-  }, [projectId]);
+  }, [ontologyPath, projectId]);
 
   const saveSource = useCallback(async (
     content: string,
