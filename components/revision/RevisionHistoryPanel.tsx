@@ -2,7 +2,7 @@
 
 import { branchDisplayName } from "@/lib/ontology/suggestionBranch";
 import { useEffect, useRef, useState } from "react";
-import { isAccessRefused } from "@/lib/api/client";
+import { getApiErrorMessage, isAccessRefused } from "@/lib/api/client";
 import { revisionsApi, type RevisionCommit } from "@/lib/api/revisions";
 import { calendarDaysAgo, cn } from "@/lib/utils";
 import {
@@ -49,6 +49,9 @@ export function RevisionHistoryPanel({
   // The history on screen. A renewed token asks for the same history again, so that
   // load runs behind it and replaces it only with an answer.
   const shownRef = useRef<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // "Try again" goes away with the failure, so focus moves to what replaces it.
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -75,14 +78,14 @@ export function RevisionHistoryPanel({
       } catch (err) {
         if (cancelled || (isBehind && !isAccessRefused(err))) return;
         shownRef.current = null;
-        setError(err instanceof Error ? err.message : "Failed to load history");
+        setError(getApiErrorMessage(err, "Failed to load history"));
       } finally {
         if (!cancelled) setIsLoading(false);
       }
     };
     void loadHistory();
     return () => { cancelled = true; };
-  }, [isOpen, projectId, accessToken]);
+  }, [isOpen, projectId, accessToken, attempt]);
 
   const handleSelectCommit = (commit: RevisionCommit) => {
     setSelectedHash(commit.hash);
@@ -168,14 +171,18 @@ export function RevisionHistoryPanel({
             commits={commits}
           />
         ) : (
-          <div className="h-full overflow-y-auto">
+          <div ref={listRef} tabIndex={-1} className="h-full overflow-y-auto focus:outline-hidden">
             {isLoading ? (
-              <div className="flex items-center justify-center py-8">
+              <div role="status" className="flex items-center justify-center py-8">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
+                <span className="sr-only">Loading history</span>
               </div>
             ) : error ? (
-              <div className="px-4 py-8 text-center text-sm text-red-500">
-                {error}
+              <div role="alert" className="px-4 py-8 text-center text-sm text-red-600 dark:text-red-400">
+                <p className="break-words">{error}</p>
+                <Button variant="outline" size="sm" className="mt-3" onClick={() => { listRef.current?.focus(); setAttempt((n) => n + 1); }}>
+                  Try again
+                </Button>
               </div>
             ) : commits.length === 0 ? (
               <div className="px-4 py-8 text-center text-sm text-slate-500">
