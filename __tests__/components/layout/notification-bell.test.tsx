@@ -408,3 +408,15 @@ describe("NotificationBell — PR Party rows", () => {
     expect(document.getElementById(panelId!)?.textContent).toContain("Notifications");
   });
 });
+
+describe("NotificationBell on a phone", () => {
+  it("moves the panel back on screen when it runs past the left edge", async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: -40, right: 280 } as DOMRect);
+    setupHook();
+    render(<NotificationBell />);
+    const bell = screen.getByRole("button", { name: "Notifications" });
+    await userEvent.click(bell);
+    expect(document.getElementById(bell.getAttribute("aria-controls")!)!.style.translate).toBe("48px");
+    rect.mockRestore();
+  });
+});
