@@ -7,6 +7,7 @@ import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { DatatypeWarning } from "@/components/editor/DatatypeWarning";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
+import { TextValueField } from "@/components/editor/TextValueField";
 import { projectOntologyApi } from "@/lib/api/client";
 import { datatypeProblem } from "@/lib/ontology/datatypes";
 import type { PropertyAssertion } from "@/lib/ontology/entityDetailExtractors";
@@ -320,16 +321,19 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd, 
               // A value and its language are added together, once focus leaves both.
               onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) handleAddData(); }}
             >
-              <input
-                type="text"
+              <TextValueField
                 value={dataValue}
-                onChange={(e) => setDataValue(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
+                onValueChange={setDataValue}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  handleAddData();
+                }}
                 placeholder={selectedPropIri ? "Enter value..." : "Select a property first"}
                 aria-label="Data property value"
                 aria-describedby={datatype && warningId}
                 disabled={!selectedPropIri}
-                className="min-w-0 flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500 dark:disabled:bg-slate-800"
+                className="rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500 dark:disabled:bg-slate-800"
               />
               {datatype ? (
                 <span className="mt-1.5 flex"><DatatypeTag datatype={datatype} /></span>

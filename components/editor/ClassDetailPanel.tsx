@@ -38,6 +38,7 @@ import { labelRowName } from "@/lib/editor/labelRowName";
 import { cn, getLocalName, getPreferredLabel } from "@/lib/utils";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
+import { TextValueField } from "@/components/editor/TextValueField";
 import { ParentClassPicker } from "@/components/editor/ParentClassPicker";
 import { AnnotationRow } from "@/components/editor/standard/AnnotationRow";
 import { InlineAnnotationAdder } from "@/components/editor/standard/InlineAnnotationAdder";
@@ -1245,14 +1246,14 @@ function ClassDetailContent({
                   return (
                     <div key={index} className="flex items-center gap-2">
                       <label htmlFor={`${labelId}-${index}`} className="sr-only">Primary label {rowName}</label>
-                      <input
+                      <TextValueField
                         id={`${labelId}-${index}`}
-                        type="text"
+                        oneLine
                         value={label.value}
-                        onChange={(e) => updateLabel(index, "value", e.target.value)}
+                        onValueChange={(text) => updateLabel(index, "value", text)}
                         onBlur={() => triggerSave()}
                         placeholder="Label text"
-                        className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                       />
                       <LanguagePicker
                         ariaLabel={`Primary label language ${rowName}`}
@@ -1386,14 +1387,14 @@ function ClassDetailContent({
                   const isGhost = index === editComments.length - 1 && comment.value.trim() === "";
                   return (
                     <div key={index} className="flex items-start gap-2">
-                      <textarea
+                      <TextValueField
                         aria-label={`Comment (${comment.lang || "no language"}), row ${index + 1}`}
                         value={comment.value}
-                        onChange={(e) => updateComment(index, "value", e.target.value)}
+                        onValueChange={(text) => updateComment(index, "value", text)}
                         onBlur={() => triggerSave()}
                         placeholder={isGhost ? "Add another Comment \u2014 or translation." : ""}
                         rows={isGhost ? 1 : 2}
-                        className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                       />
                       <div className="mt-1 shrink-0">
                         <LanguagePicker

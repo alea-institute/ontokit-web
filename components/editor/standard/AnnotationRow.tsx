@@ -6,6 +6,7 @@ import { getAnnotationPropertyInfo } from "@/lib/ontology/annotationProperties";
 import { DatatypeTag } from "@/components/editor/DatatypeTag";
 import { DatatypeWarning } from "@/components/editor/DatatypeWarning";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
+import { TextValueField } from "@/components/editor/TextValueField";
 
 interface AnnotationRowProps {
   propertyIri: string;
@@ -37,7 +38,6 @@ export function AnnotationRow({
   placeholder = "Value",
 }: AnnotationRowProps) {
   const { displayLabel, curie } = getAnnotationPropertyInfo(propertyIri);
-  const isLongValue = value.length > 80;
   const warningId = useId();
 
   const row = (
@@ -50,29 +50,15 @@ export function AnnotationRow({
           {displayLabel}
         </span>
       )}
-      {isLongValue ? (
-        <textarea
-          value={value}
-          onChange={(e) => onValueChange(e.target.value)}
-          onBlur={onBlur}
-          placeholder={placeholder}
-          rows={2}
-          aria-describedby={datatype && warningId}
-          aria-label={`${displayLabel} value`}
-          className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
-        />
-      ) : (
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => onValueChange(e.target.value)}
-          onBlur={onBlur}
-          placeholder={placeholder}
-          aria-describedby={datatype && warningId}
-          aria-label={`${displayLabel} value`}
-          className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
-        />
-      )}
+      <TextValueField
+        value={value}
+        onValueChange={onValueChange}
+        onBlur={onBlur}
+        placeholder={placeholder}
+        aria-describedby={datatype && warningId}
+        aria-label={`${displayLabel} value`}
+        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+      />
       {datatype ? (
         <span className="mt-1.5 flex"><DatatypeTag datatype={datatype} /></span>
       ) : (

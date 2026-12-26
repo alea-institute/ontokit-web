@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LanguagePicker } from "@/components/editor/LanguagePicker";
+import { TextValueField } from "@/components/editor/TextValueField";
 import {
   ANNOTATION_PROPERTIES,
   getAnnotationPropertiesByVocabulary,
@@ -26,7 +27,7 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
 
   const containerRef = useRef<HTMLDivElement>(null);
   const propertyInputRef = useRef<HTMLInputElement>(null);
-  const valueInputRef = useRef<HTMLInputElement>(null);
+  const valueInputRef = useRef<HTMLTextAreaElement>(null);
 
   // Click outside to close dropdown
   useEffect(() => {
@@ -79,7 +80,7 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
   };
 
   const handleValueKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && selectedProperty && value.trim()) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && selectedProperty && value.trim()) {
       e.preventDefault();
       handleCommit();
     }
@@ -182,17 +183,16 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
           className="flex items-start gap-2"
           onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) handleCommit(); }}
         >
-          <input
+          <TextValueField
             ref={valueInputRef}
-            type="text"
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onValueChange={setValue}
             onKeyDown={handleValueKeyDown}
             placeholder={selectedProperty ? "Enter value..." : "Select a property first"}
             disabled={!selectedProperty}
             aria-label="Annotation value"
             className={cn(
-              "min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500",
+              "rounded-md border px-2.5 py-1.5 text-sm focus:border-primary-500 focus:outline-hidden focus:ring-1 focus:ring-primary-500",
               selectedProperty
                 ? "border-dashed border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                 : "border-dashed border-slate-200 bg-slate-50 text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500"

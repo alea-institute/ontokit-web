@@ -64,10 +64,11 @@ describe("AnnotationRow", () => {
     expect(screen.getByTestId("lang-picker")).toBeTruthy();
   });
 
-  it("renders with a text input for short values", () => {
+  it("renders short values on one line, in the same kind of field as long ones", () => {
     render(<AnnotationRow {...defaultProps} />);
-    const input = screen.getByLabelText("Label value") as HTMLInputElement;
-    expect(input.tagName).toBe("INPUT");
+    const input = screen.getByLabelText("Label value") as HTMLTextAreaElement;
+    expect(input.tagName).toBe("TEXTAREA");
+    expect(input.rows).toBe(1);
     expect(input.value).toBe("Hello");
   });
 
