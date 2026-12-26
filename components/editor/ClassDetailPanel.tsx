@@ -529,7 +529,8 @@ function ClassDetailContent({
         } else {
           setError(err instanceof Error ? err.message : "Failed to load class details");
         }
-        setDetailResult(null);
+        // A refresh that fails for now leaves the form as it was, with what is typed in it.
+        setDetailResult((held) => (!is404 && held?.key === detailKey ? held : null));
         setClassIssues([]);
       } finally {
         if (!cancelled) {
@@ -1000,13 +1001,14 @@ function ClassDetailContent({
     );
   };
 
-  // Keep a saved suggestion's review mounted across refreshes.
+  // A refresh, such as the one after a save, leaves the form in place. The author may
+  // still be typing in it, and a spinner in its stead would drop the focus and the keys.
   const reviewingBatch = classDetail && (childrenSuggestions.hasBatch || siblingsSuggestions.hasBatch);
-  const showLoading = isLoading && !reviewingBatch && !reviewDetail;
+  const showLoading = isLoading && !classDetail && !reviewDetail;
 
-  // Start reads on selection. When a refresh hides already-loaded detail,
-  // resume its subscriptions on remount so stale panels refetch as before.
-  const subscribeToSecondaryReads = !classDetail || !showLoading;
+  // Start reads on selection. A refresh pauses these subscriptions, and
+  // resuming them makes stale panels refetch.
+  const subscribeToSecondaryReads = !classDetail || !isLoading || !!reviewingBatch || !!reviewDetail;
   const crossReferences = useCrossReferences(projectId, classIri, accessToken, branch, subscribeToSecondaryReads);
   const history = useEntityHistory(projectId, classIri, accessToken, branch, undefined, subscribeToSecondaryReads);
   const similarConcepts = useSimilarEntities(projectId, classIri, accessToken, branch, undefined, subscribeToSecondaryReads);
@@ -1037,7 +1039,7 @@ function ClassDetailContent({
     return <ReviewDetailFallback detail={reviewDetail} iri={classIri}>{error && <p role="alert" className="text-sm">{error}</p>}</ReviewDetailFallback>;
   }
 
-  if (error) {
+  if (error && !classDetail) {
     return (
       <div className="p-6">
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-center dark:border-red-900/50 dark:bg-red-900/20">
