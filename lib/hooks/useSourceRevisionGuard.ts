@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState } from "react";
 import {
+  ApiError,
   getSourceRevisionConflict,
   projectOntologyApi,
   type SourceContentSaveResponse,
   type SourceRevisionConflictDetail,
 } from "@/lib/api/client";
-import type { RevisionFileResponse } from "@/lib/api/revisions";
+import { revisionsApi, type RevisionFileResponse } from "@/lib/api/revisions";
 
 export interface SourceRevisionConflictState {
   detail: SourceRevisionConflictDetail;
@@ -89,6 +90,19 @@ export function useSourceRevisionGuard({
     return baseRevision;
   }, [activeBranch, conflict, recordConflict, sourceRevision]);
 
+  /**
+   * A save whose answer never arrived may still have been stored. It was if the
+   * branch now holds exactly what was sent, which this returns as the answer.
+   */
+  const unansweredRef = useRef<string | null>(null);
+  const findUnansweredSave = useCallback(async (error: unknown, content: string, token: string, branch: string) => {
+    const answered = error instanceof ApiError && error.status !== 502 && error.status !== 504;
+    if (answered && !(error.status === 409 && unansweredRef.current === content)) return null;
+    unansweredRef.current = content;
+    const stored = await revisionsApi.getFileAtVersion(projectId, branch, token).catch(() => null);
+    return stored?.revision && stored.content === content ? stored.revision : null;
+  }, [projectId]);
+
   const saveSource = useCallback(async (
     content: string,
     commitMessage: string,
@@ -116,6 +130,12 @@ export function useSourceRevisionGuard({
       }
       return response;
     } catch (error) {
+      const revision = await findUnansweredSave(error, content, accessToken, activeBranch);
+      if (revision && revision !== baseRevision) {
+        unansweredRef.current = null;
+        if (scopeRef.current.epoch === scopeEpoch) setSourceSnapshot(content, revision);
+        return { success: true, commit_hash: revision, commit_message: commitMessage, branch: activeBranch };
+      }
       const conflictError = captureConflict(error, content);
       throw conflictError ?? error;
     }
@@ -124,6 +144,7 @@ export function useSourceRevisionGuard({
     activeBranch,
     captureConflict,
     conflict,
+    findUnansweredSave,
     projectId,
     setSourceSnapshot,
     scopeEpoch,

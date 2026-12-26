@@ -44,6 +44,33 @@ function scopedSetup() {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('source revision guard HTTP reconciliation', () => {
+  it('takes a save as done when its answer was lost but the branch holds it', async () => {
+    const { result, fetcher } = scopedSetup();
+    fetcher.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(jsonResponse({ content: 'mine', revision: 'r2' }));
+    await expect(act(() => result.current.saveSource('mine', 'Edit'))).resolves.toMatchObject({ commit_hash: 'r2' });
+    expect(result.current.conflict).toBeNull();
+  });
+
+  it('finds the lost save on the next try when the connection was still down', async () => {
+    const { result, fetcher, setSourceSnapshot } = scopedSetup();
+    fetcher.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await act(async () => { await expect(result.current.saveSource('mine', 'Edit')).rejects.toThrow('Failed to fetch'); });
+    expect(setSourceSnapshot).not.toHaveBeenCalled();
+    const moved = { code: 'SOURCE_REVISION_CONFLICT', message: 'Branch advanced', base_revision: 'r1', current_revision: 'r2', branch: 'main' };
+    fetcher.mockResolvedValueOnce(jsonResponse({ detail: moved }, 409)).mockResolvedValueOnce(jsonResponse({ content: 'mine', revision: 'r2' }));
+    await act(() => result.current.saveSource('mine', 'Edit'));
+    expect(setSourceSnapshot).toHaveBeenCalledExactlyOnceWith('mine', 'r2');
+    expect(result.current.conflict).toBeNull();
+  });
+
+  it.each([['the old text', 'original', 'r1'], ['other text', 'theirs', 'r2']])('reports the failure when the branch holds %s', async (_name, content, revision) => {
+    const { result, fetcher, setSourceSnapshot } = scopedSetup();
+    fetcher.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(jsonResponse({ content, revision }));
+    await act(async () => { await expect(result.current.saveSource('mine', 'Edit')).rejects.toThrow('Failed to fetch'); });
+    expect(setSourceSnapshot).not.toHaveBeenCalled();
+  });
+
   it('preserves a conflicted draft, blocks repeats, reloads and saves against the new revision', async () => {
     const { result, respond, fetcher, onLoadLatest } = setup();
     respond(409);
