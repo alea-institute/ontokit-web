@@ -9,7 +9,7 @@ import { LoadFailure } from "@/components/projects/LoadFailure";
 import { cn } from "@/lib/utils";
 
 interface GitHubRepoPickerProps {
-  onSelect: (repo: GitHubRepoInfo) => void;
+  onSelect: (repo: GitHubRepoInfo | null) => void;
 }
 
 export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
@@ -23,6 +23,12 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
   const [tokenAttempt, setTokenAttempt] = useState(0);
   const [reposError, setReposError] = useState<unknown>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Only the newest request may fill the list; each keystroke drops the one before it.
+  const latestRequest = useRef(0);
+  // The account that the list, the search, and the choice belong to, and whether its list has loaded.
+  const owner = useRef<string | null>(null);
+  const hasListed = useRef(false);
+  const accountId = session?.user?.id ?? "";
 
   // Check if user has a GitHub token
   useEffect(() => {
@@ -33,43 +39,57 @@ export function GitHubRepoPicker({ onSelect }: GitHubRepoPickerProps) {
       .catch((err) => setTokenError(err));
   }, [session?.accessToken, tokenAttempt]);
 
-  // Load initial repos
+  const loadRepos = async (accessToken: string, query: string) => {
+    const request = ++latestRequest.current;
+    setIsLoading(true);
+    try {
+      const result = await userSettingsApi.listGitHubRepos(accessToken, query || undefined, 1, 20);
+      if (request !== latestRequest.current) return;
+      hasListed.current = true;
+      setRepos(result.items);
+      setReposError(null);
+    } catch (err) {
+      if (request !== latestRequest.current) return;
+      setRepos([]);
+      setReposError(err);
+    } finally {
+      if (request === latestRequest.current) setIsLoading(false);
+    }
+  };
+
+  // Load each account's first list. A refreshed token keeps the list, and any search, on screen.
   useEffect(() => {
     if (!session?.accessToken || !hasToken) return;
-    setIsLoading(true);
-    userSettingsApi
-      .listGitHubRepos(session.accessToken, undefined, 1, 20)
-      .then((result) => { setRepos(result.items); setReposError(null); })
-      .catch((err) => { setRepos([]); setReposError(err); })
-      .finally(() => setIsLoading(false));
-  }, [session?.accessToken, hasToken]);
+    const isNewOwner = owner.current !== null && owner.current !== accountId;
+    owner.current = accountId;
+    if (!isNewOwner) {
+      if (!hasListed.current) void loadRepos(session.accessToken, searchQuery);
+      return;
+    }
+    // Another account signed in: nothing chosen or listed for the last one stays.
+    hasListed.current = false;
+    if (searchTimeout.current) clearTimeout(searchTimeout.current);
+    setRepos([]);
+    setSearchQuery("");
+    setSelectedRepo(null);
+    onSelect(null);
+    void loadRepos(session.accessToken, "");
+  }, [session?.accessToken, accountId, hasToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSearch = (query: string) => {
     setSearchQuery(query);
-    setSelectedRepo(null);
+    if (selectedRepo) {
+      setSelectedRepo(null);
+      onSelect(null);
+    }
 
     if (searchTimeout.current) {
       clearTimeout(searchTimeout.current);
     }
+    latestRequest.current++;
 
-    searchTimeout.current = setTimeout(async () => {
-      if (!session?.accessToken) return;
-      setIsLoading(true);
-      try {
-        const result = await userSettingsApi.listGitHubRepos(
-          session.accessToken,
-          query || undefined,
-          1,
-          20
-        );
-        setRepos(result.items);
-        setReposError(null);
-      } catch (err) {
-        setRepos([]);
-        setReposError(err);
-      } finally {
-        setIsLoading(false);
-      }
+    searchTimeout.current = setTimeout(() => {
+      if (session?.accessToken) void loadRepos(session.accessToken, query);
     }, 300);
   };
 

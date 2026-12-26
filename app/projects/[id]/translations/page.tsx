@@ -186,7 +186,9 @@ function TranslationCoverageContent({ projectId, token }: { projectId: string; t
                   <p className="text-sm text-slate-600 dark:text-slate-300">Up to ${currentPreviewState.preview.upper_bound_cost_usd.toFixed(2)}{currentPreviewState.preview.batch_discount_applied ? " · batch discount applied" : " · no batch discount"}</p>
                 </div>
               )}
-              <Button onClick={handleLaunch} disabled={!currentPreviewState || coverageState.isLaunching}>Confirm backfill</Button>
+              <div>
+                <Button onClick={handleLaunch} disabled={!currentPreviewState || coverageState.isLaunching}>Confirm backfill</Button>
+              </div>
               {launchError && <p role="alert" className="text-sm text-red-600">{launchError}</p>}
             </div>
           )}
@@ -208,7 +210,7 @@ export default function TranslationCoveragePage() {
   const projectId = params.id as string;
   return (
     <BranchProvider projectId={projectId} accessToken={session?.accessToken}>
-      <TranslationCoverageContent projectId={projectId} token={session?.accessToken} />
+      <TranslationCoverageContent key={session?.user?.id} projectId={projectId} token={session?.accessToken} />
     </BranchProvider>
   );
 }

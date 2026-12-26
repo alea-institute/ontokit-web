@@ -107,6 +107,8 @@ describe("inline annotation entry with real language selection and Turtle persis
     expect(screen.getByText("0 saves")).toBeDefined();
     await user.type(screen.getByPlaceholderText("Search languages..."), "fr");
     await user.click(await screen.findByRole("option", { name: /French\s*Français\s*fr$/ }));
+    // The picker hands focus back a frame after it closes.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Language tag: fr" })));
     await user.click(screen.getByRole("button", { name: "Elsewhere" }));
     expect(screen.getByText("1 saves")).toBeDefined();
     expect(triples()).toContainEqual({ predicate: definitionIri, object: { type: "literal", value: "Chien", lang: "fr" } });

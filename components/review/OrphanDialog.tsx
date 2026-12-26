@@ -299,7 +299,7 @@ function OrphanDialogBody({ prompt, session, projectId, accessToken, branch }: O
           </p>
         )}
 
-        <DialogFooter className="gap-2 sm:space-x-0">
+        <DialogFooter>
           <Button type="button" variant="outline" disabled={session.busy} onClick={session.cancelOrphans} className="max-md:h-11">Cancel</Button>
           <Button type="button" disabled={session.busy || needsPick} onClick={submit} className="max-md:h-11">
             {session.busy && <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />}
