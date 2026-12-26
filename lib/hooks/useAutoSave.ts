@@ -8,6 +8,7 @@ import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { RELATIONSHIP_PROPERTY_IRIS } from "@/lib/ontology/annotationProperties";
 import type { SaveOrigin } from "@/lib/editor/autoSave";
 import { useOpenForm } from "@/lib/editor/openForms";
+import { unsavedNotice } from "@/lib/editor/unsavedNotice";
 
 export type SaveStatus = "idle" | "draft" | "saving" | "saved" | "error";
 
@@ -261,6 +262,8 @@ export function useAutoSave({
         setSaveStatus("error");
         setSaveError(msg);
         onErrorRef.current?.(msg);
+      } else if (!mountedRef.current && getDraft(key) === draft) {
+        onErrorRef.current?.(unsavedNotice(draft, classIri, msg));
       }
       return false;
     } finally {
