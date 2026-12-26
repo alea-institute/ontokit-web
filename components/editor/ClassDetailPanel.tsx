@@ -291,6 +291,13 @@ function ClassDetailContent({
   const [editAnnotations, setEditAnnotations] = useState<AnnotationUpdate[]>([]);
   const [editRelationships, setEditRelationships] = useState<RelationshipGroup[]>([]);
   const [showParentPicker, setShowParentPicker] = useState(false);
+  const addParentRef = useRef<HTMLButtonElement>(null);
+  const pickerWasOpenRef = useRef(false);
+  // The picker takes the focus with it when it closes, so hand it back to the button that opened it.
+  useEffect(() => {
+    if (pickerWasOpenRef.current && !showParentPicker && document.activeElement === document.body) addParentRef.current?.focus();
+    pickerWasOpenRef.current = showParentPicker;
+  }, [showParentPicker]);
 
   // Reset labels before rendering another context, including labels copied into a draft.
   if (targetLabelCache.scope !== relationshipLabelScope) {
@@ -1604,6 +1611,7 @@ function ClassDetailContent({
                   </div>
                 ) : (
                   <button
+                    ref={addParentRef}
                     onClick={() => setShowParentPicker(true)}
                     className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-primary-700 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-900/20"
                   >
