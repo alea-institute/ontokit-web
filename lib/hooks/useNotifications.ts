@@ -10,7 +10,7 @@ import {
 export const NOTIFICATIONS_CHANGED_EVENT = "notifications:changed";
 
 const POLL_INTERVAL = 30_000; // 30 seconds
-const EMPTY_NOTIFICATIONS = { notifications: [] as Notification[], unreadCount: 0, total: 0 };
+const EMPTY_NOTIFICATIONS = { notifications: [] as Notification[], unreadCount: 0, total: 0, hasLoaded: false };
 
 /** A fresh first page, followed by the older rows already loaded. */
 function withOlder(firstPage: Notification[], total: number, loaded: Notification[]): Notification[] {
@@ -25,20 +25,24 @@ export interface UseNotificationsReturn {
   notifications: Notification[];
   unreadCount: number;
   isLoading: boolean;
+  /** Only "loaded" may read as "no notifications". A failed refresh keeps what loaded before. */
+  loadState: "loading" | "failed" | "loaded";
   /** The server holds older notifications than those loaded. */
   hasOlder: boolean;
   isLoadingOlder: boolean;
   olderFailed: boolean;
   loadOlder: () => Promise<void>;
   markAsRead: (id: string) => Promise<void>;
-  markAllAsRead: () => Promise<void>;
+  /** Resolves to false when the server did not take it. */
+  markAllAsRead: () => Promise<boolean>;
   refetch: () => void;
 }
 
 export function useNotifications(): UseNotificationsReturn {
   const { data: session, status } = useSession();
-  const [{ notifications, unreadCount, total }, setNotificationState] = useState(EMPTY_NOTIFICATIONS);
+  const [{ notifications, unreadCount, total, hasLoaded }, setNotificationState] = useState(EMPTY_NOTIFICATIONS);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
   // A server without paging repeats its first page; asking it again would never end.
@@ -49,14 +53,20 @@ export function useNotifications(): UseNotificationsReturn {
   const scopeRef = useRef(0);
   const requestRef = useRef(0);
 
+  // A renewed session for the same person keeps the list on screen while it reloads.
+  const reader = session?.accessToken ? session.user?.id ?? session.accessToken : null;
+  useEffect(() => {
+    setNotificationState(EMPTY_NOTIFICATIONS);
+    setOlderEnded(false);
+  }, [reader]);
+
   useEffect(() => {
     const scope = ++scopeRef.current;
     stopPollingRef.current = false;
-    setNotificationState(EMPTY_NOTIFICATIONS);
+    setLoadFailed(false);
     setIsLoading(false);
     setIsLoadingOlder(false);
     setOlderFailed(false);
-    setOlderEnded(false);
     return () => { scopeRef.current = scope + 1; };
   }, [session?.accessToken, status]);
 
@@ -75,9 +85,12 @@ export function useNotifications(): UseNotificationsReturn {
         notifications: withOlder(response.items, total, prev.notifications),
         unreadCount: response.unread_count,
         total,
+        hasLoaded: true,
       }));
+      setLoadFailed(false);
     } catch (err) {
       if (!isCurrent()) return;
+      setLoadFailed(true);
       // Stop polling on 401 (expired session)
       if (err && typeof err === "object" && "status" in err && (err as { status: number }).status === 401) {
         stopPollingRef.current = true;
@@ -137,11 +150,11 @@ export function useNotifications(): UseNotificationsReturn {
         const notification = prev.notifications.find((item) => item.id === id);
         if (!notification || notification.is_read) return prev;
         return {
+          ...prev,
           notifications: prev.notifications.map((item) =>
             item.id === id ? { ...item, is_read: true } : item,
           ),
           unreadCount: Math.max(0, prev.unreadCount - 1),
-          total: prev.total,
         };
       });
       // Starting a fresh list supersedes requests made before the read succeeded.
@@ -152,35 +165,44 @@ export function useNotifications(): UseNotificationsReturn {
   }, [session?.accessToken, fetchNotifications]);
 
   const markAllAsRead = useCallback(async () => {
-    if (!session?.accessToken) return;
+    if (!session?.accessToken) return false;
     const scope = scopeRef.current;
     try {
       await notificationsApi.markAllAsRead(session.accessToken);
-      if (scope !== scopeRef.current) return;
+      if (scope !== scopeRef.current) return true;
       setNotificationState((prev) => ({
+        ...prev,
         notifications: prev.notifications.map((item) => ({ ...item, is_read: true })),
         unreadCount: 0,
-        total: prev.total,
       }));
       // An older page asked for before this would still show its rows as unread.
       olderRequestRef.current += 1;
       setIsLoadingOlder(false);
       void fetchNotifications();
+      return true;
     } catch {
-      // Silently fail
+      return false;
     }
   }, [session?.accessToken, fetchNotifications]);
+
+  // Someone asking again is worth a try even after an expired session stopped the polling.
+  const refetch = useCallback(() => {
+    stopPollingRef.current = false;
+    void fetchNotifications();
+  }, [fetchNotifications]);
 
   return {
     notifications,
     unreadCount,
     isLoading,
+    // Nobody signed in has none to wait for.
+    loadState: hasLoaded || status === "unauthenticated" ? "loaded" : loadFailed ? "failed" : "loading",
     hasOlder: !olderEnded && notifications.length < total,
     isLoadingOlder,
     olderFailed,
     loadOlder,
     markAsRead,
     markAllAsRead,
-    refetch: fetchNotifications,
+    refetch,
   };
 }
