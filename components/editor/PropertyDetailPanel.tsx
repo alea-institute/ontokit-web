@@ -175,6 +175,10 @@ function PropertyDetailContent({
   const [editRelationships, setEditRelationships] = useState<RelationshipGroup[]>([]);
   const [editPropertyType, setEditPropertyType] = useState<PropertyType>("object");
 
+  // Fields taken in from outside that the form shows only on its next render.
+  const incomingRef = useRef<Partial<PropertyDraftEntry>>({});
+  useEffect(() => { incomingRef.current = {}; });
+
   const editInitializedRef = useRef(false);
   const loadedFormRef = useRef<object | null>(null);
   const savedFormRef = useRef<object | null>(null);
@@ -205,6 +209,7 @@ function PropertyDetailContent({
       deprecated: detail?.deprecated ?? false,
       equivalentIris: detail?.equivalentIris ?? [],
       disjointIris: detail?.disjointIris ?? [],
+      ...incomingRef.current,
       base: loadedFormRef.current ?? undefined,
       updatedAt: Date.now(),
     };
@@ -351,8 +356,9 @@ function PropertyDetailContent({
     toForm,
     apply: (fields) => {
       applyForm(fields);
+      incomingRef.current = fields;
       if (propertyIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", propertyIri))) {
-        requestAnimationFrame(() => triggerSave());
+        triggerSave();
       }
     },
   });

@@ -1624,6 +1624,8 @@ describe('editor route real tree actions and keyboard orchestration', () => {
   });
 
   it.each([["standard", false], ["developer", false], ["developer", true]] as const)("keeps a drag to a new parent when the open class form saves next (%s, edit waiting: %s)", async (mode, waiting) => {
+    // An author can leave the form before the browser paints again.
+    if (waiting) vi.stubGlobal("requestAnimationFrame", () => 0);
     useEditorModeStore.getState().setEditorMode(mode);
     const destination = "https://example.test/Destination";
     extraTreeNodes = [{ iri: destination, label: "Destination", child_count: 0 }, { iri: "https://example.test/Sibling", label: "Sibling", child_count: 0 }];

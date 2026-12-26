@@ -446,7 +446,9 @@ function ClassDetailContent({
     apply: (fields) => {
       applyForm(fields);
       if (classIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", classIri))) {
-        requestAnimationFrame(() => triggerSave());
+        // The form shows these fields only on its next render.
+        if (editStateRef.current) editStateRef.current = { ...editStateRef.current, ...fields };
+        triggerSave();
       }
     },
   });

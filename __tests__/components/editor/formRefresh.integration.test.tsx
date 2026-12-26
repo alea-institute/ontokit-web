@@ -6,6 +6,7 @@ import { IndividualDetailPanel } from "@/components/editor/IndividualDetailPanel
 import { updateIndividualInTurtle } from "@/lib/ontology/turtleIndividualUpdater";
 import { updatePropertyInTurtle } from "@/lib/ontology/turtlePropertyUpdater";
 import { useDraftStore } from "@/lib/stores/draftStore";
+import { saveOpenForms } from "@/lib/editor/openForms";
 
 // The panels, extractor, autosave hook and Turtle writers all run for real.
 vi.mock("@/lib/context/ToastContext", () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
@@ -72,6 +73,25 @@ describe.each([
 
     leave();
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", "New comment"));
+  });
+
+  it("saves the change with a waiting edit before the form shows it", async () => {
+    const { onSaved, change } = mount(write("Thing", "Old comment"));
+    await screen.findByDisplayValue("Old comment");
+    edit("Thing", "Renamed");
+    // The first write after the change comes before the form renders it.
+    let shown: boolean | undefined;
+    const stop = useDraftStore.subscribe(({ drafts }) => {
+      if (shown !== undefined) return;
+      shown = screen.queryByDisplayValue("New comment") !== null;
+      expect(Object.values(drafts)).toMatchObject([{ comments: [{ value: "New comment" }, {}], base: { comments: [{ value: "New comment" }, {}] } }]);
+      void saveOpenForms();
+    });
+    change(write("Thing", "New comment"));
+    stop();
+    expect(shown).toBe(false);
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(onSaved.mock.calls[0][0]).toBe(write("Renamed", "New comment"));
   });
 
