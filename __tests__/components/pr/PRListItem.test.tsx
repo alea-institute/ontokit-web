@@ -171,6 +171,18 @@ describe("PRListItem", () => {
     expect(container.firstElementChild?.className).toContain("extra");
   });
 
+  it.each([
+    [{ merged_by: "github" }, /^merged on GitHub, /],
+    [{ merged_by: "github:octocat" }, /^merged by octocat on GitHub, /],
+    [{ merged_by: "u1", merged_by_user: { id: "u1", name: "Ada" } }, /^merged by Ada, /],
+    [{ merged_by: "u1" }, /^merged (?!.*(by|u1))/],
+    [{}, /^merged (?!.*by)/],
+  ])("says who merged %o in plain words", (fields, text) => {
+    render(<PRListItem pr={makePR({ status: "merged", merged_at: "2025-01-15T12:00:00Z", ...fields })} projectId="proj-1" />);
+    expect(screen.getByText(text)).toBeDefined();
+    expect(document.body.textContent).not.toContain("github:");
+  });
+
   it("shows 'merged' date for merged PRs", () => {
     const mergedAt = "2025-01-15T12:00:00Z";
     render(

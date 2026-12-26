@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { Byline } from "@/components/people/Byline";
-import { personName } from "@/lib/people";
+import { mergedByText, personName } from "@/lib/people";
 
 interface PRListItemProps {
   pr: PullRequest;
@@ -83,6 +83,8 @@ export function PRListItem({ pr, projectId, className }: PRListItemProps) {
     }
   };
 
+  const mergedBy = mergedByText(pr.merged_by, pr.merged_by_user);
+
   return (
     <div
       className={cn(
@@ -126,7 +128,7 @@ export function PRListItem({ pr, projectId, className }: PRListItemProps) {
             <span className="flex items-center gap-1">
               <Clock className="h-3 w-3" />
               {pr.status === "merged" && pr.merged_at
-                ? `merged ${formatDate(pr.merged_at)}`
+                ? ["merged", mergedBy ? `${mergedBy},` : null, formatDate(pr.merged_at)].filter(Boolean).join(" ")
                 : `opened ${formatDate(pr.created_at)}`}
             </span>
 
