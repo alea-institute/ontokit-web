@@ -109,6 +109,7 @@ export function useAutoSave({
     // Only restore class drafts (no entityType or entityType === "class")
     if (draft && (!draft.entityType || draft.entityType === "class")) {
       setRestoredDraft(draft as DraftEntry);
+      setSaveStatus("draft");
     }
   }, [classIri, branch, projectId, getDraft, ownerId]);
 
