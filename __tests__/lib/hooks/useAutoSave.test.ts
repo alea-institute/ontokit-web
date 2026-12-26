@@ -216,6 +216,24 @@ describe("useAutoSave", () => {
     expect(useEditorModeStore.getState().hasSeenAutoSaveToast).toBe(false);
   });
 
+  it("says which edit was not saved when the author has left the form", async () => {
+    let refuse!: (error: Error) => void;
+    const onUpdateClass = vi.fn(() => new Promise<void>((_, reject) => { refuse = reject; }));
+    const onError = vi.fn();
+    const { result, unmount } = renderHook(() => useAutoSave({ ...BASE_OPTIONS, onUpdateClass, onError }));
+    act(() => {
+      setEditState(result, [{ value: "MyClass", lang: "en" }]);
+      result.current.triggerSave();
+    });
+
+    const saving = result.current.flushToGit();
+    unmount();
+    refuse(new Error("Service unavailable"));
+    await saving;
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Your edit to ".+" was not saved\. It is kept, so open it to try again\. Reason: Service unavailable$/));
+  });
+
   it("flushToGit handles errors gracefully", async () => {
     const onUpdateClass = vi.fn().mockRejectedValue(new Error("Network error"));
     const onError = vi.fn();

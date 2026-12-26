@@ -9,6 +9,7 @@ import { useDraftStore, draftKey, type AnyDraftEntry } from "@/lib/stores/draftS
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import type { SaveOrigin } from "@/lib/editor/autoSave";
 import { useOpenForm } from "@/lib/editor/openForms";
+import { unsavedNotice } from "@/lib/editor/unsavedNotice";
 
 export type SaveStatus = "idle" | "draft" | "saving" | "saved" | "error";
 
@@ -203,6 +204,8 @@ export function useEntityAutoSave({
         setSaveStatus("error");
         setSaveError(msg);
         onErrorRef.current?.(msg);
+      } else if (!mountedRef.current && getDraft(key) === draft) {
+        onErrorRef.current?.(unsavedNotice(draft, entityIri, msg));
       }
       return false;
     } finally {
