@@ -23,12 +23,17 @@ interface UseEntityAutoSaveOptions {
   onFirstAutoSave?: () => void;
   /** Build a draft entry from the current edit state */
   buildDraftEntry: () => AnyDraftEntry | null;
+  /** The form that `onFlush` writes, and where to keep it once it is saved. */
+  currentForm?: object;
+  savedFormRef?: React.RefObject<object | null>;
   /** Validate before saving — return error message or null */
   validate?: () => string | null;
 }
 
 export interface UseEntityAutoSaveReturn {
   saveStatus: SaveStatus;
+  /** True from the start of a save to its end, also while the author edits on. */
+  isSaving: boolean;
   saveError: string | null;
   validationError: string | null;
   triggerSave: () => void;
@@ -47,6 +52,8 @@ export function useEntityAutoSave({
   onError,
   onFirstAutoSave,
   buildDraftEntry,
+  currentForm,
+  savedFormRef,
   validate,
 }: UseEntityAutoSaveOptions): UseEntityAutoSaveReturn {
   const { setDraft, clearDraft, getDraft, ownerId } = useDraftStore();
@@ -58,10 +65,13 @@ export function useEntityAutoSave({
   onFlushRef.current = onFlush;
   const buildDraftEntryRef = useRef(buildDraftEntry);
   buildDraftEntryRef.current = buildDraftEntry;
+  const currentFormRef = useRef(currentForm);
+  currentFormRef.current = currentForm;
   const validateRef = useRef(validate);
   validateRef.current = validate;
 
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   // Read on the first render: a form whose entity is already loaded fills itself
@@ -99,6 +109,8 @@ export function useEntityAutoSave({
 
   const discardDraft = useCallback(() => {
     editGenerationRef.current++;
+    // The form goes back to what was loaded, so its last save is a change to take in.
+    if (savedFormRef) savedFormRef.current = null;
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     if (!entityIri || !branch) return;
     const key = draftKey(projectId, branch, entityIri);
@@ -107,7 +119,7 @@ export function useEntityAutoSave({
     setSaveError(null);
     setValidationError(null);
     setRestoredDraft(null);
-  }, [entityIri, branch, projectId, clearDraft]);
+  }, [entityIri, branch, projectId, savedFormRef, clearDraft]);
 
   // Save edit state to draft store (Tier 1: instant, local)
   const triggerSave = useCallback(() => {
@@ -157,15 +169,18 @@ export function useEntityAutoSave({
     const isCurrent = () => mountedRef.current && scopeRef.current === scope
       && editGenerationRef.current === generation;
     flushingRef.current = scope;
+    setIsSaving(true);
     setSaveStatus("saving");
     setSaveError(null);
 
+    const submitted = currentFormRef.current;
     try {
       await onFlushRef.current(entityIri);
       // A successful write owns only the exact draft it submitted. A timestamp
       // cannot distinguish edits made in the same clock tick.
       const ownsDraft = getDraft(key) === draft;
       if (ownsDraft) clearDraft(key);
+      if (submitted && savedFormRef && mountedRef.current && scopeRef.current === scope) savedFormRef.current = submitted;
       if (!isCurrent() || !ownsDraft) return true;
       setSaveStatus("saved");
 
@@ -191,9 +206,12 @@ export function useEntityAutoSave({
       }
       return false;
     } finally {
-      if (flushingRef.current === scope) flushingRef.current = null;
+      if (flushingRef.current === scope) {
+        flushingRef.current = null;
+        setIsSaving(false);
+      }
     }
-  }, [entityIri, branch, projectId, canEdit, getDraft, clearDraft]);
+  }, [entityIri, branch, projectId, canEdit, savedFormRef, getDraft, clearDraft]);
 
   useOpenForm(flushToGit, entityIri && branch ? draftKey(projectId, branch, entityIri) : null);
 
@@ -208,6 +226,7 @@ export function useEntityAutoSave({
 
   return {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,

@@ -36,3 +36,32 @@ it("applies the author's changes to the class as it is now, and keeps the rest o
     deprecated: true,
   });
 });
+
+it("builds a second save on the first one", async () => {
+  const [said, extended] = [[{ value: "A court.", lang: "en" }], [{ value: "A court of appeal.", lang: "en" }]];
+  const loaded = detail({});
+  let finishFirst!: () => void;
+  const onUpdateClass = vi.fn((_iri: string, _data: unknown, _base?: ClassFormBase) => new Promise<void>((resolve) => { finishFirst = resolve; }));
+  const savedFormRef = { current: null };
+  const { result } = renderHook(() => useAutoSave({
+    projectId: "p", branch: "main", classIri: COURT, classDetail: loaded, detailLoadedAt: 5, savedFormRef, toForm, canEdit: true, onUpdateClass,
+  }));
+  const write = (comments: typeof said) => useDraftStore.getState().setDraft(draftKey("p", "main", COURT), { ...toForm(loaded), comments, base: toForm(loaded), updatedAt: 1 });
+  act(() => write(said));
+  let first!: Promise<boolean>;
+  act(() => { first = result.current.flushToGit("manual"); });
+  act(() => write(extended));
+  await act(async () => { finishFirst(); await first; });
+  act(() => { void result.current.flushToGit("manual"); });
+
+  const { rebase } = onUpdateClass.mock.calls[1][2]!;
+  // The class holds the first save, and someone else's parent.
+  expect(rebase(detail({ comments: said, parent_iris: ["https://example.test/Body"] }))).toMatchObject({ comments: extended, parent_iris: ["https://example.test/Body"] });
+  // An answer from before the first save takes nothing away.
+  expect(rebase(loaded)).toMatchObject({ comments: extended });
+  await act(async () => { finishFirst(); });
+  expect(savedFormRef.current).toMatchObject({ comments: extended });
+  // Cancel puts the loaded form back, which builds on no save.
+  act(() => result.current.discardDraft());
+  expect(savedFormRef.current).toBeNull();
+});

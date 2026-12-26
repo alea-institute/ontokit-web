@@ -177,7 +177,15 @@ function PropertyDetailContent({
 
   const editInitializedRef = useRef(false);
   const loadedFormRef = useRef<object | null>(null);
+  const savedFormRef = useRef<object | null>(null);
   const toast = useToast();
+
+  const currentForm = {
+    propertyType: editPropertyType, labels: editLabels, comments: editComments,
+    definitions: editDefinitions, domainIris: editDomainIris, rangeIris: editRangeIris,
+    parentIris: editParentIris, inverseOf: editInverseOf, characteristics: editCharacteristics,
+    relationships: editRelationships, annotations: editAnnotations,
+  };
 
   // Build draft entry for auto-save
   const buildDraftEntry = useCallback((): PropertyDraftEntry | null => {
@@ -210,6 +218,7 @@ function PropertyDetailContent({
 
   const {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,
@@ -218,6 +227,8 @@ function PropertyDetailContent({
     restoredDraft,
     clearRestoredDraft,
   } = useEntityAutoSave({
+    currentForm,
+    savedFormRef,
     projectId,
     branch: branch || "main",
     entityIri: propertyIri,
@@ -333,13 +344,10 @@ function PropertyDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    isSaving,
     loadedRef: loadedFormRef,
-    form: {
-      propertyType: editPropertyType, labels: editLabels, comments: editComments,
-      definitions: editDefinitions, domainIris: editDomainIris, rangeIris: editRangeIris,
-      parentIris: editParentIris, inverseOf: editInverseOf, characteristics: editCharacteristics,
-      relationships: editRelationships, annotations: editAnnotations,
-    },
+    savedRef: savedFormRef,
+    form: currentForm,
     toForm,
     apply: (fields) => {
       applyForm(fields);

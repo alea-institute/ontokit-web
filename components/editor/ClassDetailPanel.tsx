@@ -303,6 +303,7 @@ function ClassDetailContent({
 
   const editInitializedRef = useRef(false);
   const loadedFormRef = useRef<object | null>(null);
+  const savedFormRef = useRef<object | null>(null);
 
   // Toast for error feedback
   const toast = useToast();
@@ -354,6 +355,7 @@ function ClassDetailContent({
   // Auto-save hook
   const {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,
@@ -368,6 +370,7 @@ function ClassDetailContent({
     classIri,
     classDetail,
     loadedFormRef,
+    savedFormRef,
     detailLoadedAt: detailResult?.loadedAt,
     toForm,
     canEdit: !!canEdit && !!onUpdateClass,
@@ -431,7 +434,9 @@ function ClassDetailContent({
   useFormRefresh({
     detail: classDetail,
     isEditing,
+    isSaving,
     loadedRef: loadedFormRef,
+    savedRef: savedFormRef,
     form: {
       labels: editLabels, comments: editComments, parentIris: editParentIris,
       parentLabels: editParentLabels, annotations: editAnnotations,

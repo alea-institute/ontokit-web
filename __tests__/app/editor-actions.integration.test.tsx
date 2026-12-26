@@ -922,6 +922,35 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     await screen.findByDisplayValue("Theirs.");
   });
 
+  it.each(["class", "property", "individual"] as const)("keeps one definition of a %s when the author adds to it during a save", async (type) => {
+    const DEFINITION = "http://www.w3.org/2004/02/skos/core#definition";
+    const entityIri = type === "class" ? iri : editableIri;
+    await (type === "class" ? openSuggestionForm("class") : openEntityForm(type));
+    const definitions = () => (screen.getAllByRole("textbox", { name: "Definition value" }) as HTMLInputElement[]).map(({ value }) => value).filter(Boolean);
+    const define = async (value: string) => {
+      const field = screen.getAllByRole("textbox", { name: "Definition value" })[0];
+      fireEvent.change(field, { target: { value } }); fireEvent.blur(field);
+      const save = await screen.findByRole("button", { name: "Save" });
+      await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+      return save;
+    };
+    let finishSave!: () => void;
+    sourceSaveReady = new Promise((resolve) => { finishSave = resolve; });
+    fireEvent.click(await define("A court"));
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    await define("A court of appeal");
+    classAnnotations = [{ property_iri: DEFINITION, property_label: "definition", values: [{ value: "A court", lang: "en" }] }];
+    await act(async () => { finishSave(); await sourceSaveReady; });
+
+    const reads = () => requests.filter(({ path }) => path.endsWith("/ontology/classes/" + encodeURIComponent(iri))).length;
+    if (type === "class") await waitFor(() => expect(reads()).toBeGreaterThan(1));
+    await waitFor(() => expect(definitions()).toEqual(["A court of appeal"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    const saved = parseBlockTriples((savedBodies[1] as { content: string }).content, entityIri)!;
+    expect(saved.filter(({ predicate }) => predicate === DEFINITION).map(({ object }) => object.value)).toEqual(["A court of appeal"]);
+  });
+
   it.each([403, 409])('preserves a class draft when its source write fails with %i', async status => {
     saveStatus = status; mount(); fireEvent.click(await screen.findByText('Person'));
     const label = await screen.findByPlaceholderText('Label text'); await waitFor(() => expect((label as HTMLInputElement).value).toBe('Person')); fireEvent.change(label, { target: { value: 'Unsaved human' } }); fireEvent.blur(label);

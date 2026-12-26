@@ -150,7 +150,15 @@ function IndividualDetailContent({
 
   const editInitializedRef = useRef(false);
   const loadedFormRef = useRef<object | null>(null);
+  const savedFormRef = useRef<object | null>(null);
   const toast = useToast();
+
+  const currentForm = {
+    labels: editLabels, comments: editComments, definitions: editDefinitions,
+    typeIris: editTypeIris, sameAsIris: editSameAsIris, differentFromIris: editDifferentFromIris,
+    objectAssertions: editObjectAssertions, dataAssertions: editDataAssertions,
+    relationships: editRelationships, annotations: editAnnotations,
+  };
 
   const buildDraftEntry = useCallback((): IndividualDraftEntry | null => {
     return {
@@ -179,6 +187,7 @@ function IndividualDetailContent({
 
   const {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,
@@ -187,6 +196,8 @@ function IndividualDetailContent({
     restoredDraft,
     clearRestoredDraft,
   } = useEntityAutoSave({
+    currentForm,
+    savedFormRef,
     projectId,
     branch: branch || "main",
     entityIri: individualIri,
@@ -294,13 +305,10 @@ function IndividualDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    isSaving,
     loadedRef: loadedFormRef,
-    form: {
-      labels: editLabels, comments: editComments, definitions: editDefinitions,
-      typeIris: editTypeIris, sameAsIris: editSameAsIris, differentFromIris: editDifferentFromIris,
-      objectAssertions: editObjectAssertions, dataAssertions: editDataAssertions,
-      relationships: editRelationships, annotations: editAnnotations,
-    },
+    savedRef: savedFormRef,
+    form: currentForm,
     toForm,
     apply: (fields) => {
       applyForm(fields);
