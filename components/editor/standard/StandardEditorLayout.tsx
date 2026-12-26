@@ -34,7 +34,7 @@ import { useTreeSearch } from "@/lib/hooks/useTreeSearch";
 import { useFilteredTree } from "@/lib/hooks/useFilteredTree";
 import { Share2, ArrowLeft, Info } from "lucide-react";
 import { DraggableTreeWrapper } from "@/components/editor/shared/DraggableTreeWrapper";
-import { useTreeDragDrop, type ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
+import { useTreeDragDrop, type DragMode, type ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
 import { useToast } from "@/lib/context/ToastContext";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { PendingSuggestionBadge } from "@/components/editor/PendingSuggestionBadge";
@@ -130,7 +130,7 @@ export interface StandardEditorLayoutProps {
 
   // Drag-and-drop reparenting
   onReparentClass?: ReparentHandler;
-  reparentOptimistic?: (iri: string, oldParentIri: string | null, newParentIri: string | null) => { previousNodes: ClassTreeNode[] };
+  reparentOptimistic?: (iri: string, oldParentIri: string | null, newParentIri: string | null, mode?: DragMode) => { previousNodes: ClassTreeNode[] };
   rollbackReparent?: (snapshot: { previousNodes: ClassTreeNode[] }) => void;
 
   /** Ref populated with a function to navigate to any entity type */
@@ -263,7 +263,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
     // Optimistic tree update
     const oldTreeParent = oldParentIris[0] || null;
     const newTreeParent = newParentIris[0] || null;
-    const snapshot = reparentOptimistic(classIri, oldTreeParent, newTreeParent);
+    const snapshot = reparentOptimistic(classIri, oldTreeParent, newTreeParent, ...(mode === "add" ? [mode] : []));
 
     try {
       return await onReparentClass(classIri, oldParentIris, newParentIris, mode, ...restore);

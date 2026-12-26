@@ -1484,6 +1484,8 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(parents?.sort()).toEqual((mode === "root" ? [] : mode.startsWith("add") ? [oldParent, otherParent, destination] : [otherParent, destination]).sort());
     await screen.findByText('Moved "Person"');
     expect(savedBodies[0]).toMatchObject({ base_revision: "base-commit", commit_message: "Update class Person" });
+    // The tree keeps the row under each loaded parent the class still has.
+    expect(screen.getAllByRole("treeitem", { name: /Person/ })).toHaveLength(mode.startsWith("add") ? 2 : 1);
 
     // Undo restores every parent, not only the one the tree showed.
     const original = classParents;
