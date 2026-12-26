@@ -6,6 +6,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useDraftStore, draftKey, type AnyDraftEntry } from "@/lib/stores/draftStore";
+import { useSettledDraft } from "@/lib/hooks/useSettledDraft";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import type { SaveOrigin } from "@/lib/editor/autoSave";
 import { useOpenForm } from "@/lib/editor/openForms";
@@ -49,7 +50,8 @@ export function useEntityAutoSave({
   buildDraftEntry,
   validate,
 }: UseEntityAutoSaveOptions): UseEntityAutoSaveReturn {
-  const { setDraft, clearDraft, getDraft, ownerId } = useDraftStore();
+  const storeDraft = useSettledDraft();
+  const { clearDraft, getDraft, ownerId } = useDraftStore();
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const onFirstAutoSaveRef = useRef(onFirstAutoSave);
@@ -122,16 +124,14 @@ export function useEntityAutoSave({
     }
     setValidationError(null);
 
-    const entry = buildDraftEntryRef.current();
-    if (!entry) return;
-
     const key = draftKey(projectId, branch, entityIri);
-    setDraft(key, entry);
+    const scope = scopeRef.current;
+    if (!storeDraft(key, () => (scopeRef.current === scope ? buildDraftEntryRef.current() : null))) return;
     setSaveStatus("draft");
     setSaveError(null);
 
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-  }, [entityIri, branch, projectId, canEdit, setDraft]);
+  }, [entityIri, branch, projectId, canEdit, storeDraft]);
 
   // Flush draft to git (Tier 2: commit on navigate away)
   // Returns true on success, false on error or no-op
