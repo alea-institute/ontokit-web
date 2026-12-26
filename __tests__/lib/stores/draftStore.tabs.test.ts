@@ -44,6 +44,30 @@ describe("drafts of several tabs", () => {
     expect(labels(await openTab())).toEqual({ [FORUM]: "Forum 1" });
   });
 
+  it("stores a draft that did not fit, along with the next one", async () => {
+    const tab = await openTab();
+    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    expect(() => tab().setDraft(COURT, draft("Court 1"))).toThrow("Full");
+    tab().setDraft(FORUM, draft("Forum 1"));
+    expect(labels(await openTab())).toEqual({ [COURT]: "Court 1", [FORUM]: "Forum 1" });
+  });
+
+  it.each([["was cleared", null], ["cannot be read", "{broken"]])("stores every draft again when the stored copy %s", async (_, copy) => {
+    const tab = await openTab();
+    tab().setDraft(COURT, draft("Court 1"));
+    localStorage.clear();
+    if (copy) localStorage.setItem("ontokit-drafts", copy);
+    tab().setDraft(FORUM, draft("Forum 1"));
+    expect(labels(await openTab())).toEqual({ [COURT]: "Court 1", [FORUM]: "Forum 1" });
+  });
+
+  it("opens over a stored copy that cannot be read", async () => {
+    localStorage.setItem("ontokit-drafts", "{broken");
+    const tab = await openTab();
+    tab().setDraft(COURT, draft("Court 1"));
+    expect(labels(await openTab())).toEqual({ [COURT]: "Court 1" });
+  });
+
   it("keeps the drafts of two accounts apart", async () => {
     const [ann, bo] = [await openTab("ann"), await openTab("bo")];
     ann().setDraft(COURT, draft("Ann's"));
