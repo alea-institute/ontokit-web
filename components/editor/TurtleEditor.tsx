@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import { flushSync } from "react-dom";
 import Editor, { OnMount, BeforeMount, loader } from "@monaco-editor/react";
 import type { editor, languages } from "monaco-editor";
 import { escapeMarkdown, escapeMarkdownLinks, markdownCode, markdownIri } from "@/lib/editor/markdown";
@@ -397,11 +398,12 @@ export function TurtleEditor({
     };
   }, [diagnostics, isReady]);
 
-  // Handle value changes
+  // Monaco's wrapper writes `value` back a moment after each render, over anything
+  // typed since. Rendering at once leaves no moment in which a key could be lost.
   const handleChange = useCallback(
     (newValue: string | undefined) => {
       if (newValue !== undefined) {
-        onChange?.(newValue);
+        flushSync(() => onChange?.(newValue));
       }
     },
     [onChange]
