@@ -3,6 +3,7 @@ import { useDraftStore, draftKey, type DraftEntry } from "@/lib/stores/draftStor
 import type { LocalizedString, AnnotationUpdate, ClassUpdatePayload } from "@/lib/api/client";
 import type { RelationshipGroup } from "@/components/editor/standard/RelationshipSection";
 import type { OWLClassDetail } from "@/lib/api/client";
+import { useSettledDraft } from "@/lib/hooks/useSettledDraft";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { RELATIONSHIP_PROPERTY_IRIS } from "@/lib/ontology/annotationProperties";
@@ -108,7 +109,8 @@ export function useAutoSave({
   saveMode = "commit",
   onSuggestSave,
 }: UseAutoSaveOptions): UseAutoSaveReturn {
-  const { setDraft, clearDraft, getDraft, ownerId } = useDraftStore();
+  const storeDraft = useSettledDraft();
+  const { clearDraft, getDraft, ownerId } = useDraftStore();
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const onFirstAutoSaveRef = useRef(onFirstAutoSave);
@@ -197,23 +199,26 @@ export function useAutoSave({
     setValidationError(null);
 
     const key = draftKey(projectId, branch, classIri);
-    const entry: DraftEntry = {
-      labels: state.labels,
-      comments: state.comments,
-      parentIris: state.parentIris,
-      parentLabels: state.parentLabels,
-      annotations: state.annotations,
-      relationships: state.relationships,
-      base: loadedFormRef?.current ?? undefined,
-      updatedAt: Date.now(),
-    };
-    setDraft(key, entry);
+    const scope = scopeRef.current;
+    storeDraft(key, (): DraftEntry | null => {
+      const form = editStateRef.current;
+      return form && scopeRef.current === scope ? {
+        labels: form.labels,
+        comments: form.comments,
+        parentIris: form.parentIris,
+        parentLabels: form.parentLabels,
+        annotations: form.annotations,
+        relationships: form.relationships,
+        base: loadedFormRef?.current ?? undefined,
+        updatedAt: Date.now(),
+      } : null;
+    });
     setSaveStatus("draft");
     setSaveError(null);
 
     // Clear any "saved" fade timer
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-  }, [classIri, branch, projectId, canEdit, saveMode, loadedFormRef, setDraft]);
+  }, [classIri, branch, projectId, canEdit, saveMode, loadedFormRef, storeDraft]);
 
   // Flush draft to git (Tier 2: commit on navigate away)
   // Returns true on success, false on error or no-op
