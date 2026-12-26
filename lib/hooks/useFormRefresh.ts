@@ -5,6 +5,8 @@ interface UseFormRefreshOptions<D, F extends object> {
   /** The entity as last loaded. */
   detail: D | null;
   isEditing: boolean;
+  /** Whether a save is under way. Its entity can load again before the save ends. */
+  isSaving?: boolean;
   /**
    * The form as last loaded, which the author's edits build on. A panel that
    * restores a draft sets this to the draft's own base.
@@ -25,7 +27,7 @@ interface UseFormRefreshOptions<D, F extends object> {
  * writes the whole form, so a field left stale would undo that change.
  * Entries the author has changed keep the author's value.
  */
-export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedRef, savedRef, ...rest }: UseFormRefreshOptions<D, F>) {
+export function useFormRefresh<D, F extends object>({ detail, isEditing, isSaving = false, loadedRef, savedRef, ...rest }: UseFormRefreshOptions<D, F>) {
   const latest = useRef(rest);
 
   // Runs before the effect below, which needs this render's fields.
@@ -36,7 +38,8 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedR
       savedRef.current = null;
       return;
     }
-    if (!detail) return;
+    // Until the save ends, nothing tells it apart from someone else's change.
+    if (!detail || isSaving) return;
     const { form, toForm, apply } = latest.current;
     const previous = loadedRef.current as F | null;
     const next = toForm(detail);
@@ -49,5 +52,5 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedR
     if (hasSave) savedRef.current = null;
     // After a save, a waiting draft must move to the new base even if nothing in it changes.
     if (hasSave || Object.keys(changes).length > 0) apply(changes);
-  }, [detail, isEditing, loadedRef, savedRef]);
+  }, [detail, isEditing, isSaving, loadedRef, savedRef]);
 }

@@ -48,6 +48,8 @@ export interface EditState {
 
 export interface UseAutoSaveReturn {
   saveStatus: SaveStatus;
+  /** True from the start of a save to its end, also while the author edits on. */
+  isSaving: boolean;
   saveError: string | null;
   validationError: string | null;
   triggerSave: () => void;
@@ -112,6 +114,7 @@ export function useAutoSave({
   onFirstAutoSaveRef.current = onFirstAutoSave;
 
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState<DraftEntry | null>(null);
@@ -242,6 +245,7 @@ export function useAutoSave({
     const isCurrent = () => mountedRef.current && scopeRef.current === scope
       && editGenerationRef.current === generation;
     flushingRef.current = scope;
+    setIsSaving(true);
     setSaveStatus("saving");
     setSaveError(null);
 
@@ -297,7 +301,10 @@ export function useAutoSave({
       }
       return false;
     } finally {
-      if (flushingRef.current === scope) flushingRef.current = null;
+      if (flushingRef.current === scope) {
+        flushingRef.current = null;
+        setIsSaving(false);
+      }
     }
   }, [classIri, branch, projectId, canEdit, saveMode, savedFormRef, toForm, onUpdateClass, onSuggestSave, getDraft, clearDraft]);
 
@@ -314,6 +321,7 @@ export function useAutoSave({
 
   return {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,

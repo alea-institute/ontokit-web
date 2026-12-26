@@ -217,6 +217,7 @@ function PropertyDetailContent({
 
   const {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,
@@ -342,6 +343,7 @@ function PropertyDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    isSaving,
     loadedRef: loadedFormRef,
     savedRef: savedFormRef,
     form: currentForm,

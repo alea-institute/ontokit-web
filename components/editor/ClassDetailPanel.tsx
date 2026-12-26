@@ -354,6 +354,7 @@ function ClassDetailContent({
   // Auto-save hook
   const {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,
@@ -432,6 +433,7 @@ function ClassDetailContent({
   useFormRefresh({
     detail: classDetail,
     isEditing,
+    isSaving,
     loadedRef: loadedFormRef,
     savedRef: savedFormRef,
     form: {

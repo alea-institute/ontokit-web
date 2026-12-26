@@ -181,6 +181,7 @@ function IndividualDetailContent({
 
   const {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,
@@ -298,6 +299,7 @@ function IndividualDetailContent({
   useFormRefresh({
     detail,
     isEditing,
+    isSaving,
     loadedRef: loadedFormRef,
     savedRef: savedFormRef,
     form: currentForm,

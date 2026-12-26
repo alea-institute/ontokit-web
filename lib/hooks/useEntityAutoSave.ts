@@ -32,6 +32,8 @@ interface UseEntityAutoSaveOptions {
 
 export interface UseEntityAutoSaveReturn {
   saveStatus: SaveStatus;
+  /** True from the start of a save to its end, also while the author edits on. */
+  isSaving: boolean;
   saveError: string | null;
   validationError: string | null;
   triggerSave: () => void;
@@ -69,6 +71,7 @@ export function useEntityAutoSave({
   validateRef.current = validate;
 
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   // Read on the first render: a form whose entity is already loaded fills itself
@@ -166,6 +169,7 @@ export function useEntityAutoSave({
     const isCurrent = () => mountedRef.current && scopeRef.current === scope
       && editGenerationRef.current === generation;
     flushingRef.current = scope;
+    setIsSaving(true);
     setSaveStatus("saving");
     setSaveError(null);
 
@@ -202,7 +206,10 @@ export function useEntityAutoSave({
       }
       return false;
     } finally {
-      if (flushingRef.current === scope) flushingRef.current = null;
+      if (flushingRef.current === scope) {
+        flushingRef.current = null;
+        setIsSaving(false);
+      }
     }
   }, [entityIri, branch, projectId, canEdit, savedFormRef, getDraft, clearDraft]);
 
@@ -219,6 +226,7 @@ export function useEntityAutoSave({
 
   return {
     saveStatus,
+    isSaving,
     saveError,
     validationError,
     triggerSave,
