@@ -1060,7 +1060,7 @@ function ClassDetailContent({
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-                {selectedNodeFallback.label}
+                <bdi>{selectedNodeFallback.label}</bdi>
                 <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-400">
                   <Clock className="mr-1 h-3 w-3" />
                   Unsaved
@@ -1114,7 +1114,7 @@ function ClassDetailContent({
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2 max-md:flex-wrap">
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white truncate max-md:w-full max-md:whitespace-normal max-md:break-words">
-                {displayLabel}
+                <bdi>{displayLabel}</bdi>
                 {classDetail.deprecated && (
                   <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-400">
                     <AlertTriangle className="mr-1 h-3 w-3" />
@@ -1288,7 +1288,7 @@ function ClassDetailContent({
                 {(reviewDetail?.literals(LABEL_IRI, classDetail.labels) ?? classDetail.labels).map((label, index) => (
                   <div key={index} className="flex items-center gap-2">
                     {label.lang && <LanguageFlag lang={label.lang} />}
-                    <span className="text-sm text-slate-700 dark:text-slate-300">{label.value}</span>
+                    <bdi className="text-sm text-slate-700 dark:text-slate-300">{label.value}</bdi>
                     <TranslationStateBadge item={translationItemFor("rdfs:label", label)} />
                   </div>
                 ))}
@@ -1362,7 +1362,7 @@ function ClassDetailContent({
                     {(reviewDetail?.literals(DEFINITION_IRI, definitions) ?? definitions).map((val, vIndex) => (
                       <div key={vIndex} className="flex items-start gap-2">
                         {val.lang && <LanguageFlag lang={val.lang} />}
-                        <span className="text-sm text-slate-700 dark:text-slate-300">{val.value}</span>
+                        <bdi className="text-sm text-slate-700 dark:text-slate-300">{val.value}</bdi>
                         <TranslationStateBadge item={translationItemFor("skos:definition", val)} />
                       </div>
                     ))}
@@ -1429,7 +1429,7 @@ function ClassDetailContent({
                 {(reviewDetail?.literals(COMMENT_IRI, classDetail.comments) ?? classDetail.comments).map((comment, index) => (
                   <div key={index} className="flex items-start gap-2">
                     {comment.lang && <LanguageFlag lang={comment.lang} />}
-                    <span className="text-sm text-slate-700 dark:text-slate-300">{comment.value}</span>
+                    <bdi className="text-sm text-slate-700 dark:text-slate-300">{comment.value}</bdi>
                   </div>
                 ))}
                 {reviewDetail?.rows(COMMENT_IRI)}
@@ -1490,7 +1490,7 @@ function ClassDetailContent({
                         {(reviewDetail?.literals(annotation.property_iri, annotation.values) ?? annotation.values).map((val, vIdx) => (
                           <div key={vIdx} className="flex items-center gap-2">
                             {val.lang && <LanguageFlag lang={val.lang} />}
-                            <span className="text-sm text-slate-700 dark:text-slate-300">{val.value}</span>
+                            <bdi className="text-sm text-slate-700 dark:text-slate-300">{val.value}</bdi>
                             <TranslationStateBadge item={translationItemFor(propInfo.curie, val)} />
                           </div>
                         ))}
@@ -1826,7 +1826,7 @@ function ProvisionalTranslationValue({ item }: { item: TranslationEntityStateIte
   return (
     <div className="flex items-center gap-2 rounded-md bg-sky-50/60 px-1.5 py-1 dark:bg-sky-900/10">
       {item.language && <LanguageFlag lang={item.language} />}
-      <span className="text-sm text-slate-700 dark:text-slate-300">{item.value}</span>
+      <bdi className="text-sm text-slate-700 dark:text-slate-300">{item.value}</bdi>
       <TranslationStateBadge item={item} />
       <span className="sr-only">Provisional machine translation</span>
     </div>

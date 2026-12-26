@@ -18,6 +18,13 @@ it("adds no line break to a one-line text", async () => {
   expect(valueOf(field)).toBe("Courts");
 });
 
+it("shows each text in its own direction", () => {
+  const { rerender } = render(<TextValueField className="" aria-label="Text" value="בית משפט (עליון)." onValueChange={() => {}} />);
+  expect(screen.getByRole("textbox", { name: "Text" }).dir).toBe("auto");
+  rerender(<TextValueField oneLine className="" aria-label="Text" value="بيت" onValueChange={() => {}} />);
+  expect(screen.getByRole("textbox", { name: "Text" }).dir).toBe("auto");
+});
+
 it("keeps a line break that a one-line text already has", async () => {
   render(<Label start={"High\nCourt"} />);
   const field = screen.getByRole("textbox", { name: "Label" });

@@ -708,7 +708,7 @@ function PropertyDetailContent({
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white truncate">
-                {displayLabel}
+                <bdi>{displayLabel}</bdi>
                 {detail.deprecated && (
                   <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-400">
                     <AlertTriangle className="mr-1 h-3 w-3" />
@@ -777,7 +777,7 @@ function PropertyDetailContent({
               <div className="space-y-1">
                 {(reviewDetail?.literals(LABEL_IRI, detail.labels) ?? detail.labels).map((label, index) => (
                   <div key={index} className="flex items-center gap-2">
-                    <span className="text-sm text-slate-700 dark:text-slate-300">{label.value}</span>
+                    <bdi className="text-sm text-slate-700 dark:text-slate-300">{label.value}</bdi>
                   </div>
                 ))}
               </div>
@@ -812,7 +812,7 @@ function PropertyDetailContent({
                 {(reviewDetail?.literals(DEFINITION_IRI, detail.definitions) ?? detail.definitions).map((def, index) => (
                   <div key={index} className="flex items-center gap-2">
                     {def.lang && <LanguageFlag lang={def.lang} />}
-                    <span className="text-sm text-slate-700 dark:text-slate-300">{def.value}</span>
+                    <bdi className="text-sm text-slate-700 dark:text-slate-300">{def.value}</bdi>
                   </div>
                 ))}
               </div>
@@ -846,7 +846,7 @@ function PropertyDetailContent({
                 {(reviewDetail?.literals(COMMENT_IRI, detail.comments) ?? detail.comments).map((c, index) => (
                   <div key={index} className="flex items-center gap-2">
                     {c.lang && <LanguageFlag lang={c.lang} />}
-                    <span className="text-sm text-slate-700 dark:text-slate-300">{c.value}</span>
+                    <bdi className="text-sm text-slate-700 dark:text-slate-300">{c.value}</bdi>
                   </div>
                 ))}
               </div>
@@ -1051,7 +1051,7 @@ function PropertyDetailContent({
                         </div>
                         <div className="min-w-0 flex-1 flex items-center gap-2">
                           {v.lang && <LanguageFlag lang={v.lang} />}
-                          <span className="text-sm text-slate-700 dark:text-slate-300">{v.value}</span>
+                          <bdi className="text-sm text-slate-700 dark:text-slate-300">{v.value}</bdi>
                           {v.datatype && <DatatypeTag datatype={v.datatype} />}
                         </div>
                       </div>
