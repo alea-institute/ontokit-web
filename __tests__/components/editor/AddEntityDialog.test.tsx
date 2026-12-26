@@ -188,6 +188,31 @@ describe("AddEntityDialog", () => {
     expect(screen.getByText("Derived from label")).toBeDefined();
   });
 
+  it.each([
+    ["named", {}, "Derived from label"],
+    ["numeric", { nextNumeric: 42 }, "Sequential numeric IRI (next: 42)"],
+    ["uuid", {}, "Auto-generated UUID-based IRI"],
+  ] as const)("drops the %s hint once the IRI is edited by hand", async (iriPattern, props, hint) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { rerender } = render(<AddEntityDialog {...defaultProps} iriPattern={iriPattern} {...props} />);
+
+    await user.click(screen.getByText("Advanced"));
+    expect(screen.getByText(hint)).toBeDefined();
+    await user.type(screen.getByLabelText("IRI"), "X");
+    expect(screen.queryByText(hint)).toBeNull();
+    // The label no longer drives the IRI, so the hint must not come back with it.
+    await user.type(screen.getByLabelText("Label"), "Lease");
+    expect((screen.getByLabelText("IRI") as HTMLInputElement).value).toMatch(/X$/);
+    expect(screen.queryByText(hint)).toBeNull();
+
+    // The next entity starts with a generated IRI again.
+    rerender(<AddEntityDialog {...defaultProps} iriPattern={iriPattern} {...props} open={false} />);
+    rerender(<AddEntityDialog {...defaultProps} iriPattern={iriPattern} {...props} open />);
+    await user.click(screen.getByText("Advanced"));
+    expect(screen.getByText(hint)).toBeDefined();
+    expect((screen.getByLabelText("IRI") as HTMLInputElement).value).not.toMatch(/X$/);
+  });
+
   it("allows changing entity type", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<AddEntityDialog {...defaultProps} />);
