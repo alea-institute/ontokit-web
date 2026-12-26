@@ -11,6 +11,7 @@ import { commonPrefixes } from "@/lib/editor/languages/turtle";
 import {
   ABSOLUTE_IRI,
   iterateCodeLines,
+  declarationsAt,
   parseDeclarations,
   PN_CHARS,
   PN_CHARS_BASE,
@@ -148,12 +149,15 @@ export interface SubjectLine extends CodeLine {
  */
 export function* iterateSubjectLines(source: string): Generator<SubjectLine> {
   const declarations = parseDeclarations(source);
+  let nextLine = 0;
   for (const line of iterateCodeLines(source)) {
+    const start = nextLine;
+    nextLine += line.text.length + 1;
     if (!line.startsStatement) {
       yield line;
       continue;
     }
-    const subject = readSubject(line.text.trim(), declarations);
+    const subject = readSubject(line.text.trim(), declarationsAt(declarations, start));
     yield {
       ...line,
       subject: subject && {

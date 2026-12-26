@@ -59,14 +59,14 @@ export function QueueTabs({ value, onChange, counts }: QueueTabsProps) {
             aria-pressed={isActive}
             title={option.hint}
             className={cn(
-              "flex min-h-11 items-center gap-1.5 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors",
+              "flex min-h-11 items-center gap-1.5 rounded-sm px-2 py-1.5 sm:px-3 text-sm font-medium transition-colors",
               "focus:outline-hidden focus:ring-2 focus:ring-primary-500",
               isActive
                 ? "bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
                 : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200",
             )}
           >
-            <Icon className="h-4 w-4" aria-hidden="true" />
+            <Icon className="h-4 w-4 max-sm:hidden" aria-hidden="true" />
             {option.label}
             {typeof count === "number" && (
               <span

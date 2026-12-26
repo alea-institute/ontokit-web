@@ -34,7 +34,7 @@ import { useTreeSearch } from "@/lib/hooks/useTreeSearch";
 import { useFilteredTree } from "@/lib/hooks/useFilteredTree";
 import { Share2, ArrowLeft, Info } from "lucide-react";
 import { DraggableTreeWrapper } from "@/components/editor/shared/DraggableTreeWrapper";
-import { useTreeDragDrop, type ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
+import { useTreeDragDrop, type DragMode, type ReparentHandler } from "@/lib/hooks/useTreeDragDrop";
 import { useToast } from "@/lib/context/ToastContext";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { PendingSuggestionBadge } from "@/components/editor/PendingSuggestionBadge";
@@ -76,6 +76,8 @@ import { extractTreeLabelMap } from "@/lib/graph/buildGraphData";
 import { useAnnounce } from "@/components/ui/ScreenReaderAnnouncer";
 
 export interface StandardEditorLayoutProps {
+  /** Shown across the top, above every entity tab. */
+  notice?: React.ReactNode;
   /** Review mode owns Tree versus Graph; when set, the review bar and URL control the graph pane. */
   reviewView?: "tree" | "graph";
   onReviewViewChange?: (view: "tree" | "graph") => void;
@@ -130,7 +132,7 @@ export interface StandardEditorLayoutProps {
 
   // Drag-and-drop reparenting
   onReparentClass?: ReparentHandler;
-  reparentOptimistic?: (iri: string, oldParentIri: string | null, newParentIri: string | null) => { previousNodes: ClassTreeNode[] };
+  reparentOptimistic?: (iri: string, oldParentIri: string | null, newParentIri: string | null, mode?: DragMode) => { previousNodes: ClassTreeNode[] };
   rollbackReparent?: (snapshot: { previousNodes: ClassTreeNode[] }) => void;
 
   /** Ref populated with a function to navigate to any entity type */
@@ -263,7 +265,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
     // Optimistic tree update
     const oldTreeParent = oldParentIris[0] || null;
     const newTreeParent = newParentIris[0] || null;
-    const snapshot = reparentOptimistic(classIri, oldTreeParent, newTreeParent);
+    const snapshot = reparentOptimistic(classIri, oldTreeParent, newTreeParent, ...(mode === "add" ? [mode] : []));
 
     try {
       return await onReparentClass(classIri, oldParentIris, newParentIris, mode, ...restore);
@@ -615,6 +617,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
 
   const layout = (
     <div className="flex h-full min-w-0 flex-1 flex-col">
+      {props.notice}
       {/* LLM Budget Banner — spans full width, above main content */}
       {!llmGate.isAnonymous && (
         <LLMBudgetBanner

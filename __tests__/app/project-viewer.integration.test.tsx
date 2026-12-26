@@ -38,6 +38,8 @@ let sourceStatus: number;
 let sourceContent: string;
 let sourceGate: Promise<void> | undefined;
 let treeStatus: number;
+let branchesGate: Promise<void> | undefined;
+let branchesStatus: number;
 let ancestorStatus: number;
 let emptyTree: boolean;
 let searchResults: object[];
@@ -65,6 +67,7 @@ beforeEach(() => {
   sourceStatus = 200;
   sourceContent = originalSource;
   sourceGate = undefined;
+  branchesGate = undefined; branchesStatus = 200;
   treeStatus = 200; ancestorStatus = 200; emptyTree = false; searchResults = [];
   boundary.search = new URLSearchParams();
   useEditorModeStore.getState().setEditorMode("developer");
@@ -95,7 +98,11 @@ beforeEach(() => {
     if (path.endsWith("/llm/status")) return json({ configured: false });
     if (path === "/api/v1/pr-party/me") return json({ is_reviewer: false });
     if (path.endsWith("/suggestions/pending")) return json({ items: [] });
-    if (path.endsWith("/branches")) return json({ items: [{ name: "main", is_current: true }], current_branch: "main", default_branch: "main" });
+    if (path.endsWith("/branches")) {
+      await branchesGate;
+      if (branchesStatus !== 200) return json({ detail: "Branches unavailable" }, branchesStatus);
+      return json({ items: [{ name: "main", is_current: true }], current_branch: "main", default_branch: "main" });
+    }
     if (path.endsWith("/normalization/status")) return json({ needs_normalization: false });
     if (path.endsWith("/revisions/file")) {
       await sourceGate;
@@ -229,6 +236,20 @@ describe("Project viewer route through real providers and API", () => {
     expect(requests.some(r => r.path.includes("/ontology/classes/") && r.search.includes("branch=main"))).toBe(true);
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(useSelectionStore.getState().mode).toBe("viewer");
+  });
+  it("loads the tree once, after the branch is known", async () => {
+    let release!: () => void;
+    branchesGate = new Promise<void>(resolve => { release = resolve; });
+    projectResponse = { ...projectResponse, source_file_path: "ontology.ttl", user_role: null, is_public: true }; mount();
+    await waitFor(() => expect(requests.some(r => r.path.endsWith("/branches"))).toBe(true));
+    await act(async () => release());
+    await screen.findByRole("treeitem", { name: "Person" });
+    expect(requests.filter(r => r.path.endsWith("/ontology/tree")).map(r => r.search)).toEqual(["?branch=main"]);
+  });
+  it("still shows the tree when the branch list cannot be read", async () => {
+    branchesStatus = 404;
+    projectResponse = { ...projectResponse, source_file_path: "ontology.ttl", user_role: null, is_public: true }; mount();
+    expect(await screen.findByRole("treeitem", { name: "Person" })).toBeTruthy();
   });
   it("surfaces a failed tree request without losing project navigation", async () => {
     treeStatus = 403; projectResponse = { ...projectResponse, source_file_path: "ontology.ttl" }; mount();

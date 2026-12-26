@@ -227,6 +227,12 @@ describe("PRDetail", () => {
     });
   });
 
+  it("says in plain words who merged the pull request on GitHub", async () => {
+    setupSuccessfulLoad(makePR({ status: "merged", merged_at: "2025-06-05T10:00:00Z", merged_by: "github:octocat" }));
+    render(<PRDetail projectId="proj-1" prNumber={7} />);
+    expect(await screen.findByText(/^merged by octocat on GitHub, /)).toBeDefined();
+  });
+
   it("shows merged date for merged PRs", async () => {
     setupSuccessfulLoad(
       makePR({ status: "merged", merged_at: "2025-06-05T10:00:00Z" })
