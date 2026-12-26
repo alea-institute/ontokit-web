@@ -163,7 +163,7 @@ function ReviewQueue({ leftRef }: { leftRef: React.RefObject<boolean> }) {
   const params = useParams();
   const projectId = params.id as string;
 
-  const { project, isRetiredRedirecting, isLoading: isProjectLoading, error: projectError } = useProject(projectId, session?.accessToken);
+  const { project, isRetiredRedirecting, isLoading: isProjectLoading, error: projectError, errorKind: projectErrorKind, refetch: refetchProject } = useProject(projectId, session?.accessToken);
   const { canEdit: canReview } = derivePermissions(project, session?.accessToken);
   const projectHomeHref = useProjectHomeHref(projectId);
 
@@ -581,10 +581,15 @@ function ReviewQueue({ leftRef }: { leftRef: React.RefObject<boolean> }) {
               <ArrowLeft className="h-4 w-4" />
               Back to projects
             </Link>
-            <div className="rounded-lg border border-red-200 bg-red-50 p-8 text-center dark:border-red-900/50 dark:bg-red-900/20">
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-8 text-center dark:border-red-900/50 dark:bg-red-900/20">
               <h2 className="text-xl font-semibold text-red-700 dark:text-red-400">
                 {projectError || "Project not found"}
               </h2>
+              {projectErrorKind === "generic" && (
+                <Button variant="outline" className="mt-4" onClick={() => void refetchProject()}>
+                  Try again
+                </Button>
+              )}
             </div>
           </div>
         </main>
