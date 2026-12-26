@@ -156,6 +156,11 @@ export function NotificationBell() {
     setMarkAllState("busy");
     setMarkAllState((await markAllAsRead()) === false ? "failed" : "idle");
   };
+  // A notice the reader has seen goes when the panel closes. One that comes while it is closed waits.
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => setMarkAllState((state) => (state === "failed" ? "idle" : state));
+  }, [isOpen]);
 
   // Show nothing if no notifications hook data is available
   // (the hook already checks auth status)
@@ -197,11 +202,7 @@ export function NotificationBell() {
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => {
-          // The notice is about an earlier try, so it does not come back with the panel.
-          if (!isOpen && markAllState === "failed") setMarkAllState("idle");
-          setIsOpen(!isOpen);
-        }}
+        onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         className="relative rounded-full p-1.5 text-slate-500 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors"
