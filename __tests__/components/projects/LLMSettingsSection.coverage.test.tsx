@@ -17,6 +17,7 @@ function setup(options: {
   connection?: () => Promise<Response>;
   save?: () => Promise<Response>;
   registry?: () => Promise<Response>;
+  load?: () => Response | undefined;
   token?: string | null;
 } = {}) {
   let config = options.config === undefined ? { ...initialConfig } : options.config;
@@ -37,6 +38,7 @@ function setup(options: {
       config = { ...initialConfig, ...update, model: update.model ?? null };
       return response(config);
     }
+    if (path.endsWith("/config") && options.load?.()) return options.load()!;
     if (path.endsWith("/config")) return config ? response(config) : response({ detail: "Not configured" }, 404);
     throw new Error(`Unexpected request ${path}`);
   });
@@ -326,6 +328,18 @@ describe("LLM settings through the real hook, API client, and BYO store", () => 
     expect(updates[0].model).toBe("llama3.1");
   });
 
+  it("does not claim that nothing is configured, or offer a blank form, when the settings fail to load", async () => {
+    let failed = true;
+    const { updates } = setup({ load: () => failed ? response({ detail: "Denied" }, 403) : undefined });
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not load the AI settings. Denied");
+    expect(screen.queryByText("No AI provider configured")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save AI Settings" })).toBeNull();
+    failed = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect((screen.getByLabelText(/Monthly/) as HTMLInputElement).value).toBe("30"));
+    expect(updates).toEqual([]);
+  });
+
   it("keeps edits, and the field they are in, when the session token refreshes", async () => {
     const { fetchMock, refresh } = setup(); await ready();
     const budget = screen.getByLabelText(/Monthly/) as HTMLInputElement;
@@ -344,5 +358,18 @@ describe("LLM settings through the real hook, API client, and BYO store", () => 
     changeElsewhere({ ...initialConfig, monthly_budget_usd: 90 });
     refresh();
     await waitFor(() => expect((screen.getByLabelText(/Monthly/) as HTMLInputElement).value).toBe("90"));
+  });
+
+  it("keeps edits when the reload after a token refresh fails", async () => {
+    let failed = false;
+    const { refresh, fetchMock } = setup({ load: () => failed ? response({ detail: "Denied" }, 403) : undefined }); await ready();
+    const budget = screen.getByLabelText(/Monthly/) as HTMLInputElement;
+    fireEvent.change(budget, { target: { value: "75" } });
+    failed = true; const before = fetchMock.mock.calls.length;
+    refresh();
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(budget.isConnected).toBe(true); expect(budget.value).toBe("75");
+    expect(screen.queryByText("No AI provider configured")).toBeNull();
   });
 });

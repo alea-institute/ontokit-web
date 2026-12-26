@@ -16,6 +16,8 @@ import {
   Globe,
   ChevronDown,
 } from "lucide-react";
+import { ApiError } from "@/lib/api/client";
+import { Loaded } from "@/components/projects/LoadFailure";
 import { Button } from "@/components/ui/button";
 import { useLLMConfig } from "@/lib/hooks/useLLMConfig";
 import { useByoKeyStore } from "@/lib/stores/byoKeyStore";
@@ -97,7 +99,7 @@ export function LLMSettingsSection({
   projectId: string;
   accessToken?: string;
 }) {
-  const { config, knownModels, isLoading, isModelsLoading, modelsError, updateConfig, isUpdating, testConnection } =
+  const { config, knownModels, isLoading, isFetching, error: loadError, refetch, isModelsLoading, modelsError, updateConfig, isUpdating, testConnection } =
     useLLMConfig(projectId, accessToken);
 
   const byoKeyStore = useByoKeyStore();
@@ -347,15 +349,24 @@ export function LLMSettingsSection({
     }
   };
 
-  if (isLoading) {
+  // The last answer about this project. A 404 means nothing is configured yet. After
+  // any other failure the saved settings are unknown, and saving a blank form would
+  // replace them. A later reload that fails leaves the form, and its edits, in place.
+  const [answer, setAnswer] = useState<{ projectId: string; configured: boolean } | null>(null);
+  const isMissing = loadError instanceof ApiError && loadError.status === 404;
+  if ((config || isMissing) && (answer?.projectId !== projectId || answer.configured !== !!config)) {
+    setAnswer({ projectId, configured: !!config });
+  }
+
+  if (answer?.projectId !== projectId && (isLoading || loadError)) {
     return (
-      <div className="flex h-16 items-center justify-center">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-200 border-t-primary-600" />
-      </div>
+      <Loaded query={{ data: undefined, error: loadError, isFetching, refetch }} message="Could not load the AI settings.">
+        {null}
+      </Loaded>
     );
   }
 
-  const isNoConfig = !config;
+  const isNoConfig = !answer?.configured;
 
   return (
     <div className="space-y-4">
