@@ -16,9 +16,13 @@ interface ParentClassPickerProps {
   excludeIris: string[];
   /** IRI of the current class, which ranks the results and rules out its own subclasses */
   contextIri?: string;
+  /** Classes that will move under the chosen parent, which rules out their subclasses. Keep the array stable. */
+  movedIris?: string[];
   onSelect: (iri: string, label: string) => void;
   onClose: () => void;
 }
+
+const NONE: string[] = [];
 
 export function ParentClassPicker({
   projectId,
@@ -26,6 +30,7 @@ export function ParentClassPicker({
   branch,
   excludeIris,
   contextIri,
+  movedIris = NONE,
   onSelect,
   onClose,
 }: ParentClassPickerProps) {
@@ -78,14 +83,21 @@ export function ParentClassPicker({
         // Filter out already-selected parents
         const excludeSet = new Set(excludeIris);
         const found = response.results.filter((r) => !excludeSet.has(r.iri));
-        const below = contextIri
-          ? await classesNotAbove(contextIri, found.map((r) => r.iri), (iri) =>
-              projectOntologyApi.getClassDetail(projectId, iri, accessToken, branch).catch((error) => {
-                // A class from another ontology has no detail here, so no parents to follow.
-                if (error instanceof ApiError && error.status === 404) return { parent_iris: [], child_count: 0 };
-                throw error;
-              }))
-          : new Set<string>();
+        const lookedUp = new Map<string, Promise<{ parent_iris: string[]; child_count?: number }>>();
+        const lookUp = (iri: string) => {
+          const detail = lookedUp.get(iri)
+            ?? projectOntologyApi.getClassDetail(projectId, iri, accessToken, branch).catch((error) => {
+              // A class from another ontology has no detail here, so no parents to follow.
+              if (error instanceof ApiError && error.status === 404) return { parent_iris: [], child_count: 0 };
+              throw error;
+            });
+          lookedUp.set(iri, detail);
+          return detail;
+        };
+        const below = new Set<string>();
+        for (const moved of contextIri ? [contextIri, ...movedIris] : movedIris) {
+          for (const iri of await classesNotAbove(moved, found.map((r) => r.iri), lookUp)) below.add(iri);
+        }
         if (cancelled) return;
         setSubclasses(below);
         setResults(found);
@@ -99,7 +111,7 @@ export function ParentClassPicker({
       }
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, projectId, accessToken, branch, contextIri, excludeIris, searchAttempt]);
+  }, [query, projectId, accessToken, branch, contextIri, movedIris, excludeIris, searchAttempt]);
 
   const retrySearch = () => {
     setSearchAttempt((attempt) => attempt + 1);
@@ -235,7 +247,7 @@ export function ParentClassPicker({
                   </p>
                   {subclasses.has(result.iri) && (
                     <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Sits below this class, so it cannot be its parent
+                      {movedIris.length > 0 ? "Sits below a class being moved, so it cannot be the new parent" : "Sits below this class, so it cannot be its parent"}
                     </p>
                   )}
                 </div>
