@@ -437,7 +437,7 @@ function ClassDetailContent({
     apply: (fields) => {
       applyForm(fields);
       if (classIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", classIri))) {
-        requestAnimationFrame(() => triggerSave());
+        triggerSave();
       }
     },
   });

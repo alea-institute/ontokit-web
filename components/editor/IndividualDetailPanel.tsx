@@ -299,7 +299,7 @@ function IndividualDetailContent({
     apply: (fields) => {
       applyForm(fields);
       if (individualIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", individualIri))) {
-        requestAnimationFrame(() => triggerSave());
+        triggerSave();
       }
     },
   });

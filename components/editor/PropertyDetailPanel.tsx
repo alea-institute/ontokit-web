@@ -343,7 +343,7 @@ function PropertyDetailContent({
     apply: (fields) => {
       applyForm(fields);
       if (propertyIri && useDraftStore.getState().hasDraft(draftKey(projectId, branch || "main", propertyIri))) {
-        requestAnimationFrame(() => triggerSave());
+        triggerSave();
       }
     },
   });
