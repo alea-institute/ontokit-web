@@ -786,3 +786,13 @@ describe("formatSyncTime", () => {
     });
   });
 });
+
+describe("BranchSelector on a phone", () => {
+  it("moves the menu back on screen when it runs past the left edge", async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: -40, right: 216 } as DOMRect);
+    render(<BranchSelector />);
+    await userEvent.click(screen.getByRole("button"));
+    expect(screen.getByRole("listbox", { name: "Branches" }).parentElement!.style.translate).toBe("48px");
+    rect.mockRestore();
+  });
+});

@@ -6,6 +6,7 @@
  */
 
 import type { EntityType } from "./iriGeneration";
+import { dominantLineEnd } from "@/lib/editor/sourceText";
 import { DEFINITION_IRI } from "./annotationProperties";
 import {
   assertSafeTurtleIri,
@@ -63,6 +64,7 @@ export interface TurtleSnippetOptions {
   ontologyNamespace?: string;
   /**
    * The Turtle text the snippet joins. Its own prefixes then write every name.
+   * The snippet takes its line ends.
    * If it never declares `owl:` or `rdfs:`, the snippet does.
    */
   source?: string;
@@ -243,5 +245,7 @@ export function generateTurtleSnippet(options: TurtleSnippetOptions): string {
   });
 
   // Leading blank line for separation, trailing newline
-  return "\n" + lines.join("\n") + "\n";
+  const snippet = "\n" + lines.join("\n") + "\n";
+  // No value holds a bare line end: each is written as an escape.
+  return snippet.replace(/\n/g, dominantLineEnd(source ?? ""));
 }

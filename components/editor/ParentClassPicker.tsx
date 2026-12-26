@@ -4,8 +4,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Search, X, Sparkles } from "lucide-react";
 import { cn, getLocalName } from "@/lib/utils";
 import { SearchFailure } from "@/components/editor/shared/SearchFailure";
-import { projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
+import { ApiError, projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
 import { embeddingsApi, type RankedCandidate } from "@/lib/api/embeddings";
+import { classesNotAbove } from "@/lib/ontology/superclasses";
 
 interface ParentClassPickerProps {
   projectId: string;
@@ -13,7 +14,7 @@ interface ParentClassPickerProps {
   branch?: string;
   /** IRIs already selected as parents (to exclude from results) */
   excludeIris: string[];
-  /** IRI of the current class (for semantic ranking) */
+  /** IRI of the current class, which ranks the results and rules out its own subclasses */
   contextIri?: string;
   onSelect: (iri: string, label: string) => void;
   onClose: () => void;
@@ -30,6 +31,7 @@ export function ParentClassPicker({
 }: ParentClassPickerProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<EntitySearchResult[]>([]);
+  const [subclasses, setSubclasses] = useState<Set<string>>(new Set());
   const [suggestions, setSuggestions] = useState<RankedCandidate[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
@@ -75,7 +77,18 @@ export function ParentClassPicker({
         if (cancelled) return;
         // Filter out already-selected parents
         const excludeSet = new Set(excludeIris);
-        setResults(response.results.filter((r) => !excludeSet.has(r.iri)));
+        const found = response.results.filter((r) => !excludeSet.has(r.iri));
+        const below = contextIri
+          ? await classesNotAbove(contextIri, found.map((r) => r.iri), (iri) =>
+              projectOntologyApi.getClassDetail(projectId, iri, accessToken, branch).catch((error) => {
+                // A class from another ontology has no detail here, so no parents to follow.
+                if (error instanceof ApiError && error.status === 404) return { parent_iris: [], child_count: 0 };
+                throw error;
+              }))
+          : new Set<string>();
+        if (cancelled) return;
+        setSubclasses(below);
+        setResults(found);
         setSearchFailed(false);
       } catch {
         if (cancelled) return;
@@ -86,7 +99,7 @@ export function ParentClassPicker({
       }
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, projectId, accessToken, branch, excludeIris, searchAttempt]);
+  }, [query, projectId, accessToken, branch, contextIri, excludeIris, searchAttempt]);
 
   const retrySearch = () => {
     setSearchAttempt((attempt) => attempt + 1);
@@ -95,7 +108,8 @@ export function ParentClassPicker({
 
   // Fetch smart suggestions when results change and we have a context IRI
   useEffect(() => {
-    if (!contextIri || results.length === 0 || !accessToken) {
+    const candidates = results.map((r) => r.iri).filter((iri) => !subclasses.has(iri));
+    if (!contextIri || candidates.length === 0 || !accessToken) {
       setSuggestions([]);
       return;
     }
@@ -106,7 +120,7 @@ export function ParentClassPicker({
           projectId,
           {
             context_iri: contextIri,
-            candidates: results.map((r) => r.iri),
+            candidates,
             relationship: "parent",
           },
           accessToken
@@ -120,7 +134,7 @@ export function ParentClassPicker({
     };
     rankResults();
     return () => { cancelled = true; };
-  }, [results, contextIri, projectId, accessToken]);
+  }, [results, subclasses, contextIri, projectId, accessToken]);
 
   const handleSelect = useCallback(
     (result: EntitySearchResult) => {
@@ -203,21 +217,27 @@ export function ParentClassPicker({
               <button
                 key={result.iri}
                 onClick={() => handleSelect(result)}
+                disabled={subclasses.has(result.iri)}
                 className={cn(
                   "flex w-full items-center gap-2 px-3 py-2 text-left text-sm",
-                  "hover:bg-slate-50 dark:hover:bg-slate-600",
+                  "enabled:hover:bg-slate-50 disabled:cursor-not-allowed dark:enabled:hover:bg-slate-600",
                 )}
               >
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-owl-class/10 border border-owl-class/50">
                   <span className="text-[9px] font-bold text-owl-class">C</span>
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-slate-900 dark:text-white">
+                  <p className={cn("truncate font-medium", subclasses.has(result.iri) ? "text-slate-500 dark:text-slate-400" : "text-slate-900 dark:text-white")}>
                     {result.label || getLocalName(result.iri)}
                   </p>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                     {result.iri}
                   </p>
+                  {subclasses.has(result.iri) && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Sits below this class, so it cannot be its parent
+                    </p>
+                  )}
                 </div>
               </button>
             ))}

@@ -9,8 +9,8 @@
 const BOM = "\uFEFF";
 const LINE_END = /\r\n|\r|\n/g;
 
-/** The ending Monaco picks for the whole document. */
-function dominantLineEnd(text: string): string {
+/** The line end most lines use, which Monaco gives the whole document. */
+export function dominantLineEnd(text: string): string {
   const ends = text.match(LINE_END) ?? [];
   return ends.filter((end) => end !== "\n").length > ends.length / 2 ? "\r\n" : "\n";
 }

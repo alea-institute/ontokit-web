@@ -12,6 +12,8 @@ interface UseOntologyTreeOptions {
   userId?: string;
   /** When this value changes, the tree reloads from scratch */
   branchKey?: string;
+  /** True until `branchKey` is known. The tree waits, because the branch would start it over. */
+  isBranchPending?: boolean;
 }
 
 interface ReparentSnapshot {
@@ -109,6 +111,7 @@ export function useOntologyTree({
   accessToken,
   userId,
   branchKey,
+  isBranchPending = false,
 }: UseOntologyTreeOptions): UseOntologyTreeReturn {
   const [nodes, setNodes] = useState<ClassTreeNode[]>([]);
   const nodesRef = useRef<ClassTreeNode[]>([]);
@@ -574,8 +577,8 @@ export function useOntologyTree({
 
   // Load root classes on mount
   useEffect(() => {
-    loadRootClasses();
-  }, [loadRootClasses]);
+    if (!isBranchPending) loadRootClasses();
+  }, [loadRootClasses, isBranchPending]);
 
   // A load refused for an expired token gets another try once a new one arrives.
   // When the refusal arrives after the new token, withNewestToken has already retried.
@@ -588,7 +591,7 @@ export function useOntologyTree({
   return {
     nodes,
     totalClasses,
-    isLoading,
+    isLoading: isLoading || isBranchPending,
     error,
     selectedIri,
     loadRootClasses,

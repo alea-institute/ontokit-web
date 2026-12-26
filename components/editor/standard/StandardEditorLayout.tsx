@@ -76,6 +76,8 @@ import { extractTreeLabelMap } from "@/lib/graph/buildGraphData";
 import { useAnnounce } from "@/components/ui/ScreenReaderAnnouncer";
 
 export interface StandardEditorLayoutProps {
+  /** Shown across the top, above every entity tab. */
+  notice?: React.ReactNode;
   /** Review mode owns Tree versus Graph; when set, the review bar and URL control the graph pane. */
   reviewView?: "tree" | "graph";
   onReviewViewChange?: (view: "tree" | "graph") => void;
@@ -615,6 +617,7 @@ export function StandardEditorLayout(props: StandardEditorLayoutProps) {
 
   const layout = (
     <div className="flex h-full min-w-0 flex-1 flex-col">
+      {props.notice}
       {/* LLM Budget Banner — spans full width, above main content */}
       {!llmGate.isAnonymous && (
         <LLMBudgetBanner

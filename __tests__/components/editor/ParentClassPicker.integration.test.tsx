@@ -66,6 +66,48 @@ describe("parent selection through search, ranking and Turtle persistence", () =
     expect(screen.queryByText("Suggested")).toBeNull();
   });
 
+  it("offers no class that sits below the one being edited, however deep, and says why", async () => {
+    // Child is above Middle, which is above Deep. Another parent of Deep sits elsewhere.
+    const parents: Record<string, string[]> = { Child: ["Parent"], Middle: ["Child"], Deep: ["Other", "Middle"], Other: [], Parent: [] };
+    const name = (url: URL) => decodeURIComponent(url.pathname).split("/").at(-1)!;
+    route = url => {
+      if (url.pathname.endsWith("/ontology/search")) return json({ results: ["Middle", "Deep", "Other", "Imported"].map(n => ({ iri: `https://example.test/${n}`, label: n, entity_type: "class", deprecated: false })), total: 4 });
+      if (!url.pathname.includes("/ontology/classes/")) return undefined;
+      expect(url.searchParams.get("branch")).toBe("review");
+      const above = parents[name(url)];
+      return above ? json({ parent_iris: above.map(n => `https://example.test/${n}`), child_count: 1 }) : json({ detail: "Not found" }, 404);
+    };
+    const view = mount(); search("e");
+    for (const below of ["Middle", "Deep"]) {
+      const row = await screen.findByRole("button", { name: new RegExp(`${below} Sits below this class, so it cannot be its parent`) }) as HTMLButtonElement;
+      expect(row.disabled).toBe(true);
+      fireEvent.click(row);
+    }
+    expect(view.select).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: /Imported$/ }) as HTMLButtonElement).disabled).toBe(false);
+    await screen.findByRole("button", { name: /91%/ });
+    const rank = request.mock.calls.find(([url]) => String(url).endsWith("rank-suggestions"))!;
+    expect(JSON.parse(rank[1].body).candidates).toEqual(["Other", "Imported"].map(n => `https://example.test/${n}`));
+    const lookups = request.mock.calls.map(([url]) => new URL(String(url))).filter(url => url.pathname.includes("/ontology/classes/")).map(name);
+    expect(lookups.length).toBe(new Set(lookups).size);
+    fireEvent.click(screen.getByRole("button", { name: /Other$/ }));
+    expect(view.select).toHaveBeenCalledExactlyOnceWith("https://example.test/Other", "Other");
+  });
+
+  it("looks up nothing but the class itself when it has no subclass", async () => {
+    route = url => url.pathname.includes("/ontology/classes/") ? json({ parent_iris: [], child_count: 0 }) : undefined;
+    mount(); search("parent");
+    await screen.findByRole("button", { name: /91%/ });
+    expect(request.mock.calls.filter(([url]) => String(url).includes("/ontology/classes/")).length).toBe(1);
+  });
+
+  it("offers nothing when it cannot tell what sits below the class", async () => {
+    route = url => url.pathname.includes("/ontology/classes/") ? json({ detail: "Denied" }, 403) : undefined;
+    mount(); search("parent");
+    await screen.findByText("The search failed, so matches may exist.");
+    expect(screen.queryByRole("button", { name: /Parent/ })).toBeNull();
+  });
+
   it("cancels a queued search when unmounted before the debounce expires", async () => {
     vi.useFakeTimers();
     try {

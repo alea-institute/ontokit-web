@@ -17,3 +17,25 @@ export async function isSameOrDescendant(
   }
   return false;
 }
+
+/**
+ * Which of `candidates` are `iri` itself or sit below it, so that none can be
+ * its parent. Looks up each class once, and only `iri` when it has no subclass.
+ */
+export async function classesNotAbove(
+  iri: string,
+  candidates: string[],
+  lookUp: (iri: string) => Promise<{ parent_iris: string[]; child_count?: number }>,
+): Promise<Set<string>> {
+  const found = new Map<string, ReturnType<typeof lookUp>>();
+  const once = (target: string) => {
+    if (!found.has(target)) found.set(target, lookUp(target));
+    return found.get(target)!;
+  };
+  if (candidates.length === 0 || (await once(iri)).child_count === 0) {
+    return new Set(candidates.filter((candidate) => candidate === iri));
+  }
+  const parentsOf = async (target: string) => (await once(target)).parent_iris;
+  const below = await Promise.all(candidates.map((candidate) => isSameOrDescendant(candidate, iri, parentsOf)));
+  return new Set(candidates.filter((_, i) => below[i]));
+}
