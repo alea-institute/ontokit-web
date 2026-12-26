@@ -51,6 +51,7 @@ vi.mock("@/components/revision/CommitDetailView", () => ({
 }));
 
 // Import after mocks
+import { ApiError } from "@/lib/api/client";
 import { RevisionHistoryPanel, HistoryButton } from "@/components/revision/RevisionHistoryPanel";
 
 // ── Fixtures ───────────────────────────────────────────────────────
@@ -455,6 +456,52 @@ describe("RevisionHistoryPanel", () => {
       render(<RevisionHistoryPanel {...defaultProps} projectId="" />);
     });
     expect(mockGetHistory).not.toHaveBeenCalled();
+  });
+
+  // --- Session renewal ---
+
+  const openThenRenew = async () => {
+    const view = render(<RevisionHistoryPanel {...defaultProps} />);
+    const row = await screen.findByText("First commit");
+    let answer!: (response: RevisionHistoryResponse) => void;
+    let refuse!: (error: unknown) => void;
+    mockGetHistory.mockReturnValueOnce(new Promise((resolve, reject) => { answer = resolve; refuse = reject; }));
+    view.rerender(<RevisionHistoryPanel {...defaultProps} accessToken="renewed" />);
+    expect(mockGetHistory).toHaveBeenLastCalledWith("proj-1", "renewed");
+    return { view, row, answer, refuse };
+  };
+
+  it("keeps the list on screen while a renewed session reloads it", async () => {
+    const { view, row, answer } = await openThenRenew();
+    expect(row.isConnected).toBe(true);
+    expect(view.container.querySelector(".animate-spin")).toBeNull();
+    await act(async () => answer({ ...mockHistoryResponse, commits: [makeCommit({ hash: "new", message: "Newest commit" }), commit1] }));
+    expect(screen.getByText("Newest commit")).toBeDefined();
+    expect(row.isConnected).toBe(true);
+  });
+
+  it("keeps the list when that reload fails", async () => {
+    const { row, refuse } = await openThenRenew();
+    await act(async () => refuse(new Error("Network failure")));
+    expect(row.isConnected).toBe(true);
+    expect(screen.queryByText("Network failure")).toBeNull();
+  });
+
+  it("takes the list away when access is refused", async () => {
+    const { row, refuse } = await openThenRenew();
+    await act(async () => refuse(new ApiError(403, "Forbidden", "No access")));
+    expect(row.isConnected).toBe(false);
+  });
+
+  it("loads anew for another project, and ignores the first project's late answer", async () => {
+    const { view, row, answer } = await openThenRenew();
+    mockGetHistory.mockResolvedValueOnce({ ...mockHistoryResponse, commits: [makeCommit({ hash: "other", message: "Other project's commit" })] });
+    view.rerender(<RevisionHistoryPanel {...defaultProps} accessToken="renewed" projectId="proj-2" />);
+    expect(row.isConnected).toBe(false);
+    await screen.findByText("Other project's commit");
+    await act(async () => answer(mockHistoryResponse));
+    expect(screen.getByText("Other project's commit")).toBeDefined();
+    expect(screen.queryByText("First commit")).toBeNull();
   });
 });
 

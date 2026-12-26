@@ -39,7 +39,7 @@ import {
 } from "@/lib/api/pullRequests";
 import { RejectSuggestionDialog } from "@/components/suggestions/RejectSuggestionDialog";
 import { RequestChangesDialog } from "@/components/suggestions/RequestChangesDialog";
-import { ApiError, getApiErrorMessage } from "@/lib/api/client";
+import { ApiError, getApiErrorMessage, isAccessRefused } from "@/lib/api/client";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
 import { PatchLines } from "@/components/revision/PatchLines";
 import { cn, formatTimeAgo } from "@/lib/utils";
@@ -241,21 +241,35 @@ function ReviewQueue() {
     fetchSessions();
   }, [fetchSessions]);
 
+  // The diff on screen. A renewed token asks for the same one again, so that load runs
+  // behind it and replaces it only with an answer.
+  const shownDiffRef = useRef<string | null>(null);
+
   // Load diff when selecting a session and switching to files tab
   useEffect(() => {
-    setDiff(null);
-    setDiffError(null);
-    setIsDiffLoading(false);
-    if (!selectedSession?.pr_number || activeTab !== "files") return;
-    if (!session?.accessToken) return;
+    const prNumber = activeTab === "files" && session?.accessToken ? selectedSession?.pr_number : undefined;
+    const asked = prNumber ? JSON.stringify([projectId, selectedSession?.session_id, prNumber, diffAttempt]) : null;
+    const isBehind = asked !== null && shownDiffRef.current === asked;
+    if (!isBehind) {
+      shownDiffRef.current = null;
+      setDiff(null);
+      setDiffError(null);
+      setIsDiffLoading(!!prNumber);
+    }
+    if (!prNumber || !session?.accessToken) return;
 
     let cancelled = false;
-    setIsDiffLoading(true);
     pullRequestsApi
-      .getDiff(projectId, selectedSession.pr_number, session.accessToken)
-      .then((data) => { if (!cancelled) setDiff(data); })
-      .catch(() => {
-        if (!cancelled) setDiffError("Could not load the suggestion diff.");
+      .getDiff(projectId, prNumber, session.accessToken)
+      .then((data) => {
+        if (cancelled) return;
+        shownDiffRef.current = asked;
+        setDiff(data);
+      })
+      .catch((err) => {
+        if (cancelled || (isBehind && !isAccessRefused(err))) return;
+        shownDiffRef.current = null;
+        setDiffError("Could not load the suggestion diff.");
       })
       .finally(() => { if (!cancelled) setIsDiffLoading(false); });
     return () => { cancelled = true; };
