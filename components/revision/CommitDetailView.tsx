@@ -59,8 +59,12 @@ export function CommitDetailView({
   // The commit whose diff is on screen. A refreshed token asks for the same diff
   // again, so that load runs behind it and replaces it only with an answer.
   const shownRef = useRef<string | null>(null);
+  const requestRef = useRef(0);
+  // "Try again" goes away with the failure, so focus moves to what replaces it.
+  const changesRef = useRef<HTMLDivElement>(null);
 
   const loadDiff = useCallback(async () => {
+    const request = ++requestRef.current;
     if (!commit.parent_hashes.length) {
       // Initial commit - no parent to diff against
       setDiff(null);
@@ -83,18 +87,19 @@ export function CommitDetailView({
         commit.hash,
         accessToken
       );
+      if (request !== requestRef.current) return;
       shownRef.current = asked;
       setDiff(response);
       // Expand all files by default
       if (!isBehind) setExpandedFiles(new Set(response.changes.map((c) => c.path)));
     } catch (err) {
-      if (isBehind && !isAccessRefused(err)) return;
+      if (request !== requestRef.current || (isBehind && !isAccessRefused(err))) return;
       shownRef.current = null;
       const message =
         err instanceof Error ? err.message : "Failed to load diff";
       setDiffError(message);
     } finally {
-      setIsLoadingDiff(false);
+      if (request === requestRef.current) setIsLoadingDiff(false);
     }
   }, [commit, projectId, accessToken]);
 
@@ -265,7 +270,7 @@ export function CommitDetailView({
         </div>
 
         {/* Changes section */}
-        <div>
+        <div ref={changesRef} tabIndex={-1} className="focus:outline-hidden">
           <h4 className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
             <FileText className="h-4 w-4" />
             Changes
@@ -276,12 +281,16 @@ export function CommitDetailView({
               Initial commit - no parent to compare
             </div>
           ) : isLoadingDiff ? (
-            <div className="flex items-center justify-center py-4">
+            <div role="status" className="flex items-center justify-center py-4">
               <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
+              <span className="sr-only">Loading changes</span>
             </div>
           ) : diffError ? (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-center text-sm text-red-600 dark:border-red-900 dark:bg-red-900/20 dark:text-red-400">
-              {diffError}
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-center text-sm text-red-600 dark:border-red-900 dark:bg-red-900/20 dark:text-red-400">
+              <p className="break-words">{diffError}</p>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => { changesRef.current?.focus(); void loadDiff(); }}>
+                Try again
+              </Button>
             </div>
           ) : diff && diff.changes.length > 0 ? (
             <div className="space-y-2">

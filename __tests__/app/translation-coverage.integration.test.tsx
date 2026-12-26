@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TranslationBackfillStatus } from "@/lib/api/translations";
 
+const account = vi.hoisted(() => ({ token: "route-token", id: "reviewer" }));
 vi.mock("next-auth/react", () => ({
-  useSession: () => ({ data: { accessToken: "route-token", user: { id: "reviewer", name: "Reviewer" } }, status: "authenticated" }),
+  useSession: () => ({ data: { accessToken: account.token, user: { id: account.id, name: "Reviewer" } }, status: "authenticated" }),
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "project-coverage" }),
@@ -29,6 +30,7 @@ let requests: { url: URL; init: RequestInit }[];
 let client: QueryClient;
 
 beforeEach(() => {
+  account.token = "route-token"; account.id = "reviewer";
   sessionStorage.clear();
   sessionStorage.setItem("ontokit:branch:project-coverage", "release/fr");
   role = "admin";
@@ -65,7 +67,8 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals(); sessionStorage.clear(); });
-const mount = () => render(<QueryClientProvider client={client}><TranslationCoveragePage /></QueryClientProvider>);
+const page = () => <QueryClientProvider client={client}><TranslationCoveragePage /></QueryClientProvider>;
+const mount = () => render(page());
 const launches = () => requests.filter(({ init }) => init.method === "POST");
 
  describe("translation coverage route through real providers and HTTP client", () => {
@@ -179,5 +182,14 @@ const launches = () => requests.filter(({ init }) => init.method === "POST");
     const table = screen.getByRole("table", { name: "Translation coverage" });
     expect(table.querySelectorAll("tbody tr")).toHaveLength(0);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the coverage table when the session token refreshes", async () => {
+    const view = mount();
+    const row = await screen.findByRole("rowheader", { name: "fr" });
+    account.token = "refreshed-token"; view.rerender(page());
+    expect(row.isConnected).toBe(true);
+    await waitFor(() => expect(requests.some(({ url, init }) => url.pathname.endsWith("/coverage") && new Headers(init.headers).get("Authorization") === "Bearer refreshed-token")).toBe(true));
+    expect(row.isConnected).toBe(true);
   });
 });

@@ -7,6 +7,8 @@
 
 import {
   ABSOLUTE_IRI,
+  decodeIriEscapes,
+  declarationsAt,
   parseDeclarations,
   iterateStatements,
   type ParsedDeclarations,
@@ -36,9 +38,7 @@ const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 function resolveIri(token: string, prefixes: PrefixMap, base?: string): string {
   // Full IRI: <...>
   if (token.startsWith("<") && token.endsWith(">")) {
-    const inner = token.slice(1, -1)
-      .replace(/\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})/g, (_escape, short, long) =>
-        String.fromCodePoint(Number.parseInt(short ?? long, 16)));
+    const inner = decodeIriEscapes(token.slice(1, -1));
     return base && !ABSOLUTE_IRI.test(inner) ? base + inner : inner;
   }
 
@@ -319,7 +319,8 @@ function subjectIndex(source: string): SubjectIndex {
   for (const statement of iterateStatements(source)) {
     const subject = SUBJECT.exec(statement.text)?.[0];
     if (!subject) continue;
-    const iri = resolveIri(subject, declarations.prefixes, declarations.base);
+    const { prefixes, base } = declarationsAt(declarations, statement.start);
+    const iri = resolveIri(subject, prefixes, base);
     const known = statements.get(iri);
     if (known) known.push(statement);
     else statements.set(iri, [statement]);
@@ -348,7 +349,7 @@ export function parseBlockTriples(
   const statements = statementsAbout(source, entityIri);
   const { declarations } = subjectIndex(source);
   return statements.length === 0 ? null
-    : statements.flatMap(({ text }) => parseBlockText(text, declarations) ?? []);
+    : statements.flatMap(({ start, text }) => parseBlockText(text, declarationsAt(declarations, start)) ?? []);
 }
 
 /** Parse the triples of one subject block, given the document's declarations. */

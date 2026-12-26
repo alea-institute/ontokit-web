@@ -67,6 +67,7 @@ let classParents: string[];
 let classAnnotations: object[];
 let classDetailReady: Promise<void> | undefined;
 let sourceSaveReady: Promise<void> | undefined;
+let suggestionSaveReady: Promise<void> | undefined;
 let generatedLabel: string;
 let ancestorStatus: number;
 let revisionStatus: number;
@@ -185,7 +186,7 @@ beforeEach(() => {
   generationStatus = 200;
   classAnnotations = [];
   generatedDefinition = undefined; generatedModel = "fixture-model"; generatedLabel = "Generated child";
-  classDetailReady = undefined; sourceSaveReady = undefined;
+  classDetailReady = undefined; sourceSaveReady = undefined; suggestionSaveReady = undefined;
   useSuggestionStore.getState().clearAllSuggestions();
   useAnonymousTokenStore.setState({ tokens: {} });
   useAnonymousCreditStore.getState().clearCredit();
@@ -219,6 +220,7 @@ beforeEach(() => {
       const action = path.split("/").at(-1);
       if (action === "save") suggestionBodies.push(JSON.parse(String(init?.body)));
       if (action === "submit") anonymousSubmissions.push(JSON.parse(String(init?.body)));
+      if (action === "save" && suggestionSaveReady) await suggestionSaveReady;
       if (action === anonymousFailure) return json({ detail: "Anonymous " + action + " refused" }, 403);
       if (action === "submit") return json({ pr_number: 42, pr_url: "https://example.test/proposals/42" });
       if (action === "discard") return new Response(null, { status: 204 });
@@ -233,6 +235,7 @@ beforeEach(() => {
     }
     if (path.endsWith("/suggestions/sessions/suggestion-session/save")) {
       suggestionBodies.push(JSON.parse(String(init?.body)));
+      if (suggestionSaveReady) await suggestionSaveReady;
       return suggestionFailure === "save" ? json({ detail: "Suggestion refused" }, 403) : json({ commit_hash: "suggestion-commit", branch: "suggestion/draft", changes_count: suggestionBodies.length });
     }
     if (path.endsWith("/suggestions/capabilities")) return trustStatus === 200 ? json(trustCapabilities) : json({ detail: "Contributor status unavailable" }, trustStatus);
@@ -863,6 +866,25 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     await screen.findByText('Deleted "Person"');
   });
 
+  it.each([200, 403])("drops the unsaved edit of a deleted class, and keeps it when the class stays (HTTP %i)", async status => {
+    referenceTotal = 0; saveStatus = status;
+    mount(); fireEvent.click(await screen.findByText("Person"));
+    const label = await screen.findByPlaceholderText("Label text") as HTMLInputElement;
+    await waitFor(() => expect(label.value).toBe("Person"));
+    fireEvent.change(label, { target: { value: "Unsaved person" } }); fireEvent.blur(label);
+    const drafts = () => Object.values(useDraftStore.getState().drafts).map(draft => draft.labels[0].value);
+    await waitFor(() => expect(drafts()).toEqual(["Unsaved person"]));
+    fireEvent.contextMenu(screen.getAllByText("Person")[0]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const button = within(await screen.findByRole("dialog", { name: "Delete Class" })).getByRole("button", { name: "Delete" });
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(button);
+    await screen.findByText(status === 200 ? 'Deleted "Person"' : "Failed to delete class");
+    await waitFor(() => expect(drafts()).toEqual(status === 200 ? [] : ["Unsaved person"]));
+    // The form that closed on the class writes nothing of its own.
+    expect(savedBodies.map(body => (body as { commit_message: string }).commit_message)).toEqual(["Delete class Person"]);
+  });
+
   it('cancels deletion without removing the class or sending a request', async () => {
     mount(); fireEvent.contextMenu(await screen.findByText('Person')); fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Class' });
@@ -999,6 +1021,61 @@ describe('editor route real tree actions and keyboard orchestration', () => {
         await screen.findByRole("treeitem", { name: /New entity/ });
       }
       expect(savedBodies).toEqual([]);
+    });
+
+    it("can be saved in Standard mode, which has no Source panel", async () => {
+      useEditorModeStore.getState().setEditorMode("standard");
+      mount(); await screen.findByText("Person");
+      expect(screen.queryByText("What you added is not saved yet.")).toBeNull();
+      await addClass("First new", "NewEntity");
+      await screen.findByText("What you added is not saved yet.");
+
+      // A cancel keeps the addition and returns to the button.
+      fireEvent.click(screen.getByRole("button", { name: "Save additions" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Save Changes" })).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save additions" })));
+      expect(savedBodies).toEqual([]);
+      expect(screen.queryByText("Changes not saved")).toBeNull();
+
+      await addClass("Second new", "Child");
+      fireEvent.click(screen.getByRole("button", { name: "Save additions" }));
+      const dialog = await screen.findByRole("dialog", { name: "Save Changes" });
+      const reads = () => requests.filter(r => r.path.endsWith(encodeURIComponent("https://example.test/Child"))).length;
+      const before = reads();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save & Commit" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(savedBodies).toHaveLength(1);
+      const { content, base_revision } = savedBodies[0] as { content: string; base_revision: string };
+      expect(base_revision).toBe("base-commit");
+      for (const name of ["NewEntity", "Child"]) expect(parseBlockTriples(content, `https://example.test/${name}`)).toHaveLength(2);
+      expect(screen.queryByRole("button", { name: "Save additions" })).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("unsaved-source-bar")));
+      // The open entity is read again, now that the server has it.
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    });
+
+    it("keeps an addition that Standard mode could not save", async () => {
+      useEditorModeStore.getState().setEditorMode("standard");
+      saveStatus = 409;
+      mount(); await screen.findByText("Person");
+      await addClass("First new", "NewEntity");
+      fireEvent.click(await screen.findByRole("button", { name: "Save additions" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Save Changes" })).getByRole("button", { name: "Save & Commit" }));
+      await screen.findByText("A newer source revision is available.");
+      expect(screen.getByText("What you added is not saved yet.")).toBeDefined();
+      expect(screen.getByRole("button", { name: "Save additions" })).toBeDefined();
+    });
+
+    it("names text left unsaved in Source, once Standard mode is open", async () => {
+      mount(); await screen.findByText("Person");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toBe(originalSource));
+      fireEvent.change(source, { target: { value: `${originalSource}\n# note` } });
+      act(() => useEditorModeStore.getState().setEditorMode("standard"));
+      fireEvent.click(await screen.findByRole("button", { name: "Save Source changes" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Save Changes" })).getByRole("button", { name: "Save & Commit" }));
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      expect((savedBodies[0] as { content: string }).content).toBe(`${originalSource}\n# note`);
     });
 
     it("leaves with Revert", async () => {
@@ -1484,6 +1561,8 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(parents?.sort()).toEqual((mode === "root" ? [] : mode.startsWith("add") ? [oldParent, otherParent, destination] : [otherParent, destination]).sort());
     await screen.findByText('Moved "Person"');
     expect(savedBodies[0]).toMatchObject({ base_revision: "base-commit", commit_message: "Update class Person" });
+    // The tree keeps the row under each loaded parent the class still has.
+    expect(screen.getAllByRole("treeitem", { name: /Person/ })).toHaveLength(mode.startsWith("add") ? 2 : 1);
 
     // Undo restores every parent, not only the one the tree showed.
     const original = classParents;
@@ -1718,6 +1797,68 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     await waitFor(() => expect(suggestionBodies).toHaveLength(2));
     expect(suggestionBodies[1].content).toContain('"A comment"@en');
     expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
+  });
+
+  describe("while an earlier save is still running", () => {
+    const siblingIri = "https://example.test/Sibling";
+    const twoClasses = () => {
+      extraTreeNodes = [{ iri: siblingIri, label: "Sibling", child_count: 0 }];
+      sourceContent = originalSource + '\nex:Sibling a owl:Class ;\n  rdfs:label "Sibling"@en .\n';
+    };
+    const edit = async (from: string, to: string) => {
+      const label = await screen.findByDisplayValue(from);
+      fireEvent.change(label, { target: { value: to } }); fireEvent.blur(label);
+    };
+
+    it.each(["owner", "suggester", "visitor"])("saves a second class after the first, keeping both edits (%s)", async role => {
+      twoClasses();
+      const pending = deferred();
+      sourceSaveReady = suggestionSaveReady = pending.promise;
+      projectResponse = { ...projectResponse, user_role: role };
+      if (role === "visitor") {
+        vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "optional");
+        boundary.session = { data: null, status: "unauthenticated" };
+        projectResponse = { ...projectResponse, user_role: "viewer", is_public: true };
+      }
+      const bodies = role === "owner" ? savedBodies as { content: string; base_revision?: string }[] : suggestionBodies as { content: string; base_revision?: string }[];
+      mount(); fireEvent.click(await screen.findByText("Person"));
+      if (role === "visitor") fireEvent.click(await screen.findByRole("button", { name: "Propose Edit" }));
+      await edit("Person", "First edit");
+      fireEvent.click(screen.getByText("Sibling"));
+      await waitFor(() => expect(bodies).toHaveLength(1));
+
+      await edit("Sibling", "Second edit");
+      fireEvent.click(screen.getByRole("treeitem", { name: /Person/ }));
+      await act(async () => {});
+      expect(bodies).toHaveLength(1);
+      await act(async () => pending.resolve());
+
+      await waitFor(() => expect(bodies).toHaveLength(2));
+      if (role === "owner") expect(bodies[1].base_revision).toBe("saved-commit");
+      expect(bodies[1].content).toContain('"First edit"@en');
+      expect(bodies[1].content).toContain('"Second edit"@en');
+      await screen.findByText(new RegExp("pdate.* .Second edit"));
+    });
+
+    it("deletes a class after it", async () => {
+      twoClasses(); referenceTotal = 0;
+      const pending = deferred();
+      sourceSaveReady = pending.promise;
+      mount(); fireEvent.click(await screen.findByText("Person"));
+      await editAndSave(await screen.findByDisplayValue("Person") as HTMLInputElement, "First edit");
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      fireEvent.contextMenu(screen.getByText("Sibling"));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+      const button = within(await screen.findByRole("dialog", { name: "Delete Class" })).getByRole("button", { name: "Delete" });
+      await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(button);
+      await act(async () => pending.resolve());
+      await screen.findByText('Deleted "Sibling"');
+      expect(savedBodies[1]).toMatchObject({ base_revision: "saved-commit" });
+      const { content } = savedBodies[1] as { content: string };
+      expect(content).toContain('"First edit"@en');
+      expect(content).not.toContain("ex:Sibling");
+    });
   });
 
   it("keeps an earlier suggestion when its class is moved", async () => {

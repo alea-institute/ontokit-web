@@ -70,7 +70,7 @@ export function InlineAnnotationAdder({ excludeIris, onAdd, onSaveNeeded }: Inli
 
   const handleCommit = () => {
     if (!selectedProperty || !value.trim()) return;
-    onAdd(selectedProperty.iri, value.trim(), lang.trim());
+    onAdd(selectedProperty.iri, value, lang.trim());
     setSelectedProperty(null);
     setPropertyQuery("");
     setValue("");

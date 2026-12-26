@@ -38,7 +38,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Byline } from "@/components/people/Byline";
-import { isSamePerson, personName } from "@/lib/people";
+import { isSamePerson, mergedByText, personName } from "@/lib/people";
 
 type TabType = "conversation" | "commits" | "files";
 const GITHUB_SYNC_STALE_MS = 5 * 60 * 1000;
@@ -444,6 +444,7 @@ function PRDetailForReader({
     || !pr.github_sync_last_attempted_at
     || Date.now() >= Date.parse(pr.github_sync_last_attempted_at) + GITHUB_SYNC_STALE_MS
   );
+  const mergedBy = mergedByText(pr.merged_by, pr.merged_by_user);
   const canRetryGitHub = !!accessToken && (
     isSamePerson(currentUserId, pr.author_id)
     || userRole === "owner"
@@ -476,7 +477,7 @@ function PRDetailForReader({
             <span className="flex items-center gap-1">
               <Clock className="h-4 w-4" />
               {pr.status === "merged" && pr.merged_at
-                ? `merged ${formatDate(pr.merged_at)}`
+                ? ["merged", mergedBy ? `${mergedBy},` : null, formatDate(pr.merged_at)].filter(Boolean).join(" ")
                 : `opened ${formatDate(pr.created_at)}`}
             </span>
             {githubSyncStatus === "synced" && pr.github_pr_url && (

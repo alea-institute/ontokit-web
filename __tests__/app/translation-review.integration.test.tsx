@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProvisionalTranslationRecord } from "@/lib/api/translations";
 
+const account = vi.hoisted(() => ({ token: "route-token", id: "reviewer" }));
 vi.mock("next-auth/react", () => ({
-  useSession: () => ({ data: { accessToken: "route-token", user: { id: "reviewer", name: "Reviewer" } }, status: "authenticated" }),
+  useSession: () => ({ data: { accessToken: account.token, user: { id: account.id, name: "Reviewer" } }, status: "authenticated" }),
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "project-review" }),
@@ -32,6 +33,7 @@ let requests: { url: URL; init: RequestInit }[];
 let client: QueryClient;
 
 beforeEach(() => {
+  account.token = "route-token"; account.id = "reviewer";
   sessionStorage.clear();
   sessionStorage.setItem("ontokit:branch:project-review", "release/fr");
   role = "admin";
@@ -72,7 +74,8 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals(); sessionStorage.clear(); });
-const mount = () => render(<QueryClientProvider client={client}><TranslationReviewPage /></QueryClientProvider>);
+const page = () => <QueryClientProvider client={client}><TranslationReviewPage /></QueryClientProvider>;
+const mount = () => render(page());
 const actions = () => requests.filter(({ init }) => init.method === "POST");
 
  describe("translation review route through real providers and HTTP client", () => {
@@ -205,5 +208,23 @@ const actions = () => requests.filter(({ init }) => init.method === "POST");
     mount();
     expect((await screen.findByRole("alert")).textContent).toBe("Review queue is unavailable");
     expect(screen.queryByText(/No provisional translations/)).toBeNull();
+  });
+
+  it("keeps the queue and its selection when the session token refreshes", async () => {
+    const view = mount();
+    const box = await screen.findByLabelText("Select Objet") as HTMLInputElement;
+    await userEvent.click(box);
+    account.token = "refreshed-token"; view.rerender(page());
+    expect(box.isConnected).toBe(true); expect(document.activeElement).toBe(box);
+    await waitFor(() => expect(requests.some(({ url, init }) => url.pathname.endsWith("/provisional") && new Headers(init.headers).get("Authorization") === "Bearer refreshed-token")).toBe(true));
+    expect(box.isConnected).toBe(true); expect(box.checked).toBe(true);
+  });
+
+  it("does not show one account the queue of another", async () => {
+    const view = mount();
+    await screen.findByText("Objet");
+    account.token = "other-token"; account.id = "other"; view.rerender(page());
+    expect(screen.queryByText("Objet")).toBeNull();
+    expect(await screen.findByText("Objet")).toBeDefined();
   });
 });

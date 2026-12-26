@@ -5,6 +5,7 @@ import {
   type TranslationBackfillFilters,
 } from "@/lib/api/translations";
 import { translationQueryKeys } from "@/lib/hooks/useTranslationConfig";
+import { keepThroughTokenRefresh } from "@/lib/query/tokenRefresh";
 
 export function useTranslationCoverage(
   projectId: string,
@@ -15,15 +16,15 @@ export function useTranslationCoverage(
   const coverageKey = translationQueryKeys.coverage(projectId, branch);
   const coverageQuery = useQuery({
     queryKey: [...coverageKey, accessToken ?? null],
+    placeholderData: keepThroughTokenRefresh([...coverageKey, accessToken ?? null], accessToken),
     queryFn: () => translationsApi.getCoverage(projectId, branch, accessToken!),
     enabled: !!projectId && !!branch && !!accessToken,
     retry: false,
   });
+  const jobKey = [...translationQueryKeys.backfillStatus(projectId, branch), accessToken ?? null];
   const jobQuery = useQuery({
-    queryKey: [
-      ...translationQueryKeys.backfillStatus(projectId, branch),
-      accessToken ?? null,
-    ],
+    queryKey: jobKey,
+    placeholderData: keepThroughTokenRefresh(jobKey, accessToken),
     queryFn: () => translationsApi.getBackfillStatus(projectId, branch, accessToken!),
     enabled: !!projectId && !!branch && !!accessToken,
     retry: false,

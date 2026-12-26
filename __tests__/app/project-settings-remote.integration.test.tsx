@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SessionProvider } from 'next-auth/react';
 import type { Session } from 'next-auth';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,15 +11,16 @@ import { jsonResponse, llmHookHarness } from '../fixtures/llm-hook-harness';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({ id: 'project' }), usePathname: () => '/projects/project/settings', useSearchParams: () => new URLSearchParams() }));
 const session: Session = { user: { id: 'owner', name: 'Fixture Owner' }, accessToken: 'fixture-token', expires: '2099-01-01T00:00:00Z' };
 const config: RemoteSyncConfig = { id: 'sync', project_id: 'project', repo_owner: 'external', repo_name: 'ontology', branch: 'develop', file_path: 'source.ttl', frequency: '24h', enabled: true, update_mode: 'auto_apply', status: 'idle', last_check_at: null, last_update_at: null, next_check_at: null, remote_commit_sha: null, pending_pr_id: null, error_message: null };
-function mount(options: { config?: RemoteSyncConfig | null; linked?: boolean; webhook?: boolean; history?: SyncEvent[] } = {}) {
+function mount(options: { config?: RemoteSyncConfig | null; linked?: boolean; webhook?: boolean; history?: SyncEvent[]; refreshes?: boolean } = {}) {
   let current = options.config ?? null;
   let failure: 'save' | 'delete' | 'check' | null = null;
   const integration = options.linked ? { id: 'github', repo_owner: 'external', repo_name: 'ontology', repo_url: 'https://github.com/external/ontology', default_branch: 'develop', ontology_file_path: 'source.ttl', sync_enabled: true, sync_status: 'idle', webhooks_enabled: options.webhook ?? false, github_hook_id: options.webhook ? 42 : null } : null;
   class Socket extends EventTarget { static OPEN = 1; static CONNECTING = 0; readyState = 1; close = vi.fn(); }
   vi.stubGlobal('WebSocket', Socket);
   const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith('/api/auth/session')) return jsonResponse({ ...session, accessToken: 'refreshed-token' });
     const path = new URL(String(input)).pathname;
-    if (path.includes('/remote-sync')) expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
+    if (path.includes('/remote-sync')) expect(new Headers(init?.headers).get('Authorization')).toMatch(options.refreshes ? /^Bearer (fixture|refreshed)-token$/ : /^Bearer fixture-token$/);
     if (path.endsWith('/remote-sync/history')) return jsonResponse({ items: options.history ?? [], total: options.history?.length ?? 0 });
     if (path.endsWith('/remote-sync/check')) return failure === 'check' ? new Response('Check refused', { status: 403 }) : jsonResponse({ job_id: 'job', status: 'pending', message: 'Queued' });
     if (path.endsWith('/remote-sync/jobs/job')) { current = { ...config, status: 'up_to_date' }; return jsonResponse({ job_id: 'job', status: 'complete', result: {}, error: null }); }
@@ -40,7 +41,7 @@ function mount(options: { config?: RemoteSyncConfig | null; linked?: boolean; we
   });
   vi.stubGlobal('fetch', fetcher);
   const { client, wrapper: QueryWrapper } = llmHookHarness();
-  render(<SessionProvider session={session} refetchOnWindowFocus={false}><QueryWrapper><ToastProvider><ProjectSettingsPage /></ToastProvider></QueryWrapper></SessionProvider>);
+  render(<SessionProvider session={session} refetchOnWindowFocus={!!options.refreshes}><QueryWrapper><ToastProvider><ProjectSettingsPage /></ToastProvider></QueryWrapper></SessionProvider>);
   return { fetcher, client, fail: (value: typeof failure) => { failure = value; } };
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -164,5 +165,27 @@ describe('remote tracking settings through the real page, hook and HTTP client',
     await waitFor(() => expect(scope.getByText('Up to date')).toBeDefined(), { timeout: 4000 });
     expect(scope.queryByText('Check refused')).toBeNull();
     expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/remote-sync/jobs/job'))).toBe(true);
+  });
+
+  it.each([
+    { saved: 'a saved source', options: { config } },
+    { saved: 'a linked repository', options: { linked: true } },
+  ])('keeps an open form as typed when the session token refreshes, with $saved', async ({ options }) => {
+    const { fetcher } = mount({ ...options, refreshes: true }); const scope = await form(); fill(scope);
+    const branch = scope.getByPlaceholderText('main') as HTMLInputElement;
+    fireEvent.change(branch, { target: { value: 'next-release' } }); branch.focus();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith('/remote-sync') && new Headers(init?.headers).get('Authorization') === 'Bearer refreshed-token')).toBe(true));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(branch.isConnected).toBe(true); expect(document.activeElement).toBe(branch);
+    expect(branch.value).toBe('next-release');
+    expect((scope.getByPlaceholderText('e.g. FOLIO') as HTMLInputElement).value).toBe(' ontology ');
+  });
+
+  it('drops cancelled edits, so the next edit starts from the saved source', async () => {
+    mount({ config }); const scope = await form(); fill(scope);
+    fireEvent.click(scope.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(scope.getByRole('button', { name: 'Edit' }));
+    expect((scope.getByPlaceholderText('e.g. FOLIO') as HTMLInputElement).value).toBe('ontology');
   });
 });

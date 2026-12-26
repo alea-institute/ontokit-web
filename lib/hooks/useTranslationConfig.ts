@@ -3,6 +3,7 @@ import {
   translationsApi,
   type TranslationConfigUpdate,
 } from "@/lib/api/translations";
+import { keepThroughTokenRefresh } from "@/lib/query/tokenRefresh";
 
 export const translationQueryKeys = {
   config: (projectId: string) => ["translation-config", projectId] as const,
@@ -19,6 +20,7 @@ export function useTranslationConfig(projectId: string, accessToken?: string) {
   const queryClient = useQueryClient();
   const configQuery = useQuery({
     queryKey: [...translationQueryKeys.config(projectId), accessToken ?? null],
+    placeholderData: keepThroughTokenRefresh([...translationQueryKeys.config(projectId), accessToken ?? null], accessToken),
     queryFn: () => translationsApi.getConfig(projectId, accessToken!),
     enabled: !!projectId && !!accessToken,
     staleTime: 5 * 60_000,

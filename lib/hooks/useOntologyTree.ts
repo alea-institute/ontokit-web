@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { projectOntologyApi, type OWLClassTreeNode as ApiTreeNode } from "@/lib/api/client";
 import type { ClassTreeNode } from "@/lib/ontology/types";
+import type { DragMode } from "@/lib/hooks/useTreeDragDrop";
 
 interface UseOntologyTreeOptions {
   projectId: string;
@@ -11,6 +12,8 @@ interface UseOntologyTreeOptions {
   userId?: string;
   /** When this value changes, the tree reloads from scratch */
   branchKey?: string;
+  /** True until `branchKey` is known. The tree waits, because the branch would start it over. */
+  isBranchPending?: boolean;
 }
 
 interface ReparentSnapshot {
@@ -50,7 +53,7 @@ interface UseOntologyTreeReturn {
   /** Whether expandAllFully is currently running */
   isExpandingAll: boolean;
   /** Optimistically move a node from one parent to another. Returns snapshot for rollback. */
-  reparentOptimistic: (iri: string, oldParentIri: string | null, newParentIri: string | null) => ReparentSnapshot;
+  reparentOptimistic: (iri: string, oldParentIri: string | null, newParentIri: string | null, mode?: DragMode) => ReparentSnapshot;
   /** Rollback a reparent using the snapshot */
   rollbackReparent: (snapshot: ReparentSnapshot) => void;
 }
@@ -108,6 +111,7 @@ export function useOntologyTree({
   accessToken,
   userId,
   branchKey,
+  isBranchPending = false,
 }: UseOntologyTreeOptions): UseOntologyTreeReturn {
   const [nodes, setNodes] = useState<ClassTreeNode[]>([]);
   const nodesRef = useRef<ClassTreeNode[]>([]);
@@ -289,6 +293,23 @@ export function useOntologyTree({
     [treeScope, withNewestToken, expandNode]
   );
 
+  /** Fetch a class's children and keep any the server does not list yet. */
+  const loadMissingChildren = useCallback((parentIri: string) => {
+    void withNewestToken((token) => projectOntologyApi.getClassChildren(treeScope.projectId, parentIri, token, treeScope.branchKey)).then((response) => {
+      if (activeTreeScope.current !== treeScope) return;
+      const fetched = response.nodes.map(apiNodeToTreeNode);
+      const fetchedIris = new Set(fetched.map((child) => child.iri));
+      setNodes((prev) =>
+        updateNodeInTree(prev, parentIri, (parent) => ({
+          ...parent,
+          children: [...fetched, ...parent.children.filter((child) => !fetchedIris.has(child.iri))],
+        }))
+      );
+    }).catch((err) => {
+      console.error("Failed to load existing children:", err);
+    });
+  }, [treeScope, withNewestToken]);
+
   /**
    * Optimistically add a new node to the tree.
    * If parentIri is given, the node is inserted as a child (parent is expanded).
@@ -321,19 +342,7 @@ export function useOntologyTree({
         // Expanding a parent whose children were never fetched would show the
         // new node alone, so fetch the rest and keep nodes the server lacks.
         if (parentUnloaded) {
-          void withNewestToken((token) => projectOntologyApi.getClassChildren(treeScope.projectId, parentIri, token, treeScope.branchKey)).then((response) => {
-            if (activeTreeScope.current !== treeScope) return;
-            const fetched = response.nodes.map(apiNodeToTreeNode);
-            const fetchedIris = new Set(fetched.map((child) => child.iri));
-            setNodes((prev) =>
-              updateNodeInTree(prev, parentIri, (parent) => ({
-                ...parent,
-                children: [...fetched, ...parent.children.filter((child) => !fetchedIris.has(child.iri))],
-              }))
-            );
-          }).catch((err) => {
-            console.error("Failed to load existing children:", err);
-          });
+          loadMissingChildren(parentIri);
         }
       } else {
         // Append to root list
@@ -343,7 +352,7 @@ export function useOntologyTree({
       setTotalClasses((prev) => prev + 1);
       if (options?.select !== false) setSelectedIri(iri);
     },
-    [treeScope, withNewestToken]
+    [treeScope, loadMissingChildren]
   );
 
   /**
@@ -494,13 +503,15 @@ export function useOntologyTree({
   }, [nodes]);
 
   /**
-   * Optimistically reparent a node: remove from old parent, add under new parent.
+   * Optimistically reparent a node, leaving the rows the class keeps: "add"
+   * keeps its old parent, and a move keeps every parent but the one it left.
    * Returns a snapshot that can be used to rollback.
    */
   const reparentOptimistic = useCallback(
-    (iri: string, oldParentIri: string | null, newParentIri: string | null): ReparentSnapshot => {
+    (iri: string, oldParentIri: string | null, newParentIri: string | null, mode: DragMode = "move"): ReparentSnapshot => {
       // Capture snapshot synchronously before React processes the updater
       const snapshot: ReparentSnapshot = { previousNodes: nodesRef.current };
+      const target = newParentIri ? findNodeInTree(nodesRef.current, newParentIri) : undefined;
 
       setNodes((prev) => {
 
@@ -519,22 +530,17 @@ export function useOntologyTree({
         const movingNode = findAndClone(prev);
         if (!movingNode) return prev;
 
-        // Step 1: Remove from old location
-        const removeFromTree = (items: ClassTreeNode[]): ClassTreeNode[] => {
-          const filtered = items.filter((n) => n.iri !== iri);
-          return filtered.map((n) => {
-            if (n.children.length > 0) {
-              const newChildren = removeFromTree(n.children);
-              const lostChild = n.children.length !== newChildren.length;
-              return {
-                ...n,
-                children: newChildren,
-                hasChildren: newChildren.length > 0 || (n.hasChildren && !lostChild),
-              };
-            }
-            return n;
+        // Step 1: Remove the rows the class loses. A root class loses its root
+        // row by gaining a parent, and a class made a root loses every other row.
+        const losesRow = (parentIri: string | null) =>
+          newParentIri === null || (parentIri === oldParentIri && (mode === "move" || parentIri === null));
+        const removeFromTree = (items: ClassTreeNode[], parentIri: string | null = null): ClassTreeNode[] =>
+          (losesRow(parentIri) ? items.filter((n) => n.iri !== iri) : items).map((n) => {
+            if (n.children.length === 0) return n;
+            const children = removeFromTree(n.children, n.iri);
+            const lostChild = n.children.length !== children.length;
+            return { ...n, children, hasChildren: children.length > 0 || (n.hasChildren && !lostChild) };
           });
-        };
 
         let result = removeFromTree(prev);
 
@@ -542,7 +548,7 @@ export function useOntologyTree({
         if (newParentIri) {
           result = updateNodeInTree(result, newParentIri, (parent) => ({
             ...parent,
-            children: [...parent.children, movingNode],
+            children: parent.children.some((child) => child.iri === iri) ? parent.children : [...parent.children, movingNode],
             hasChildren: true,
             isExpanded: true,
           }));
@@ -554,9 +560,12 @@ export function useOntologyTree({
         return result;
       });
 
+      // The target may be collapsed with children nobody has loaded yet.
+      if (target?.hasChildren && target.children.length === 0) loadMissingChildren(target.iri);
+
       return snapshot;
     },
-    [],
+    [loadMissingChildren],
   );
 
   /**
@@ -568,8 +577,8 @@ export function useOntologyTree({
 
   // Load root classes on mount
   useEffect(() => {
-    loadRootClasses();
-  }, [loadRootClasses]);
+    if (!isBranchPending) loadRootClasses();
+  }, [loadRootClasses, isBranchPending]);
 
   // A load refused for an expired token gets another try once a new one arrives.
   // When the refusal arrives after the new token, withNewestToken has already retried.
@@ -582,7 +591,7 @@ export function useOntologyTree({
   return {
     nodes,
     totalClasses,
-    isLoading,
+    isLoading: isLoading || isBranchPending,
     error,
     selectedIri,
     loadRootClasses,

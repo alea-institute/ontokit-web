@@ -116,4 +116,40 @@ describe("Button", () => {
     await userEvent.click(screen.getByRole("button"));
     expect(handleClick).toHaveBeenCalledOnce();
   });
+
+  describe("while its action runs", () => {
+    // Browsers drop focus from a button that gets disabled. jsdom does not, so focus something and remove it.
+    const dropFocus = () => { const gone = document.body.appendChild(document.createElement("input")); gone.focus(); gone.remove(); };
+    const form = (busy: boolean) => <><Button disabled={busy}>Save</Button><input aria-label="Name" /></>;
+
+    it("takes keyboard focus back when it is enabled again", () => {
+      const view = render(form(false));
+      const button = screen.getByRole("button", { name: "Save" });
+      button.focus();
+      view.rerender(form(true)); dropFocus();
+      expect(document.activeElement).toBe(document.body);
+      view.rerender(form(false));
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("leaves focus alone once someone has moved on, or never had it", () => {
+      const view = render(form(false));
+      const button = screen.getByRole("button", { name: "Save" });
+      button.focus();
+      view.rerender(form(true)); dropFocus();
+      screen.getByLabelText("Name").focus();
+      view.rerender(form(false));
+      expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+      dropFocus();
+      view.rerender(form(true)); view.rerender(form(false));
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("passes its element to the caller's ref", () => {
+      const object = createRef<HTMLButtonElement>(); const callback = vi.fn();
+      render(<><Button ref={object}>One</Button><Button ref={callback}>Two</Button></>);
+      expect(object.current?.textContent).toBe("One");
+      expect(callback).toHaveBeenCalledWith(screen.getByRole("button", { name: "Two" }));
+    });
+  });
 });
