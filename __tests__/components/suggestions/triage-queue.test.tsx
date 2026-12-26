@@ -69,6 +69,7 @@ vi.mock("@/lib/api/trust", () => ({
 import { useProject } from "@/lib/hooks/useProject";
 import { suggestionsApi } from "@/lib/api/suggestions";
 import { trustApi } from "@/lib/api/trust";
+import { ToastProvider } from "@/lib/context/ToastContext";
 import SuggestionReviewPage from "@/app/projects/[id]/suggestions/review/page";
 import { MemberTrustControl } from "@/components/projects/MemberTrustControl";
 
@@ -140,7 +141,7 @@ beforeEach(() => {
 describe("triage queue", () => {
   it("switching to Triage requests queue=triage and renders only those items", async () => {
     const user = userEvent.setup();
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
 
     // Default listing is unfiltered — backward compatible with the old client.
     await waitFor(() => expect(mockedListPending).toHaveBeenCalled());
@@ -158,7 +159,7 @@ describe("triage queue", () => {
 
   it("the Trusted queue asks for queue=review", async () => {
     const user = userEvent.setup();
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Ada");
 
     await user.click(queueButton(/Trusted/));
@@ -180,7 +181,7 @@ describe("triage queue", () => {
       )
       .mockResolvedValueOnce({ items: TRUSTED_ROWS });
 
-    const { rerender } = render(<SuggestionReviewPage />);
+    const { rerender } = render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     expect(mockedListPending).toHaveBeenCalledWith("proj-1", "test-token", undefined);
 
     mockedUseSession.mockReturnValue({
@@ -205,7 +206,7 @@ describe("triage queue", () => {
   });
 
   it("renders a tier badge for anonymous, new-contributor and trusted rows", async () => {
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Ada");
 
     expect(screen.getAllByText("Anonymous").length).toBeGreaterThan(0);
@@ -216,7 +217,7 @@ describe("triage queue", () => {
   it("selecting three items and dismissing issues one bulk call with three ids", async () => {
     const user = userEvent.setup();
     mockedBulkReview.mockResolvedValue({ action: "dismiss", succeeded: ["s1", "s2", "s3"], failed: [] });
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Ada");
 
     await user.click(screen.getByRole("checkbox", { name: /Select suggestion from Ada/ }));
@@ -243,7 +244,7 @@ describe("triage queue", () => {
       succeeded: ["s1"],
       failed: [{ session_id: "s2", reason: "Session already merged" }],
     });
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Ada");
 
     await user.click(screen.getByRole("checkbox", { name: /Select suggestion from Ada/ }));
@@ -272,14 +273,14 @@ describe("triage queue", () => {
   });
 
   it("shows no bulk action bar until something is selected", async () => {
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Ada");
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
   });
 
   it("a non-reviewer never sees the queue or the bulk action bar", async () => {
     mockedUseProject.mockReturnValue(reviewerProject("suggester"));
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
 
     expect(await screen.findByText("Access Restricted")).toBeDefined();
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
@@ -288,7 +289,7 @@ describe("triage queue", () => {
 
   it("switching queues clears a selection that no longer applies", async () => {
     const user = userEvent.setup();
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Ada");
 
     await user.click(screen.getByRole("checkbox", { name: /Select suggestion from Ada/ }));
@@ -305,7 +306,7 @@ describe("triage queue", () => {
       .mockResolvedValueOnce({ items: TRIAGE_ROWS })
       .mockResolvedValue({ items: TRIAGE_ROWS.filter((row) => row.session_id !== "s1") });
 
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Ada");
 
     await user.click(screen.getByRole("checkbox", { name: /Select suggestion from Ada/ }));
@@ -332,7 +333,7 @@ describe("triage queue", () => {
       failed: [],
     });
 
-    render(<SuggestionReviewPage />);
+    render(<SuggestionReviewPage />, { wrapper: ToastProvider });
     await screen.findByText("Reviewer 1");
 
     await user.click(

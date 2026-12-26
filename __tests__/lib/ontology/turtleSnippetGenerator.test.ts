@@ -498,6 +498,21 @@ describe("a snippet for a file with prefixes of its own", () => {
     expect(used.filter((prefix) => !(prefix in prefixes))).toEqual([]);
   });
 
+  it.each([
+    ["CRLF", "\r\n", 0],
+    ["LF", "\n", 0],
+    ["mostly CRLF", "\r\n", 1],
+  ])("takes the line ends of a file that uses %s", (_, eol, strays) => {
+    const source = [`@prefix : <${NS}> .`, ":Old a <urn:C> .", ":Older a <urn:C> .", ""].join(eol) + "# note\n".repeat(strays);
+    const snippet = generateTurtleSnippet({
+      iri: `${NS}New`, label: "Two\nlines", definition: "Text\r\nmore", entityType: "class", source,
+      provenance: { model: "m", promptTemplate: "a\nb" },
+    });
+    expect(new Set(snippet.match(/\r\n|\r|\n/g))).toEqual(new Set([eol]));
+    expect(parseBlockTriples(source + snippet, `${NS}New`)).toContainEqual(
+      { predicate: `${RDFS}label`, object: { type: "literal", value: "Two\nlines", lang: "en" } });
+  });
+
   it("writes an individual's type and a property's parent the same way", () => {
     const source = `@prefix owl: <urn:birds:> .\n@prefix r: <${RDFS}> .\n<${NS}p> a <${OWL}ObjectProperty> .\n`;
     expect(generateTurtleSnippet({ iri: `${NS}q`, label: "q", entityType: "objectProperty", parentIri: `${NS}p`, source }))

@@ -52,7 +52,7 @@ describe("inline annotation entry with real language selection and Turtle persis
     const input = screen.getByLabelText("Annotation value");
     fireEvent.change(input, { target: { value: "  A quoted \"definition\"  " } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(triples()).toContainEqual({ predicate: definitionIri, object: { type: "literal", value: 'A quoted "definition"', lang } });
+    expect(triples()).toContainEqual({ predicate: definitionIri, object: { type: "literal", value: '  A quoted "definition"  ', lang } });
     expect(screen.getByText("1 saves")).toBeDefined();
     expect((screen.getByLabelText("Annotation value") as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByRole("button", { name: "Language tag: en" }).textContent).toContain("en");

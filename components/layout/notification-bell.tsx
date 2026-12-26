@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useNotifications, NOTIFICATIONS_CHANGED_EVENT } from "@/lib/hooks/useNotifications";
 import { useDismissableMenu } from "@/lib/hooks/useDismissableMenu";
+import { useKeepOnScreen } from "@/lib/hooks/useKeepOnScreen";
 import type { NotificationType } from "@/lib/api/notifications";
 import { cn, formatTimeAgo } from "@/lib/utils";
 
@@ -124,25 +125,36 @@ export function NotificationBell() {
   const {
     notifications,
     unreadCount,
+    isLoading,
+    loadState,
     hasOlder,
     isLoadingOlder,
     olderFailed,
     loadOlder,
     markAsRead,
     markAllAsRead,
+    refetch,
   } = useNotifications();
 
   const { isOpen, setIsOpen, containerRef, triggerRef } = useDismissableMenu();
+  const panelRef = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(panelRef, isOpen);
   const panelId = useId();
   const unreadId = useId();
   const router = useRouter();
 
-  const handleNotificationClick = async (id: string, url: string, isRead: boolean) => {
+  // Opening never waits for the server: a late answer would move someone who has gone elsewhere.
+  const handleNotificationClick = (id: string, url: string, isRead: boolean) => {
     setIsOpen(false);
-    if (!isRead) {
-      await markAsRead(id);
-    }
+    if (!isRead) void markAsRead(id);
     router.push(url);
+  };
+
+  const [markAllState, setMarkAllState] = useState<"idle" | "busy" | "failed">("idle");
+  const handleMarkAll = async () => {
+    if (markAllState === "busy") return;
+    setMarkAllState("busy");
+    setMarkAllState((await markAllAsRead()) === false ? "failed" : "idle");
   };
 
   // Show nothing if no notifications hook data is available
@@ -166,6 +178,20 @@ export function NotificationBell() {
     if (row && (!focused || focused === document.body || listRef.current?.contains(focused))) row.focus();
   }, [isLoadingOlder]);
 
+  // "Try again" goes away with the failure, so focus continues at the first row, or at the bell.
+  const isRetryRef = useRef(false);
+  const handleRetry = () => {
+    if (isLoading) return;
+    isRetryRef.current = true;
+    refetch();
+  };
+  useEffect(() => {
+    if (loadState !== "loaded" || !isRetryRef.current) return;
+    isRetryRef.current = false;
+    if (!listRef.current || (document.activeElement && document.activeElement !== document.body)) return;
+    (listRef.current.querySelector<HTMLElement>("[data-notification]") ?? triggerRef.current)?.focus();
+  }, [loadState, triggerRef]);
+
   return (
     <div className="relative" ref={containerRef}>
       <button
@@ -188,7 +214,7 @@ export function NotificationBell() {
       </button>
 
       {isOpen && (
-        <div id={panelId} className="absolute right-0 mt-2 w-80 rounded-md bg-white dark:bg-slate-800 shadow-lg ring-1 ring-black ring-opacity-5 z-50">
+        <div ref={panelRef} id={panelId} className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1rem)] rounded-md bg-white dark:bg-slate-800 shadow-lg ring-1 ring-black ring-opacity-5 z-50">
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-700">
             <p className="text-sm font-medium text-slate-900 dark:text-white">
@@ -196,17 +222,41 @@ export function NotificationBell() {
             </p>
             {unreadCount > 0 && (
               <button
-                onClick={() => markAllAsRead()}
+                onClick={() => void handleMarkAll()}
+                aria-disabled={markAllState === "busy"}
                 className="text-xs text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
               >
-                Mark all as read
+                {markAllState === "busy" ? "Marking…" : "Mark all as read"}
               </button>
             )}
           </div>
+          {markAllState === "failed" && unreadCount > 0 && (
+            <p role="alert" className="px-4 pt-3 text-sm text-red-600 dark:text-red-400">
+              Could not mark them as read. Try again.
+            </p>
+          )}
 
           {/* List */}
           <div ref={listRef} className="max-h-80 overflow-y-auto">
-            {totalCount === 0 ? (
+            {totalCount === 0 && loadState === "loading" ? (
+              <p role="status" className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                Loading notifications…
+              </p>
+            ) : totalCount === 0 && loadState === "failed" ? (
+              <div className="px-4 py-6 text-center">
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  Could not load notifications.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  aria-disabled={isLoading}
+                  className="mt-2 px-3 py-2 text-sm font-medium text-primary-600 hover:underline dark:text-primary-400"
+                >
+                  {isLoading ? "Loading…" : "Try again"}
+                </button>
+              </div>
+            ) : totalCount === 0 ? (
               <p className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 No notifications
               </p>

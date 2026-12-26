@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseBlockTriples } from "@/lib/ontology/turtleBlockParser";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
+import { iterateStatements } from "@/lib/ontology/turtleUtils";
 
 const PREFIXES = [
   "@prefix : <http://example.org/ont#> .",
@@ -219,6 +220,23 @@ describe("removeClassFromTurtle", () => {
       const source = `${PREFIXES}\n\n${SIBLING}\n\n:Foo a owl:Class ;\n  rdfs:label "Foo"@en\n`;
       expect(() => removeClassFromTurtle(source, FOO)).toThrow(/not terminated/);
     });
+  });
+
+  it("takes little longer than reading the file, however large", () => {
+    const block = (i: number) => `:C${i} a owl:Class ;\n  rdfs:label "Concept ${i}"@en ;\n  skos:definition "A definition of concept ${i}, long enough to resemble a real one."@en .\n\n`;
+    const blocks = Array.from({ length: 30_000 }, (_, i) => block(i));
+    const source = `${PREFIXES}\n\n${blocks.join("")}`;
+    // The best of a few runs, each against the other, so a slow or busy machine slows both.
+    const best = (run: () => void) => Math.min(...Array.from({ length: 4 }, () => {
+      const start = performance.now();
+      run();
+      return performance.now() - start;
+    }));
+    let result = "";
+    const read = best(() => { for (const _ of iterateStatements(source)); });
+    const removed = best(() => { result = removeClassFromTurtle(source, "http://example.org/ont#C15000"); });
+    expect(result).toBe(source.replace(block(15_000), ""));
+    expect(removed / read).toBeLessThan(4);
   });
 
   it("rejects an IRI that could escape a Turtle IRI reference", () => {
