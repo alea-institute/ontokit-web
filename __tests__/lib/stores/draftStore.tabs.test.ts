@@ -1,0 +1,55 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { draftKey, type DraftEntry } from "@/lib/stores/draftStore";
+
+const COURT = draftKey("p", "main", "https://example.test/Court");
+const FORUM = draftKey("p", "main", "https://example.test/Forum");
+const draft = (label: string): DraftEntry => ({
+  labels: [{ lang: "en", value: label }], comments: [], parentIris: [], parentLabels: {}, annotations: [], relationships: [], updatedAt: 1,
+});
+
+/** A browser tab: its own copy of the store, over the storage all tabs share. */
+async function openTab(owner: string | null = "ann") {
+  vi.resetModules();
+  const { useDraftStore } = await import("@/lib/stores/draftStore");
+  useDraftStore.getState().setOwner(owner);
+  return useDraftStore.getState;
+}
+const labels = (tab: Awaited<ReturnType<typeof openTab>>) =>
+  Object.fromEntries(Object.entries(tab().drafts).map(([key, entry]) => [key, entry.labels[0].value]));
+
+describe("drafts of several tabs", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("keeps a draft that another tab stored", async () => {
+    const [first, second] = [await openTab(), await openTab()];
+    first().setDraft(COURT, draft("Court 1"));
+    second().setDraft(FORUM, draft("Forum 1"));
+    first().setDraft(COURT, draft("Court 2"));
+    expect(labels(await openTab())).toEqual({ [COURT]: "Court 2", [FORUM]: "Forum 1" });
+  });
+
+  it("clears a saved draft, and only that one", async () => {
+    const [first, second] = [await openTab(), await openTab()];
+    first().setDraft(COURT, draft("Court 1"));
+    second().setDraft(FORUM, draft("Forum 1"));
+    first().clearDraft(COURT);
+    expect(labels(await openTab())).toEqual({ [FORUM]: "Forum 1" });
+  });
+
+  it("does not bring back a draft that another tab saved", async () => {
+    (await openTab())().setDraft(COURT, draft("Court 1"));
+    const [first, second] = [await openTab(), await openTab()];
+    first().clearDraft(COURT);
+    second().setDraft(FORUM, draft("Forum 1"));
+    expect(labels(await openTab())).toEqual({ [FORUM]: "Forum 1" });
+  });
+
+  it("keeps the drafts of two accounts apart", async () => {
+    const [ann, bo] = [await openTab("ann"), await openTab("bo")];
+    ann().setDraft(COURT, draft("Ann's"));
+    bo().setDraft(COURT, draft("Bo's"));
+    ann().setDraft(FORUM, draft("Ann's forum"));
+    expect(labels(await openTab("bo"))).toEqual({ [COURT]: "Bo's" });
+    expect(labels(await openTab("ann"))).toEqual({ [COURT]: "Ann's", [FORUM]: "Ann's forum" });
+  });
+});
