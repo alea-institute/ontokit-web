@@ -14,7 +14,11 @@ interface SourceDraftState {
  */
 export const useSourceDraftStore = create<SourceDraftState>()((set) => ({
   drafts: new Map(),
-  setDrafts: (update) => set(({ drafts }) => ({ drafts: update(drafts) })),
+  // An update that changes nothing must not render the page in the middle of a save.
+  setDrafts: (update) => set((state) => {
+    const drafts = update(state.drafts);
+    return drafts === state.drafts ? state : { drafts };
+  }),
 }));
 
 const askFirst = (event: BeforeUnloadEvent) => event.preventDefault();
