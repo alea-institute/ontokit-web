@@ -27,7 +27,16 @@ export interface ConsistencyIssue {
   details?: Record<string, unknown>;
 }
 
-export interface ConsistencyCheckResult {
+/** What a branch's quality answer says about its last check. An older server sends none of this. */
+export interface QualityRunInfo {
+  last_run?: "none" | "running" | "failed" | "finished" | null;
+  /** False once the ontology has changed since the check behind this answer. */
+  is_current?: boolean | null;
+  /** The commit the check read. */
+  commit_hash?: string | null;
+}
+
+export interface ConsistencyCheckResult extends QualityRunInfo {
   project_id: string;
   branch: string;
   issues: ConsistencyIssue[];
@@ -76,7 +85,7 @@ export interface DuplicateCluster {
   similarity: number;
 }
 
-export interface DuplicateDetectionResult {
+export interface DuplicateDetectionResult extends QualityRunInfo {
   clusters: DuplicateCluster[];
   threshold: number;
   /** Blank when no check has run yet. */

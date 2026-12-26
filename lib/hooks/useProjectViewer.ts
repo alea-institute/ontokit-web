@@ -17,6 +17,8 @@ export interface UseProjectViewerOptions {
   userId?: string;
   sessionStatus: "loading" | "authenticated" | "unauthenticated";
   activeBranch?: string;
+  /** True until `activeBranch` is known; the class tree waits for it. */
+  isBranchPending?: boolean;
   /** Anonymous proposal branch, used only when this project permits proposals. */
   proposalBranch?: string;
   /** Enable WebSocket connections (lint status, collaboration). Defaults to false. */
@@ -29,6 +31,7 @@ export function useProjectViewer({
   userId,
   sessionStatus,
   activeBranch,
+  isBranchPending,
   proposalBranch,
   enableWebSocket = false,
 }: UseProjectViewerOptions) {
@@ -126,6 +129,7 @@ export function useProjectViewer({
     accessToken,
     userId,
     branchKey: activeBranch,
+    isBranchPending,
   });
 
   // WebSocket connection status (editor only)

@@ -66,7 +66,7 @@ describe("property assertion editing through real search and parent state", () =
     expect(screen.getByText("2 saves")).toBeDefined();
   });
 
-  it.each(["Enter", "blur"])("adds a trimmed data assertion without a language via %s", async method => {
+  it.each(["Enter", "blur"])("adds a data assertion as typed, without a language, via %s", async method => {
     render(<Editor type="data" />);
     await selectProperty();
     fireEvent.change(screen.getByTitle("Language tag"), { target: { value: " " } });
@@ -74,7 +74,7 @@ describe("property assertion editing through real search and parent state", () =
     fireEvent.change(input, { target: { value: "  literal value  " } });
     if (method === "Enter") fireEvent.keyDown(input, { key: "Enter" });
     else fireEvent.blur(input);
-    expect(screen.getByLabelText("Assertions").textContent).toBe(JSON.stringify([{ propertyIri, value: "literal value" }]));
+    expect(screen.getByLabelText("Assertions").textContent).toBe(JSON.stringify([{ propertyIri, value: "  literal value  " }]));
     expect(screen.getByText("1 saves")).toBeDefined();
     expect((screen.getByTitle("Language tag") as HTMLInputElement).value).toBe("en");
     expect((screen.getByPlaceholderText("Select a property first") as HTMLInputElement).value).toBe("");

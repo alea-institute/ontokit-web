@@ -4,9 +4,9 @@ import { useNotifications } from "@/lib/hooks/useNotifications";
 import { NotificationBell, NOTIFICATIONS_CHANGED_EVENT } from "@/components/layout/notification-bell";
 import type { Notification } from "@/lib/api/notifications";
 
-const boundary = vi.hoisted(() => ({ push: vi.fn(), token: "notification-token" }));
+const boundary = vi.hoisted(() => ({ push: vi.fn(), token: "notification-token", userId: undefined as string | undefined }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: boundary.push }) }));
-vi.mock("next-auth/react", () => ({ useSession: () => ({ status: "authenticated", data: { accessToken: boundary.token } }) }));
+vi.mock("next-auth/react", () => ({ useSession: () => ({ status: "authenticated", data: { accessToken: boundary.token, user: { id: boundary.userId } } }) }));
 const fetchMock = vi.fn<typeof fetch>();
 const item = (overrides: Partial<Notification> = {}): Notification => ({
   id: "notice-1", title: "Review update", type: "suggestion_submitted", project_id: "project-1",
@@ -22,7 +22,7 @@ async function open() {
   fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
   await screen.findByText("Review update");
 }
-beforeEach(() => { boundary.token = "notification-token"; vi.clearAllMocks(); fetchMock.mockReset(); vi.stubGlobal("fetch", fetchMock); });
+beforeEach(() => { boundary.token = "notification-token"; boundary.userId = undefined; vi.clearAllMocks(); fetchMock.mockReset(); vi.stubGlobal("fetch", fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("NotificationBell through notification API", () => {
@@ -33,7 +33,7 @@ describe("NotificationBell through notification API", () => {
       .mockResolvedValueOnce(listing(item({ is_read: false, title: 'Current user' })));
     const { result, rerender } = renderHook(() => useNotifications());
     await waitFor(() => expect(result.current.unreadCount).toBe(1));
-    let mutation!: Promise<void>;
+    let mutation!: Promise<unknown>;
     act(() => { mutation = operation === 'one' ? result.current.markAsRead('notice-1') : result.current.markAllAsRead(); });
     boundary.token = 'new-user-token';
     rerender();
@@ -131,22 +131,40 @@ describe("NotificationBell through notification API", () => {
     expect(String(fetchMock.mock.calls[2][0])).toContain("/notifications/read-all");
   });
 
-  it("waits for mark-read before navigating and updates the unread badge", async () => {
+  it("opens a notification without waiting for mark-read, then updates the unread badge", async () => {
     let finish!: (result: Response) => void;
     fetchMock.mockResolvedValueOnce(listing(item({ is_read: false, target_url: "/pr-party?card=7" })))
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     render(<NotificationBell />);
     await open();
     fireEvent.click(screen.getByText("Review update"));
-    expect(boundary.push).not.toHaveBeenCalled();
+    expect(boundary.push).toHaveBeenCalledExactlyOnceWith("/pr-party?card=7");
     expect(screen.queryByText("Review update")).toBeNull();
+    expect(screen.getByText("1")).toBeDefined();
     expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
     expect(String(fetchMock.mock.calls[1][0])).toContain("/notice-1/read");
     await act(async () => finish(new Response(null, { status: 204 })));
-    await waitFor(() => expect(boundary.push).toHaveBeenCalledWith("/pr-party?card=7"));
     expect(screen.queryByText("1")).toBeNull();
+    expect(boundary.push).toHaveBeenCalledOnce();
     await open();
     expect(screen.queryByRole("button", { name: "Mark all as read" })).toBeNull();
+  });
+
+  it("tells the next page's bell once a notification opened from this one is read", async () => {
+    let finish!: (result: Response) => void;
+    fetchMock.mockResolvedValueOnce(listing(item({ is_read: false })))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(listing(item({ is_read: false })))
+      .mockResolvedValueOnce(listing(item()));
+    const first = render(<NotificationBell />);
+    await open();
+    fireEvent.click(screen.getByText("Review update"));
+    first.unmount();
+    render(<NotificationBell />);
+    expect(await screen.findByText("1")).toBeDefined();
+    await act(async () => finish(new Response(null, { status: 204 })));
+    await waitFor(() => expect(screen.queryByText("1")).toBeNull());
+    expect(boundary.push).toHaveBeenCalledOnce();
   });
 
   it("still navigates on a mark-read failure and retains the unread item for retry", async () => {
@@ -183,10 +201,90 @@ describe("NotificationBell through notification API", () => {
     render(<NotificationBell />);
     fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await act(async () => {});
-    expect(screen.getByText("No notifications")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe("Could not load notifications.");
+    expect(screen.queryByText("No notifications")).toBeNull();
     await act(async () => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT)));
     expect(await screen.findByText("Review update")).toBeDefined();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that the list is loading, and never that it is empty, until the server answers", async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    render(<NotificationBell />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(screen.getByRole("status").textContent).toBe("Loading notifications…");
+    expect(screen.queryByText("No notifications")).toBeNull();
+    await act(async () => answer(response({ items: [], total: 0, unread_count: 0 })));
+    expect(screen.getByText("No notifications")).toBeDefined();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it.each([403, 401])("asks again from the panel after a failure (HTTP %i)", async status => {
+    fetchMock.mockResolvedValueOnce(response({ detail: "Unavailable" }, status)).mockResolvedValueOnce(listing(item()));
+    render(<NotificationBell />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const again = await screen.findByRole("button", { name: "Try again" });
+    again.focus();
+    fireEvent.click(again);
+    const row = (await screen.findByText("Review update")).closest("button");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("returns focus to the bell when the second try finds nothing", async () => {
+    fetchMock.mockResolvedValueOnce(response({ detail: "Unavailable" }, 403)).mockResolvedValueOnce(response({ items: [], total: 0, unread_count: 0 }));
+    render(<NotificationBell />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const again = await screen.findByRole("button", { name: "Try again" });
+    again.focus();
+    fireEvent.click(again);
+    await screen.findByText("No notifications");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Notifications" }));
+  });
+
+  it("keeps the list when a later refresh fails", async () => {
+    fetchMock.mockResolvedValueOnce(listing(item())).mockResolvedValueOnce(response({ detail: "Unavailable" }, 403));
+    render(<NotificationBell />);
+    await open();
+    await act(async () => { window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT)); });
+    expect(screen.getByText("Review update")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the list while the same person's session renews, and drops it for someone else", async () => {
+    boundary.userId = "u1";
+    fetchMock.mockResolvedValueOnce(listing(item({ is_read: false }))).mockImplementation(() => new Promise(() => {}));
+    const view = render(<NotificationBell />);
+    await open();
+    boundary.token = "renewed-token";
+    view.rerender(<NotificationBell />);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Review update")).toBeDefined();
+    expect(screen.getByText("1")).toBeDefined();
+    boundary.token = "other-token";
+    boundary.userId = "u2";
+    view.rerender(<NotificationBell />);
+    expect(screen.queryByText("Review update")).toBeNull();
+    expect(screen.queryByText("1")).toBeNull();
+  });
+
+  it("says when marking everything as read did not work", async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockResolvedValueOnce(listing(item({ is_read: false })))
+      .mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(listing(item()));
+    render(<NotificationBell />);
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Mark all as read" }));
+    fireEvent.click(screen.getByRole("button", { name: "Marking…" }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => answer(response({ detail: "Unavailable" }, 403)));
+    expect(screen.getByRole("alert").textContent).toBe("Could not mark them as read. Try again.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Mark all as read" })); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("1")).toBeNull();
   });
 
   describe("older notifications", () => {

@@ -183,9 +183,12 @@ export function removeClassFromTurtle(source: string, classIri: string): string 
     }
   }
 
-  let result = "";
-  for (let offset = 0; offset < source.length; offset++) {
-    if (!deleted[offset]) result += source[offset];
+  // Copy each kept stretch whole: one character at a time took over a second for 20 MB.
+  const kept: string[] = [];
+  for (let from = deleted.indexOf(0); from >= 0; ) {
+    const to = deleted.indexOf(1, from);
+    kept.push(source.slice(from, to < 0 ? source.length : to));
+    from = to < 0 ? -1 : deleted.indexOf(0, to);
   }
-  return result;
+  return kept.join("");
 }
