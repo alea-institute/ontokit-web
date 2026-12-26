@@ -286,6 +286,35 @@ describe("individual panel real editing chain", () => {
     expect(onUpdateIndividual.mock.calls[1][1].dataPropertyAssertions).toEqual([expect.objectContaining({ propertyIri: ns + "age", value: "42" })]);
   });
 
+  it("warns about a value that does not fit its datatype, and saves it as typed", async () => {
+    let output = source.replace(":age a owl:DatatypeProperty .", ":age a owl:DatatypeProperty ; rdfs:range xsd:integer .\n:born a owl:AnnotationProperty .")
+      .replace("@prefix :", "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n@prefix :").replace(':age "42"', ':age "many"^^xsd:integer ; :born "2026-02-28"^^xsd:date');
+    const save = vi.fn(async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); });
+    render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={output} canEdit onUpdateIndividual={save} labelHints={hints} /></ToastProvider></TooltipProvider>);
+    const integer = "This does not fit the datatype integer. A value that fits looks like 42.";
+    expect(within(screen.getByText("many").closest<HTMLElement>(".contents")!).getByRole("status").textContent).toBe(integer);
+
+    const born = screen.getByDisplayValue("2026-02-28");
+    const warning = () => document.getElementById(born.getAttribute("aria-describedby")!)!.textContent;
+    expect(warning()).toBe("");
+    fireEvent.change(born, { target: { value: "2026-02-30" } });
+    expect(warning()).toBe("This does not fit the datatype date. A value that fits looks like 2026-12-31.");
+
+    vi.mocked(projectOntologyApi.searchEntities).mockResolvedValue({ results: [{ iri: ns + "age", label: "Age found", entity_type: "property", deprecated: false }], total: 1 });
+    const property = screen.getAllByPlaceholderText("Select property...")[1];
+    fireEvent.focus(property); fireEvent.change(property, { target: { value: "age" } });
+    fireEvent.click(await screen.findByText("Age found"));
+    const input = screen.getByPlaceholderText("Enter value...");
+    expect(screen.queryByPlaceholderText("lang")).toBeNull();
+    fireEvent.change(input, { target: { value: "4 2" } });
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent).toBe(integer);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("4 2");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved");
+    const saved = parseBlockTriples(output, iri)!.flatMap(({ object }) => object.type === "literal" && object.datatype ? [[object.value, object.datatype.split("#")[1]]] : []);
+    expect(saved).toEqual(expect.arrayContaining([["many", "integer"], ["4 2", "integer"], ["2026-02-30", "date"]]));
+  });
 
   it("names every field and remove button in the form", async () => {
     render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={source} canEdit onUpdateIndividual={vi.fn()} labelHints={hints} /></ToastProvider></TooltipProvider>);

@@ -1,11 +1,14 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useId, useMemo, useRef, useCallback } from "react";
 import { Trash2 } from "lucide-react";
 import { getLocalName } from "@/lib/utils";
 import { SearchFailure } from "@/components/editor/shared/SearchFailure";
+import { DatatypeTag } from "@/components/editor/DatatypeTag";
+import { DatatypeWarning } from "@/components/editor/DatatypeWarning";
 import { LanguageFlag } from "@/components/editor/LanguageFlag";
 import { projectOntologyApi } from "@/lib/api/client";
+import { datatypeProblem } from "@/lib/ontology/datatypes";
 import type { PropertyAssertion } from "@/lib/ontology/entityDetailExtractors";
 
 interface PropertyAssertionSectionProps {
@@ -20,6 +23,8 @@ interface PropertyAssertionSectionProps {
   onNavigateToEntity?: (iri: string) => void;
   onSaveNeeded?: () => void;
   resolvedLabels?: Record<string, string>;
+  /** The datatype that a data property declares for its values, if it declares one the form can check. */
+  datatypeOf?: (propertyIri: string) => string | undefined;
 }
 
 export function PropertyAssertionSection({
@@ -34,6 +39,7 @@ export function PropertyAssertionSection({
   onNavigateToEntity,
   onSaveNeeded,
   resolvedLabels,
+  datatypeOf,
 }: PropertyAssertionSectionProps) {
   if (!isEditing && assertions.length === 0) return null;
 
@@ -80,6 +86,11 @@ export function PropertyAssertionSection({
                 </button>
               )}
             </div>
+            {datatypeProblem(a.value ?? "", a.datatype) && (
+              <div className="col-span-full">
+                <DatatypeWarning value={a.value ?? ""} datatype={a.datatype} />
+              </div>
+            )}
           </div>
         );
       })}
@@ -92,6 +103,7 @@ export function PropertyAssertionSection({
           accessToken={accessToken}
           branch={branch}
           onAdd={(a) => { onAdd(a); onSaveNeeded?.(); }}
+          datatypeOf={datatypeOf}
         />
       )}
     </div>
@@ -106,9 +118,10 @@ interface AssertionAdderProps {
   accessToken?: string;
   branch?: string;
   onAdd: (assertion: PropertyAssertion) => void;
+  datatypeOf?: (propertyIri: string) => string | undefined;
 }
 
-function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }: AssertionAdderProps) {
+function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd, datatypeOf }: AssertionAdderProps) {
   const [propQuery, setPropQuery] = useState("");
   const [propResults, setPropResults] = useState<{ iri: string; label?: string }[]>([]);
   const [selectedPropIri, setSelectedPropIri] = useState<string | null>(null);
@@ -127,6 +140,11 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
 
   const [dataValue, setDataValue] = useState("");
   const [dataLang, setDataLang] = useState("en");
+  const datatype = useMemo(
+    () => (selectedPropIri && assertionType === "data" ? datatypeOf?.(selectedPropIri) : undefined),
+    [selectedPropIri, assertionType, datatypeOf],
+  );
+  const warningId = useId();
 
   const propContainerRef = useRef<HTMLDivElement>(null);
   const valueContainerRef = useRef<HTMLDivElement>(null);
@@ -207,15 +225,16 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
 
   const handleAddData = useCallback(() => {
     if (!selectedPropIri || !dataValue.trim()) return;
-    onAdd({ propertyIri: selectedPropIri, value: dataValue, lang: dataLang.trim() || undefined });
+    // A literal has a language or a datatype, never both.
+    onAdd({ propertyIri: selectedPropIri, value: dataValue, ...(datatype ? { datatype } : { lang: dataLang.trim() || undefined }) });
     setSelectedPropIri(null);
     setSelectedPropLabel("");
     setDataValue("");
     setDataLang("en");
-  }, [selectedPropIri, dataValue, dataLang, onAdd]);
+  }, [selectedPropIri, dataValue, dataLang, datatype, onAdd]);
 
   return (
-    <div className="flex gap-2 max-md:flex-col">
+    <div className="col-span-full flex gap-2 max-md:flex-col">
       {/* Property selector */}
       <div ref={propContainerRef} className="relative w-40 shrink-0 max-md:w-full">
         {selectedPropIri ? (
@@ -295,36 +314,49 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
             )}
           </div>
         ) : (
-          <div
-            className="flex items-start gap-2"
-            // A value and its language are added together, once focus leaves both.
-            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) handleAddData(); }}
-          >
-            <input
-              type="text"
-              value={dataValue}
-              onChange={(e) => setDataValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
-              placeholder={selectedPropIri ? "Enter value..." : "Select a property first"}
-              aria-label="Data property value"
-              disabled={!selectedPropIri}
-              className="min-w-0 flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500 dark:disabled:bg-slate-800"
-            />
-            <div className="mt-1 shrink-0">
-              <LanguageFlag lang={dataLang} />
+          <>
+            <div
+              className="flex items-start gap-2"
+              // A value and its language are added together, once focus leaves both.
+              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) handleAddData(); }}
+            >
+              <input
+                type="text"
+                value={dataValue}
+                onChange={(e) => setDataValue(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
+                placeholder={selectedPropIri ? "Enter value..." : "Select a property first"}
+                aria-label="Data property value"
+                aria-describedby={datatype && warningId}
+                disabled={!selectedPropIri}
+                className="min-w-0 flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500 dark:disabled:bg-slate-800"
+              />
+              {datatype ? (
+                <span className="mt-1.5 flex"><DatatypeTag datatype={datatype} /></span>
+              ) : (
+                <>
+                  <div className="mt-1 shrink-0">
+                    <LanguageFlag lang={dataLang} />
+                  </div>
+                  <input
+                    type="text"
+                    value={dataLang}
+                    onChange={(e) => setDataLang(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
+                    className="w-14 shrink-0 rounded-md border border-dashed border-slate-300 bg-white px-2 py-1.5 text-center text-xs focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                    title="Language tag"
+                    aria-label="Data property language"
+                    placeholder="lang"
+                    disabled={!selectedPropIri}
+                  />
+                </>
+              )}
             </div>
-            <input
-              type="text"
-              value={dataLang}
-              onChange={(e) => setDataLang(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleAddData(); }}
-              className="w-14 shrink-0 rounded-md border border-dashed border-slate-300 bg-white px-2 py-1.5 text-center text-xs focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
-              title="Language tag"
-              aria-label="Data property language"
-              placeholder="lang"
-              disabled={!selectedPropIri}
-            />
-          </div>
+            {/* Takes the width of the field, not of its own text, which would widen the column. */}
+            <div className="w-0 min-w-full">
+              <DatatypeWarning id={warningId} value={dataValue} datatype={datatype} />
+            </div>
+          </>
         )}
       </div>
     </div>
