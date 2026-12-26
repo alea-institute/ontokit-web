@@ -6,6 +6,7 @@ import { TooltipProvider } from "@radix-ui/react-tooltip";
 import { ToastContainer } from "@/components/ui/toast-container";
 import { ToastProvider } from "@/lib/context/ToastContext";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
+import { useSourceDraftStore } from "@/lib/stores/sourceDraftStore";
 import { useDraftStore } from "@/lib/stores/draftStore";
 import { parseBlockTriples } from "@/lib/ontology/turtleBlockParser";
 import { useAnonymousTokenStore, useAnonymousCreditStore } from "@/lib/stores/anonymousCreditStore";
@@ -192,6 +193,7 @@ beforeEach(() => {
   useAnonymousCreditStore.getState().clearCredit();
   anonymousFailure = null; anonymousSubmissions = [];
   useDraftStore.setState({ drafts: {} });
+  useSourceDraftStore.setState({ drafts: new Map() });
   useEditorModeStore.setState({ showManualSaveButton: true });
   useSelectionStore.getState().clear();
   vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "required");
@@ -1953,6 +1955,52 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(screen.getByText("1 / 2")).toBeDefined();
     expect(useSelectionStore.getState()).toMatchObject({ iri, type: "class", mode: "editor" });
     expect(savedBodies).toEqual([]);
+  });
+
+  it("keeps unsaved source text through a visit to another page, and warns before the browser drops it", async () => {
+    const openSource = async () => {
+      await screen.findByText("Person");
+      fireEvent.click(screen.getByRole("button", { name: "Source" }));
+      return await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
+    };
+    const asksFirst = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    const page = mount();
+    const source = await openSource();
+    await waitFor(() => expect(source.value).toBe(originalSource));
+    expect(asksFirst()).toBe(false);
+    fireEvent.change(source, { target: { value: `${originalSource}\n# mine` } });
+    expect(asksFirst()).toBe(true);
+
+    page.unmount();
+    expect(asksFirst()).toBe(true);
+    mount();
+    expect((await openSource()).value).toBe(`${originalSource}\n# mine`);
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+    expect(asksFirst()).toBe(false);
+  });
+
+  it("shows one person's unsaved source text to nobody else", async () => {
+    const typed = `${originalSource}\n# theirs`;
+    const openSource = async () => {
+      await screen.findByText("Person");
+      fireEvent.click(screen.getByRole("button", { name: "Source" }));
+      return await screen.findByRole("textbox", { name: "Turtle source boundary" }) as HTMLTextAreaElement;
+    };
+    const page = mount();
+    const text = await openSource();
+    await waitFor(() => expect(text.value).toBe(originalSource));
+    fireEvent.change(text, { target: { value: typed } });
+    page.unmount();
+
+    boundary.session = { data: { accessToken: "route-fixture-token", user: { email: "someone-else@example.test" } }, status: "authenticated" };
+    const second = mount();
+    const source = await openSource();
+    await waitFor(() => expect(source.value).toBe(originalSource));
+    second.unmount();
+
+    authenticate();
+    mount();
+    expect((await openSource()).value).toBe(typed);
   });
 
   it("navigates an unclassified health finding into the real source editor", async () => {

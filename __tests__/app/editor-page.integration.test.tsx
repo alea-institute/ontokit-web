@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/lib/context/ToastContext";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
+import { useSourceDraftStore } from "@/lib/stores/sourceDraftStore";
 
 const boundary = vi.hoisted(() => ({
   session: { data: null as null | { accessToken: string; user: { email: string } }, status: "unauthenticated" },
@@ -50,6 +51,7 @@ function authenticate() {
 beforeEach(() => {
   vi.clearAllMocks();
   useSelectionStore.getState().clear();
+  useSourceDraftStore.setState({ drafts: new Map() });
   vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "required");
   vi.stubEnv("NEXT_PUBLIC_ZITADEL_CONFIGURED", "false");
   boundary.session = { data: null, status: "unauthenticated" };

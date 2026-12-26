@@ -81,6 +81,7 @@ import { isClientAuthDisabled, shouldShowAuthUI } from "@/lib/auth-mode";
 import { mintingLockReason, type TrustGate } from "@/components/editor/TrustExplainer";
 
 import type { OntologySourceEditorRef, SourceDraft } from "@/components/editor/OntologySourceEditor";
+import { useSourceDraftStore } from "@/lib/stores/sourceDraftStore";
 import {
   SourceRevisionConflictError,
   useSourceRevisionGuard,
@@ -311,8 +312,8 @@ export default function EditorPage() {
   const [pendingSave, setPendingSave] = useState<{ content: string; baseRevision: string; scope: string } | null>(null);
 
   // The shared snapshot follows branch commits. A raw draft keeps the revision it was edited from.
-  const sourceDraftScope = JSON.stringify(viewer.sourceScope);
-  const [sourceDrafts, setSourceDrafts] = useState(() => new Map<string, SourceDraft>());
+  const sourceDraftScope = JSON.stringify([session?.user?.id ?? session?.user?.email, viewer.sourceScope]);
+  const { drafts: sourceDrafts, setDrafts: setSourceDrafts } = useSourceDraftStore();
   const sourceDraft = sourceDrafts.get(sourceDraftScope);
   const setSourceDraft = useCallback((draft: SourceDraft | undefined) => {
     setSourceDrafts((current) => {
@@ -322,7 +323,7 @@ export default function EditorPage() {
       else next.delete(sourceDraftScope);
       return next;
     });
-  }, [sourceDraftScope]);
+  }, [setSourceDrafts, sourceDraftScope]);
 
   // A queued save must see the save before it, which may not have rendered yet.
   const latestSource = useRef({ scope: sourceDraftScope, content: sourceContent, revision: sourceRevision });
@@ -523,7 +524,7 @@ export default function EditorPage() {
     pendingSaveResolveRef.current = null;
     pendingSaveRejectRef.current = null;
     setPendingSave(null);
-  }, [projectId, session, canWrite, pendingSave, loadRootClasses, queryClient, setSourceIriIndex, saveDirectSource, checkDraftRevision, sourceDraftScope]);
+  }, [projectId, session, canWrite, pendingSave, loadRootClasses, queryClient, setSourceIriIndex, saveDirectSource, checkDraftRevision, setSourceDrafts, sourceDraftScope]);
 
   const handleCommitDialogClose = useCallback((open: boolean) => {
     setCommitDialogOpen(open);
@@ -838,7 +839,7 @@ export default function EditorPage() {
       return next;
     });
     return true;
-  }), [getDirectSourceSnapshot, noteSavedSource, queueEntitySave, saveDirectSource, sourceDraftScope]);
+  }), [getDirectSourceSnapshot, noteSavedSource, queueEntitySave, saveDirectSource, setSourceDrafts, sourceDraftScope]);
 
   // Undoing a draft in Source also takes back the entities it added.
   const handleSourceDraftChange = useCallback((draft: SourceDraft | undefined) => {
