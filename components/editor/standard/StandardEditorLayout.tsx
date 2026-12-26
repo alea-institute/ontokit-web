@@ -66,7 +66,7 @@ const OntologyGraph = dynamic(
     ),
   }
 );
-import type { ClassUpdatePayload } from "@/lib/api/client";
+import type { UpdateClassHandler } from "@/lib/editor/autoSave";
 import type { TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import type { TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
 import type { ClassTreeNode } from "@/lib/ontology/types";
@@ -121,7 +121,7 @@ export interface StandardEditorLayoutProps {
   selectedNodeFallback: TreeNodeFallback | null;
 
   // Class editing
-  onUpdateClass?: (classIri: string, data: ClassUpdatePayload) => Promise<void>;
+  onUpdateClass?: UpdateClassHandler;
   /** Bumped to trigger detail panel re-fetch after an update */
   detailRefreshKey?: number;
 

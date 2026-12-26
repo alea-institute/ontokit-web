@@ -906,6 +906,22 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(requests.find(r => r.path.endsWith('/source'))).toMatchObject({ method: 'PUT', search: '?branch=main' });
   });
 
+  it("keeps a change that someone else saved after the class form opened", async () => {
+    const label = await openSuggestionForm("class");
+    // The source has not loaded yet, so the save reads a newer one than the form was built on.
+    classParents = ["https://example.test/OldParent"];
+    classAnnotations = [{ property_iri: "http://www.w3.org/2004/02/skos/core#definition", property_label: "definition", values: [{ value: "Theirs.", lang: "en" }] }];
+    sourceContent = originalSource.replace(/ \.$/, ' ;\n  rdfs:label "Person"@en ;\n  rdfs:subClassOf ex:OldParent ;\n  <http://www.w3.org/2004/02/skos/core#definition> "Theirs."@en .');
+    sourceRevision = "their-commit";
+    await editAndSave(label, "Human");
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+
+    const saved = parseBlockTriples((savedBodies[0] as { content: string }).content, iri)!.map(({ predicate, object }) => `${predicate.split(/[#/]/).at(-1)} ${object.value}`).sort();
+    expect(saved).toEqual(["definition Theirs.", "label Human", "subClassOf https://example.test/OldParent", "type http://www.w3.org/2002/07/owl#Class"]);
+    // The form takes the change in as well.
+    await screen.findByDisplayValue("Theirs.");
+  });
+
   it.each([403, 409])('preserves a class draft when its source write fails with %i', async status => {
     saveStatus = status; mount(); fireEvent.click(await screen.findByText('Person'));
     const label = await screen.findByPlaceholderText('Label text'); await waitFor(() => expect((label as HTMLInputElement).value).toBe('Person')); fireEvent.change(label, { target: { value: 'Unsaved human' } }); fireEvent.blur(label);

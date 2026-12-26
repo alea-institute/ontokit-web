@@ -31,7 +31,8 @@ import {
   LogIn,
   Pencil,
 } from "lucide-react";
-import { projectOntologyApi, type OWLClassDetail, type ClassUpdatePayload, type AnnotationUpdate } from "@/lib/api/client";
+import type { UpdateClassHandler } from "@/lib/editor/autoSave";
+import { projectOntologyApi, type OWLClassDetail, type AnnotationUpdate } from "@/lib/api/client";
 import type { LocalizedString } from "@/lib/api/client";
 import { lintApi, type LintIssue } from "@/lib/api/lint";
 import { labelRowName } from "@/lib/editor/labelRowName";
@@ -114,7 +115,7 @@ interface ClassDetailPanelProps {
   onCopyIri?: (iri: string) => void;
   selectedNodeFallback?: TreeNodeFallback | null;
   canEdit?: boolean;
-  onUpdateClass?: (classIri: string, data: ClassUpdatePayload) => Promise<void>;
+  onUpdateClass?: UpdateClassHandler;
   refreshKey?: number;
   /** Extra actions rendered in the header row (e.g. Graph button) */
   headerActions?: ReactNode;
@@ -207,7 +208,7 @@ function ClassDetailContent({
     [relationshipLabelScope, classIri],
   );
   const reviewRevision = reviewDetail?.revision;
-  const [detailResult, setDetailResult] = useState<{ key: typeof detailKey; detail: OWLClassDetail } | null>(null);
+  const [detailResult, setDetailResult] = useState<{ key: typeof detailKey; detail: OWLClassDetail; loadedAt: number } | null>(null);
   const classDetail = detailResult?.key === detailKey ? detailResult.detail : null;
 
   const [classIssues, setClassIssues] = useState<LintIssue[]>([]);
@@ -306,6 +307,50 @@ function ClassDetailContent({
   // Toast for error feedback
   const toast = useToast();
 
+  // Initialize edit state from OWLClassDetail.
+  // Declared before enterEditMode / cancelEditMode so those callbacks can list
+  // it in their dependency arrays without tripping a use-before-declared error.
+  const toForm = useCallback((detail: OWLClassDetail) => {
+    const allAnnotations = detail.annotations || [];
+    const regularAnnotations: AnnotationUpdate[] = [];
+    const relationships: RelationshipGroup[] = [];
+
+    for (const a of allAnnotations) {
+      if (RELATIONSHIP_PROPERTY_IRIS.has(a.property_iri)) {
+        const propInfo = getAnnotationPropertyInfo(a.property_iri);
+        relationships.push({
+          property_iri: a.property_iri,
+          property_label: propInfo.displayLabel,
+          targets: a.values
+            .filter((v) => v.value.trim())
+            .map((v) => ({ iri: v.value, label: resolvedTargetLabels[v.value] || getLocalName(v.value) })),
+        });
+      } else {
+        regularAnnotations.push({
+          property_iri: a.property_iri,
+          values: ensureTrailingEmpty(a.values.map((v) => ({ ...v }))),
+        });
+      }
+    }
+
+    if (!regularAnnotations.find((a) => a.property_iri === DEFINITION_IRI)) {
+      regularAnnotations.unshift({ property_iri: DEFINITION_IRI, values: [{ value: "", lang: "en" }] });
+    }
+
+    if (relationships.length === 0) {
+      relationships.push({ property_iri: SEE_ALSO_IRI, property_label: "See Also", targets: [] });
+    }
+
+    return {
+      labels: detail.labels.length > 0 ? detail.labels.map((l) => ({ ...l })) : [{ value: "", lang: "en" }],
+      comments: ensureTrailingEmpty(detail.comments.map((c) => ({ ...c }))),
+      parentIris: [...detail.parent_iris],
+      parentLabels: { ...detail.parent_labels },
+      annotations: regularAnnotations,
+      relationships,
+    };
+  }, [resolvedTargetLabels]);
+
   // Auto-save hook
   const {
     saveStatus,
@@ -323,6 +368,8 @@ function ClassDetailContent({
     classIri,
     classDetail,
     loadedFormRef,
+    detailLoadedAt: detailResult?.loadedAt,
+    toForm,
     canEdit: !!canEdit && !!onUpdateClass,
     onUpdateClass,
     onError: (msg) => toast.error(msg),
@@ -369,50 +416,6 @@ function ClassDetailContent({
       flushToGitRef.current();
     };
   }, []);
-
-  // Initialize edit state from OWLClassDetail.
-  // Declared before enterEditMode / cancelEditMode so those callbacks can list
-  // it in their dependency arrays without tripping a use-before-declared error.
-  const toForm = useCallback((detail: OWLClassDetail) => {
-    const allAnnotations = detail.annotations || [];
-    const regularAnnotations: AnnotationUpdate[] = [];
-    const relationships: RelationshipGroup[] = [];
-
-    for (const a of allAnnotations) {
-      if (RELATIONSHIP_PROPERTY_IRIS.has(a.property_iri)) {
-        const propInfo = getAnnotationPropertyInfo(a.property_iri);
-        relationships.push({
-          property_iri: a.property_iri,
-          property_label: propInfo.displayLabel,
-          targets: a.values
-            .filter((v) => v.value.trim())
-            .map((v) => ({ iri: v.value, label: resolvedTargetLabels[v.value] || getLocalName(v.value) })),
-        });
-      } else {
-        regularAnnotations.push({
-          property_iri: a.property_iri,
-          values: ensureTrailingEmpty(a.values.map((v) => ({ ...v }))),
-        });
-      }
-    }
-
-    if (!regularAnnotations.find((a) => a.property_iri === DEFINITION_IRI)) {
-      regularAnnotations.unshift({ property_iri: DEFINITION_IRI, values: [{ value: "", lang: "en" }] });
-    }
-
-    if (relationships.length === 0) {
-      relationships.push({ property_iri: SEE_ALSO_IRI, property_label: "See Also", targets: [] });
-    }
-
-    return {
-      labels: detail.labels.length > 0 ? detail.labels.map((l) => ({ ...l })) : [{ value: "", lang: "en" }],
-      comments: ensureTrailingEmpty(detail.comments.map((c) => ({ ...c }))),
-      parentIris: [...detail.parent_iris],
-      parentLabels: { ...detail.parent_labels },
-      annotations: regularAnnotations,
-      relationships,
-    };
-  }, [resolvedTargetLabels]);
 
   const applyForm = useCallback((fields: Partial<ReturnType<typeof toForm>>) => {
     if (fields.labels) setEditLabels(fields.labels);
@@ -508,6 +511,7 @@ function ClassDetailContent({
     const fetchClassData = async () => {
       setIsLoading(true);
       setError(null);
+      const loadedAt = performance.now();
 
       try {
         const [detail, issuesResponse] = await Promise.all([
@@ -515,7 +519,7 @@ function ClassDetailContent({
           lintApi.getIssues(projectId, accessToken, { subject_iri: classIri, limit: 50 }).catch(() => ({ items: [] })),
         ]);
         if (cancelled) return;
-        setDetailResult({ key: detailKey, detail });
+        setDetailResult({ key: detailKey, detail, loadedAt });
         setClassIssues(issuesResponse.items);
       } catch (err) {
         if (cancelled) return;

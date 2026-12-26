@@ -35,6 +35,7 @@ import { draftKey, useDraftStore } from "@/lib/stores/draftStore";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
+import type { UpdateClassHandler } from "@/lib/editor/autoSave";
 import { ApiError, projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
 import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
@@ -328,13 +329,16 @@ export default function EditorPage() {
   }, [sourceDraftScope]);
 
   // A queued save must see the save before it, which may not have rendered yet.
-  const latestSource = useRef({ scope: sourceDraftScope, content: sourceContent, revision: sourceRevision });
+  // `readAt` is when this revision arrived. A form loaded earlier may be older.
+  const latestSource = useRef({ scope: sourceDraftScope, content: sourceContent, revision: sourceRevision, readAt: 0 });
   useLayoutEffect(() => {
-    latestSource.current = { scope: sourceDraftScope, content: sourceContent, revision: sourceRevision };
+    const { scope, revision, readAt } = latestSource.current;
+    const isSame = scope === sourceDraftScope && revision === sourceRevision;
+    latestSource.current = { scope: sourceDraftScope, content: sourceContent, revision: sourceRevision, readAt: isSame ? readAt : performance.now() };
   }, [sourceDraftScope, sourceContent, sourceRevision]);
   const noteSavedSource = useCallback((content: string, revision?: string | null) => {
     if (latestSource.current.scope !== sourceDraftScope) return;
-    latestSource.current = { ...latestSource.current, content, revision: revision ?? latestSource.current.revision };
+    latestSource.current = { ...latestSource.current, content, revision: revision ?? latestSource.current.revision, readAt: performance.now() };
   }, [sourceDraftScope]);
 
   // Add entity dialog
@@ -827,7 +831,7 @@ export default function EditorPage() {
   const getDirectSourceSnapshot = useCallback(async () => {
     const latest = latestSource.current;
     if (latest.scope === sourceDraftScope && latest.revision) {
-      return { content: latest.content, revision: latest.revision };
+      return { content: latest.content, revision: latest.revision, readAt: latest.readAt };
     }
     if (!activeBranch) throw new Error("No branch selected");
 
@@ -838,13 +842,13 @@ export default function EditorPage() {
       project?.git_ontology_path,
     );
     setSourceSnapshot(response.content, response.revision);
-    return { content: response.content, revision: response.revision };
+    return { content: response.content, revision: response.revision, readAt: performance.now() };
   }, [activeBranch, project?.git_ontology_path, projectId, session?.accessToken, setSourceSnapshot, sourceDraftScope]);
 
   /** Change the source as it stands once earlier saves finish, then commit it. False if that changes nothing. */
-  const saveEntityEdit = useCallback((edit: (source: string) => string, commitMessage: string) => queueEntitySave(async () => {
+  const saveEntityEdit = useCallback((edit: (source: string, readAt: number) => string | Promise<string>, commitMessage: string) => queueEntitySave(async () => {
     const snapshot = await getDirectSourceSnapshot();
-    const content = edit(snapshot.content);
+    const content = await edit(snapshot.content, snapshot.readAt);
     if (content === snapshot.content) return false;
     const { commit_hash } = await saveDirectSource(content, commitMessage, snapshot.revision);
     noteSavedSource(content, commit_hash);
@@ -976,7 +980,7 @@ export default function EditorPage() {
 
   // Handle update class (form-based editing)
   // Routes through source save: modifies the Turtle text and commits via PUT /source
-  const handleUpdateClass = useCallback(async (classIri: string, data: ClassUpdatePayload) => {
+  const handleUpdateClass = useCallback<UpdateClassHandler>(async (classIri, data, base) => {
     if (!canWrite) {
       throw new Error("Not authenticated");
     }
@@ -985,14 +989,21 @@ export default function EditorPage() {
     }
 
     // Save via the source endpoint (the only project-level write path)
-    const label = data.labels[0]?.value || getLocalName(classIri);
-    if (!(await saveEntityEdit((source) => updateClassInTurtle(source, classIri, data), `Update class ${label}`))) return;
+    let label = data.labels[0]?.value || getLocalName(classIri);
+    if (!(await saveEntityEdit(async (source, readAt) => {
+      // The revision check covers the source, not the form. A form loaded before this
+      // source may miss a change that the source holds, and would undo it.
+      if (!base || base.loadedAt >= readAt) return updateClassInTurtle(source, classIri, data);
+      const merged = base.rebase(await projectOntologyApi.getClassDetail(projectId, classIri, session?.accessToken, activeBranch));
+      label = merged.labels[0]?.value || label;
+      return updateClassInTurtle(source, classIri, merged);
+    }, `Update class ${label}`))) return;
     toast.success(`Updated "${label}"`);
 
     // Update the tree node label in-place (preserves expansion state)
     updateNodeLabel(classIri, label);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, updateNodeLabel, saveEntityEdit, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, projectId, session?.accessToken, toast, updateNodeLabel, saveEntityEdit, refreshAfterDirectEntitySave]);
 
   // Handle update property (form-based editing)
   const handleUpdateProperty = useCallback(async (propertyIri: string, data: TurtlePropertyUpdateData) => {
