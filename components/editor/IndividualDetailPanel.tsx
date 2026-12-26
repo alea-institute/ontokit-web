@@ -39,9 +39,11 @@ import { useToast } from "@/lib/context/ToastContext";
 import { AUTO_SAVE_TEACHING_TOAST } from "@/lib/editor/autoSave";
 import {
   extractIndividualDetail,
+  extractPropertyDetail,
   type ParsedIndividualDetail,
   type PropertyAssertion,
 } from "@/lib/ontology/entityDetailExtractors";
+import { checkedRange } from "@/lib/ontology/datatypes";
 import { draftKey, useDraftStore, type IndividualDraftEntry } from "@/lib/stores/draftStore";
 import { useFormRefresh } from "@/lib/hooks/useFormRefresh";
 import { useIriLabels } from "@/lib/hooks/useIriLabels";
@@ -100,6 +102,9 @@ function IndividualDetailContent({
     if (!individualIri || !sourceContent) return null;
     return extractIndividualDetail(sourceContent, individualIri);
   }, [individualIri, sourceContent, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const datatypeOf = useCallback((propertyIri: string) =>
+    checkedRange((sourceContent && extractPropertyDetail(sourceContent, propertyIri)?.rangeIris) || []), [sourceContent]);
 
   // Collect all IRIs that need label resolution
   const allDisplayedIris = useMemo(() => {
@@ -727,6 +732,7 @@ function IndividualDetailContent({
             <Section title="Data Properties" icon={<Database className="h-4 w-4" />}>
               <PropertyAssertionSection
                 assertions={editDataAssertions}
+                datatypeOf={datatypeOf}
                 assertionType="data"
                 isEditing={true}
                 projectId={projectId} accessToken={accessToken} branch={branch}

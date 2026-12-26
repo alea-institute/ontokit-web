@@ -118,7 +118,13 @@ function normalizationJobFailure({ status, error, result }: JobStatusResponse): 
   return failed ? error || recorded || "Normalization job failed" : null;
 }
 
+/** One account's settings page. A refreshed token keeps it; another account starts it over. */
 export default function ProjectSettingsPage() {
+  const { data: session } = useSession();
+  return <ProjectSettings key={session?.user?.id} />;
+}
+
+function ProjectSettings() {
   const { data: session, status } = useSession();
   const router = useRouter();
   const params = useParams();
@@ -204,6 +210,9 @@ export default function ProjectSettingsPage() {
   // Ontology index status via React Query
   const {
     data: indexQueryData,
+    error: indexError,
+    isFetching: isIndexFetching,
+    refetch: refetchIndex,
     dataUpdatedAt: indexUpdatedAt,
   } = useIndexStatus(projectId, session?.accessToken, {
     enabled: !!project?.source_file_path && !!session?.accessToken,
@@ -282,9 +291,13 @@ export default function ProjectSettingsPage() {
   const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   const [reposError, setReposError] = useState<unknown>(null);
   const repoSearchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Only the newest repository request may fill the list.
+  const latestRepoRequest = useRef(0);
   const [githubOutputPath, setGithubOutputPath] = useState<string | null>(null);
 
   const isAuthenticated = status === "authenticated";
+  // A refreshed token keeps these sections; another account starts them over.
+  const accountId = session?.user?.id;
   const isLoading = isProjectLoading || status === "loading";
 
   const { canManage } = derivePermissions(project, session?.accessToken);
@@ -373,13 +386,6 @@ export default function ProjectSettingsPage() {
       }
     }
   }, [isLoading]);
-
-  // Remote sync hook
-  const remoteSync = useRemoteSync({
-    projectId,
-    accessToken: session?.accessToken,
-    enabled: canManage ?? false,
-  });
 
   const handleUpdateProject = async (data: { name: string; description?: string; is_public: boolean }) => {
     if (!session?.accessToken || !project) return;
@@ -640,6 +646,7 @@ export default function ProjectSettingsPage() {
       clearTimeout(repoSearchTimeout.current);
     }
 
+    const request = ++latestRepoRequest.current;
     repoSearchTimeout.current = setTimeout(async () => {
       if (!session?.accessToken) return;
 
@@ -651,26 +658,35 @@ export default function ProjectSettingsPage() {
           1,
           20
         );
+        if (request !== latestRepoRequest.current) return;
         setGithubRepos(result.items);
         setReposError(null);
       } catch (err) {
+        if (request !== latestRepoRequest.current) return;
         setGithubRepos([]);
         setReposError(err);
       } finally {
-        setIsLoadingRepos(false);
+        if (request === latestRepoRequest.current) setIsLoadingRepos(false);
       }
     }, 300);
   };
 
+  // A search still on its way must not go out once the page has started over.
+  useEffect(() => () => {
+    if (repoSearchTimeout.current) clearTimeout(repoSearchTimeout.current);
+  }, []);
+
   // Load initial repos when setup panel opens
   useEffect(() => {
     if (showGitHubSetup && hasGithubToken && githubRepos.length === 0 && session?.accessToken) {
+      const request = ++latestRepoRequest.current;
+      const isLatest = () => request === latestRepoRequest.current;
       setIsLoadingRepos(true);
       userSettingsApi
-        .listGitHubRepos(session.accessToken, undefined, 1, 20)
-        .then((result) => { setGithubRepos(result.items); setReposError(null); })
-        .catch((err) => { setGithubRepos([]); setReposError(err); })
-        .finally(() => setIsLoadingRepos(false));
+        .listGitHubRepos(session.accessToken, repoSearchQuery || undefined, 1, 20)
+        .then((result) => { if (!isLatest()) return; setGithubRepos(result.items); setReposError(null); })
+        .catch((err) => { if (!isLatest()) return; setGithubRepos([]); setReposError(err); })
+        .finally(() => { if (isLatest()) setIsLoadingRepos(false); });
     }
   }, [showGitHubSetup, hasGithubToken, session?.accessToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1426,7 +1442,7 @@ export default function ProjectSettingsPage() {
               {/* Action buttons */}
               {canManage && (
                 <div className="flex flex-col gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <Button
                       onClick={() => handleRunNormalization(true)}
                       variant="outline"
@@ -1524,7 +1540,7 @@ export default function ProjectSettingsPage() {
               id="ontology-index"
               className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800"
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Database className="h-5 w-5 text-slate-500" />
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
@@ -1599,6 +1615,10 @@ export default function ProjectSettingsPage() {
                     </p>
                   )}
                 </div>
+              ) : !(indexError instanceof ApiError && indexError.status === 404) ? (
+                <Loaded query={{ data: undefined, error: indexError, isFetching: isIndexFetching, refetch: refetchIndex }} message="Could not load the index status.">
+                  {null}
+                </Loaded>
               ) : (
                 <div className="rounded-md border border-slate-200 p-3 dark:border-slate-700">
                   <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -1641,14 +1661,14 @@ export default function ProjectSettingsPage() {
                       key={jr.id}
                       className="rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-600 dark:bg-slate-700/50"
                     >
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-x-2">
                             <span className="font-medium text-slate-900 dark:text-white">
                               {jr.user?.name || jr.user?.email || jr.user_id}
                             </span>
                             {jr.user?.email && jr.user?.name && (
-                              <span className="text-sm text-slate-500 dark:text-slate-400">
+                              <span className="max-w-full break-words text-sm text-slate-500 dark:text-slate-400">
                                 ({jr.user.email})
                               </span>
                             )}
@@ -2075,6 +2095,10 @@ export default function ProjectSettingsPage() {
                         <Button
                           variant="outline"
                           onClick={() => {
+                            // A search still on its way must not fill the list the next opening shows.
+                            if (repoSearchTimeout.current) clearTimeout(repoSearchTimeout.current);
+                            latestRepoRequest.current++;
+                            setIsLoadingRepos(false);
                             setShowGitHubSetup(false);
                             setSelectedRepo(null);
                             setGithubRepos([]);
@@ -2107,8 +2131,9 @@ export default function ProjectSettingsPage() {
           {/* Sync from Remote - only for owners/admins */}
           {canManage && (
             <RemoteSyncSection
+              key={`sync-${accountId}`}
               projectId={projectId}
-              remoteSync={remoteSync}
+              accessToken={session?.accessToken}
               githubIntegration={githubIntegration}
             />
           )}
@@ -2142,6 +2167,7 @@ export default function ProjectSettingsPage() {
                 </span>
               </div>
               <LLMSettingsSection
+                key={`llm-${accountId}`}
                 projectId={projectId}
                 accessToken={session?.accessToken}
               />
@@ -2152,12 +2178,14 @@ export default function ProjectSettingsPage() {
                 </h3>
               </div>
               <TranslationSettingsSection
+                key={`translations-${accountId}`}
                 projectId={projectId}
                 accessToken={session?.accessToken}
                 canManage={!!canManage}
               />
               <hr className="my-6 border-slate-200 dark:border-slate-700" />
               <LLMUsageSection
+                key={`usage-${accountId}`}
                 projectId={projectId}
                 accessToken={session?.accessToken}
               />
@@ -2179,7 +2207,7 @@ export default function ProjectSettingsPage() {
               </h2>
 
               {!showDeleteConfirm ? (
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="font-medium text-slate-900 dark:text-white">
                       Delete this project
@@ -2635,11 +2663,11 @@ function formatNextCheck(dateStr: string): string {
 
 function RemoteSyncSection({
   projectId,
-  remoteSync,
+  accessToken,
   githubIntegration,
 }: {
   projectId: string;
-  remoteSync: ReturnType<typeof useRemoteSync>;
+  accessToken?: string;
   githubIntegration: GitHubIntegration | null;
 }) {
   const {
@@ -2651,7 +2679,7 @@ function RemoteSyncSection({
     triggerCheck,
     saveConfig,
     deleteConfig,
-  } = remoteSync;
+  } = useRemoteSync({ projectId, accessToken });
 
   const [isEditing, setIsEditing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -2676,8 +2704,10 @@ function RemoteSyncSection({
      (!config && !isEditing))
   );
 
-  // Populate form from existing config, or autofill from GitHub integration
+  // Populate form from existing config, or autofill from GitHub integration.
+  // An open form keeps what was typed; closing it brings the saved values back.
   useEffect(() => {
+    if (isEditing) return;
     if (config) {
       setEnabled(config.enabled);
       setRepoOwner(config.repo_owner);
@@ -2696,7 +2726,7 @@ function RemoteSyncSection({
         setFilePath(githubIntegration.ontology_file_path);
       }
     }
-  }, [config, githubIntegration]);
+  }, [config, githubIntegration, isEditing]);
 
   const handleSave = async () => {
     setFormError(null);
@@ -3510,7 +3540,7 @@ function EmbeddingSettingsSection({
           </label>
 
           {/* Save button */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button onClick={handleSave} disabled={isSaving}>
               {isSaving ? "Saving..." : "Save Configuration"}
             </Button>

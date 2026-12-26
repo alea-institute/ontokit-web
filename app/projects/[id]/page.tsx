@@ -211,6 +211,7 @@ function ViewerContent({
     userId,
     sessionStatus,
     activeBranch: resolvedBranch,
+    isBranchPending: isBranchLoading,
   });
 
   const {

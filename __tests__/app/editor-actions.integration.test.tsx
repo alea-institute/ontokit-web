@@ -67,6 +67,7 @@ let classParents: string[];
 let classAnnotations: object[];
 let classDetailReady: Promise<void> | undefined;
 let sourceSaveReady: Promise<void> | undefined;
+let suggestionSaveReady: Promise<void> | undefined;
 let generatedLabel: string;
 let ancestorStatus: number;
 let revisionStatus: number;
@@ -185,7 +186,7 @@ beforeEach(() => {
   generationStatus = 200;
   classAnnotations = [];
   generatedDefinition = undefined; generatedModel = "fixture-model"; generatedLabel = "Generated child";
-  classDetailReady = undefined; sourceSaveReady = undefined;
+  classDetailReady = undefined; sourceSaveReady = undefined; suggestionSaveReady = undefined;
   useSuggestionStore.getState().clearAllSuggestions();
   useAnonymousTokenStore.setState({ tokens: {} });
   useAnonymousCreditStore.getState().clearCredit();
@@ -219,6 +220,7 @@ beforeEach(() => {
       const action = path.split("/").at(-1);
       if (action === "save") suggestionBodies.push(JSON.parse(String(init?.body)));
       if (action === "submit") anonymousSubmissions.push(JSON.parse(String(init?.body)));
+      if (action === "save" && suggestionSaveReady) await suggestionSaveReady;
       if (action === anonymousFailure) return json({ detail: "Anonymous " + action + " refused" }, 403);
       if (action === "submit") return json({ pr_number: 42, pr_url: "https://example.test/proposals/42" });
       if (action === "discard") return new Response(null, { status: 204 });
@@ -233,6 +235,7 @@ beforeEach(() => {
     }
     if (path.endsWith("/suggestions/sessions/suggestion-session/save")) {
       suggestionBodies.push(JSON.parse(String(init?.body)));
+      if (suggestionSaveReady) await suggestionSaveReady;
       return suggestionFailure === "save" ? json({ detail: "Suggestion refused" }, 403) : json({ commit_hash: "suggestion-commit", branch: "suggestion/draft", changes_count: suggestionBodies.length });
     }
     if (path.endsWith("/suggestions/capabilities")) return trustStatus === 200 ? json(trustCapabilities) : json({ detail: "Contributor status unavailable" }, trustStatus);
@@ -1484,6 +1487,8 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     expect(parents?.sort()).toEqual((mode === "root" ? [] : mode.startsWith("add") ? [oldParent, otherParent, destination] : [otherParent, destination]).sort());
     await screen.findByText('Moved "Person"');
     expect(savedBodies[0]).toMatchObject({ base_revision: "base-commit", commit_message: "Update class Person" });
+    // The tree keeps the row under each loaded parent the class still has.
+    expect(screen.getAllByRole("treeitem", { name: /Person/ })).toHaveLength(mode.startsWith("add") ? 2 : 1);
 
     // Undo restores every parent, not only the one the tree showed.
     const original = classParents;
@@ -1718,6 +1723,68 @@ describe('editor route real tree actions and keyboard orchestration', () => {
     await waitFor(() => expect(suggestionBodies).toHaveLength(2));
     expect(suggestionBodies[1].content).toContain('"A comment"@en');
     expect(suggestionBodies[1].content).toContain('"Suggested label"@en');
+  });
+
+  describe("while an earlier save is still running", () => {
+    const siblingIri = "https://example.test/Sibling";
+    const twoClasses = () => {
+      extraTreeNodes = [{ iri: siblingIri, label: "Sibling", child_count: 0 }];
+      sourceContent = originalSource + '\nex:Sibling a owl:Class ;\n  rdfs:label "Sibling"@en .\n';
+    };
+    const edit = async (from: string, to: string) => {
+      const label = await screen.findByDisplayValue(from);
+      fireEvent.change(label, { target: { value: to } }); fireEvent.blur(label);
+    };
+
+    it.each(["owner", "suggester", "visitor"])("saves a second class after the first, keeping both edits (%s)", async role => {
+      twoClasses();
+      const pending = deferred();
+      sourceSaveReady = suggestionSaveReady = pending.promise;
+      projectResponse = { ...projectResponse, user_role: role };
+      if (role === "visitor") {
+        vi.stubEnv("NEXT_PUBLIC_AUTH_MODE", "optional");
+        boundary.session = { data: null, status: "unauthenticated" };
+        projectResponse = { ...projectResponse, user_role: "viewer", is_public: true };
+      }
+      const bodies = role === "owner" ? savedBodies as { content: string; base_revision?: string }[] : suggestionBodies as { content: string; base_revision?: string }[];
+      mount(); fireEvent.click(await screen.findByText("Person"));
+      if (role === "visitor") fireEvent.click(await screen.findByRole("button", { name: "Propose Edit" }));
+      await edit("Person", "First edit");
+      fireEvent.click(screen.getByText("Sibling"));
+      await waitFor(() => expect(bodies).toHaveLength(1));
+
+      await edit("Sibling", "Second edit");
+      fireEvent.click(screen.getByRole("treeitem", { name: /Person/ }));
+      await act(async () => {});
+      expect(bodies).toHaveLength(1);
+      await act(async () => pending.resolve());
+
+      await waitFor(() => expect(bodies).toHaveLength(2));
+      if (role === "owner") expect(bodies[1].base_revision).toBe("saved-commit");
+      expect(bodies[1].content).toContain('"First edit"@en');
+      expect(bodies[1].content).toContain('"Second edit"@en');
+      await screen.findByText(new RegExp("pdate.* .Second edit"));
+    });
+
+    it("deletes a class after it", async () => {
+      twoClasses(); referenceTotal = 0;
+      const pending = deferred();
+      sourceSaveReady = pending.promise;
+      mount(); fireEvent.click(await screen.findByText("Person"));
+      await editAndSave(await screen.findByDisplayValue("Person") as HTMLInputElement, "First edit");
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      fireEvent.contextMenu(screen.getByText("Sibling"));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+      const button = within(await screen.findByRole("dialog", { name: "Delete Class" })).getByRole("button", { name: "Delete" });
+      await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(button);
+      await act(async () => pending.resolve());
+      await screen.findByText('Deleted "Sibling"');
+      expect(savedBodies[1]).toMatchObject({ base_revision: "saved-commit" });
+      const { content } = savedBodies[1] as { content: string };
+      expect(content).toContain('"First edit"@en');
+      expect(content).not.toContain("ex:Sibling");
+    });
   });
 
   it("keeps an earlier suggestion when its class is moved", async () => {

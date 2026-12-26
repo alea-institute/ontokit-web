@@ -596,6 +596,39 @@ describe("useOntologyTree", () => {
     expect(result.current.nodes[0].children[0].iri).toBe("urn:C");
   });
 
+  describe("after a class with two parents moves", () => {
+    // C sits under A and B. D has a child the tree has not loaded.
+    const children: Record<string, ReturnType<typeof makeApiNode>[]> = {
+      "urn:A": [makeApiNode("urn:C", "C")], "urn:B": [makeApiNode("urn:C", "C")], "urn:D": [makeApiNode("urn:E", "E")],
+    };
+    const openTree = async () => {
+      mockedGetRootClasses.mockResolvedValue({ nodes: ["A", "B", "D"].map((name) => makeApiNode("urn:" + name, name, 1)), total_classes: 5 });
+      mockedGetClassChildren.mockImplementation(async (_project: string, iri: string) => ({ nodes: children[iri] ?? [], total_classes: 5 }));
+      const { result } = renderHook(() => useOntologyTree({ projectId: "p1" }));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      await act(async () => { await result.current.expandNode("urn:A"); await result.current.expandNode("urn:B"); });
+      const rows = () => Object.fromEntries(result.current.nodes.map((node) => [node.label, node.children.map((child) => child.label).sort()]));
+      return { result, rows };
+    };
+
+    it.each([
+      ["keeps its row under the parent it did not leave", "urn:A", "urn:D", "move", { A: [], B: ["C"], D: ["C", "E"] }],
+      ["keeps every row when it only gains a parent", "urn:A", "urn:D", "add", { A: ["C"], B: ["C"], D: ["C", "E"] }],
+      ["shows once under a parent it already had", "urn:A", "urn:B", "move", { A: [], B: ["C"], D: [] }],
+      ["shows only at the root once it has no parent", "urn:A", null, "move", { A: [], B: [], D: [], C: [] }],
+    ] as const)("%s", async (_name, from, to, mode, expected) => {
+      const { result, rows } = await openTree();
+      await act(async () => { result.current.reparentOptimistic("urn:C", from, to, mode); });
+      expect(rows()).toEqual(expected);
+    });
+
+    it("leaves the root when a root class gains a parent", async () => {
+      const { result, rows } = await openTree();
+      await act(async () => { result.current.reparentOptimistic("urn:B", null, "urn:D", "add"); });
+      expect(rows()).toEqual({ A: ["C"], D: ["B", "E"] });
+    });
+  });
+
   it("reparentOptimistic moves a node to root when newParentIri is null", async () => {
     mockedGetRootClasses.mockResolvedValue({
       nodes: [makeApiNode("urn:A", "A", 1)],
