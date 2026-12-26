@@ -1023,6 +1023,61 @@ describe('editor route real tree actions and keyboard orchestration', () => {
       expect(savedBodies).toEqual([]);
     });
 
+    it("can be saved in Standard mode, which has no Source panel", async () => {
+      useEditorModeStore.getState().setEditorMode("standard");
+      mount(); await screen.findByText("Person");
+      expect(screen.queryByText("What you added is not saved yet.")).toBeNull();
+      await addClass("First new", "NewEntity");
+      await screen.findByText("What you added is not saved yet.");
+
+      // A cancel keeps the addition and returns to the button.
+      fireEvent.click(screen.getByRole("button", { name: "Save additions" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Save Changes" })).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save additions" })));
+      expect(savedBodies).toEqual([]);
+      expect(screen.queryByText("Changes not saved")).toBeNull();
+
+      await addClass("Second new", "Child");
+      fireEvent.click(screen.getByRole("button", { name: "Save additions" }));
+      const dialog = await screen.findByRole("dialog", { name: "Save Changes" });
+      const reads = () => requests.filter(r => r.path.endsWith(encodeURIComponent("https://example.test/Child"))).length;
+      const before = reads();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save & Commit" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(savedBodies).toHaveLength(1);
+      const { content, base_revision } = savedBodies[0] as { content: string; base_revision: string };
+      expect(base_revision).toBe("base-commit");
+      for (const name of ["NewEntity", "Child"]) expect(parseBlockTriples(content, `https://example.test/${name}`)).toHaveLength(2);
+      expect(screen.queryByRole("button", { name: "Save additions" })).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("unsaved-source-bar")));
+      // The open entity is read again, now that the server has it.
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    });
+
+    it("keeps an addition that Standard mode could not save", async () => {
+      useEditorModeStore.getState().setEditorMode("standard");
+      saveStatus = 409;
+      mount(); await screen.findByText("Person");
+      await addClass("First new", "NewEntity");
+      fireEvent.click(await screen.findByRole("button", { name: "Save additions" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Save Changes" })).getByRole("button", { name: "Save & Commit" }));
+      await screen.findByText("A newer source revision is available.");
+      expect(screen.getByText("What you added is not saved yet.")).toBeDefined();
+      expect(screen.getByRole("button", { name: "Save additions" })).toBeDefined();
+    });
+
+    it("names text left unsaved in Source, once Standard mode is open", async () => {
+      mount(); await screen.findByText("Person");
+      const source = await openSource();
+      await waitFor(() => expect(source.value).toBe(originalSource));
+      fireEvent.change(source, { target: { value: `${originalSource}\n# note` } });
+      act(() => useEditorModeStore.getState().setEditorMode("standard"));
+      fireEvent.click(await screen.findByRole("button", { name: "Save Source changes" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Save Changes" })).getByRole("button", { name: "Save & Commit" }));
+      await waitFor(() => expect(savedBodies).toHaveLength(1));
+      expect((savedBodies[0] as { content: string }).content).toBe(`${originalSource}\n# note`);
+    });
+
     it("leaves with Revert", async () => {
       mount(); await screen.findByText("Person");
       await addClass("New entity", "NewEntity");
