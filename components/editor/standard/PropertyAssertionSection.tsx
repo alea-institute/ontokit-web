@@ -207,7 +207,7 @@ function AssertionAdder({ assertionType, projectId, accessToken, branch, onAdd }
 
   const handleAddData = useCallback(() => {
     if (!selectedPropIri || !dataValue.trim()) return;
-    onAdd({ propertyIri: selectedPropIri, value: dataValue.trim(), lang: dataLang.trim() || undefined });
+    onAdd({ propertyIri: selectedPropIri, value: dataValue, lang: dataLang.trim() || undefined });
     setSelectedPropIri(null);
     setSelectedPropLabel("");
     setDataValue("");
