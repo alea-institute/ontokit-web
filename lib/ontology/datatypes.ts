@@ -27,10 +27,9 @@ const ZONE = "(?:Z|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))";
 const CLOCK = "(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?|24:00:00(?:\\.0+)?)";
 
 /** Checks a pattern whose groups are year, month, and day, and that the month has that day. */
-function dated(pattern: string): (text: string) => boolean {
-  const whole = new RegExp(`^${pattern}$`);
+function dated(pattern: RegExp): (text: string) => boolean {
   return (text) => {
-    const parts = whole.exec(text);
+    const parts = pattern.exec(text);
     if (!parts) return false;
     const [, year, month, day] = parts.map(Number);
     const isLeap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
@@ -56,9 +55,9 @@ const RULES: Record<string, DatatypeRule> = {
   unsignedInt: unsigned("42", 32n),
   unsignedShort: unsigned("42", 16n),
   unsignedByte: unsigned("42", 8n),
-  date: { example: "2026-12-31", fits: dated(`${YEAR}-(\\d\\d)-(\\d\\d)${ZONE}?`) },
-  dateTime: { example: "2026-12-31T09:30:00", fits: dated(`${YEAR}-(\\d\\d)-(\\d\\d)T${CLOCK}${ZONE}?`) },
-  dateTimeStamp: { example: "2026-12-31T09:30:00Z", fits: dated(`${YEAR}-(\\d\\d)-(\\d\\d)T${CLOCK}${ZONE}`) },
+  date: { example: "2026-12-31", fits: dated(new RegExp(`^${YEAR}-(\\d\\d)-(\\d\\d)${ZONE}?$`)) },
+  dateTime: { example: "2026-12-31T09:30:00", fits: dated(new RegExp(`^${YEAR}-(\\d\\d)-(\\d\\d)T${CLOCK}${ZONE}?$`)) },
+  dateTimeStamp: { example: "2026-12-31T09:30:00Z", fits: dated(new RegExp(`^${YEAR}-(\\d\\d)-(\\d\\d)T${CLOCK}${ZONE}$`)) },
   time: { example: "09:30:00", fits: matches(new RegExp(`^${CLOCK}${ZONE}?$`)) },
   gYear: { example: "2026", fits: matches(new RegExp(`^${YEAR}${ZONE}?$`)) },
   gYearMonth: { example: "2026-12", fits: matches(new RegExp(`^${YEAR}-(?:0[1-9]|1[0-2])${ZONE}?$`)) },
