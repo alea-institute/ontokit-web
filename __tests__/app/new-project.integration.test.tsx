@@ -340,4 +340,13 @@ describe('new project route through the real form and HTTP client', () => {
     expect(JSON.parse(String(request[1]?.body))).toMatchObject({ name: 'Cloned name', description: 'Cloned description', turtle_file_path: 'source/model.ttl' });
   });
 
+
+  it('tells assistive technology which way of starting is open', () => {
+    mount();
+    const sources = ['Create Empty', 'Import from File', 'Clone from GitHub'];
+    const open = () => sources.filter(name => form().getByRole('button', { name }).getAttribute('aria-pressed') === 'true');
+    expect(open()).toEqual(['Create Empty']);
+    fireEvent.click(form().getByRole('button', { name: 'Import from File' }));
+    expect(open()).toEqual(['Import from File']);
+  });
 });

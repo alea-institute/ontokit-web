@@ -70,4 +70,10 @@ describe("EntityTabBar", () => {
     fireEvent.click(screen.getByText("Classes"));
     expect(onTabChange).toHaveBeenCalledWith("classes");
   });
+
+  it("tells assistive technology which list is open", () => {
+    render(<EntityTabBar activeTab="properties" onTabChange={onTabChange} />);
+    expect(screen.getAllByRole("button", { pressed: true }).map(button => button.textContent)).toEqual(["Properties"]);
+    expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(2);
+  });
 });

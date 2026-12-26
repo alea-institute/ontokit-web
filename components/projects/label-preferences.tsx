@@ -163,14 +163,14 @@ export function LabelPreferences({
         <span id={addLabelId} className="block text-sm font-medium text-slate-700 dark:text-slate-300">
           Add preference
         </span>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <select
             value={newProperty}
             onChange={(e) => setNewProperty(e.target.value)}
             disabled={disabled}
             aria-label="Label property"
             className={cn(
-              "flex-1 rounded-md border px-3 py-2 text-sm",
+              "min-w-0 flex-1 rounded-md border px-3 py-2 text-sm",
               "border-slate-300 focus:border-primary-500 focus:ring-primary-500",
               "dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
             )}
@@ -187,7 +187,7 @@ export function LabelPreferences({
             disabled={disabled}
             aria-label="Label language"
             className={cn(
-              "w-40 rounded-md border px-3 py-2 text-sm",
+              "min-w-0 flex-1 rounded-md border px-3 py-2 text-sm sm:w-40 sm:flex-none",
               "border-slate-300 focus:border-primary-500 focus:ring-primary-500",
               "dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
             )}
@@ -204,6 +204,7 @@ export function LabelPreferences({
             size="sm"
             onClick={handleAdd}
             disabled={disabled}
+            className="w-full sm:w-auto"
           >
             <Plus className="mr-1 h-4 w-4" />
             Add

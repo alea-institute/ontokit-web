@@ -54,6 +54,24 @@ beforeEach(() => {
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (scrollDescriptor) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollDescriptor); else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
 
 describe("translation settings through query and HTTP clients", () => {
+  it("keeps the form, focus, and reviewer drafts when the session token refreshes", async () => {
+    members = [{ id: "m1", user_id: "u1", user: { name: "Ada" } }];
+    reviewers = [{ member_id: "m1", user_id: "u1", languages: ["fr"] }];
+    const { client, wrapper } = llmHookHarness(); clients.push(client);
+    const section = (token: string) => <TranslationSettingsSection projectId="p" accessToken={token} canManage />;
+    const view = render(section("test-token"), { wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove fr from Ada" }));
+    const model = screen.getByLabelText("Primary model") as HTMLInputElement;
+    fireEvent.change(model, { target: { value: "next-model" } });
+    model.focus();
+    view.rerender(section("refreshed-token"));
+    expect(document.activeElement).toBe(model);
+    await waitFor(() => expect(requests.some(({ path, authorization }) => path.endsWith("/reviewers") && authorization === "Bearer refreshed-token")).toBe(true));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(model.isConnected).toBe(true); expect(model.value).toBe("next-model");
+    expect(screen.queryByRole("button", { name: "Remove fr from Ada" })).toBeNull();
+  });
+
   it("saves all verification controls, refreshes the query baseline and clears dirty state", async () => {
     mount(); await screen.findByLabelText("Primary model");
     fireEvent.click(screen.getByLabelText("confidence"));

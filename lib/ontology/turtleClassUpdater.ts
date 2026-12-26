@@ -7,7 +7,7 @@
 
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import {
-  parseDeclarations,
+  parseSteadyDeclarations,
   reverseMap,
   toTurtle,
   literal,
@@ -181,7 +181,7 @@ export function updateClassInTurtle(
   classIri: string,
   data: TurtleClassUpdateData,
 ): string {
-  const declarations = parseDeclarations(source);
+  const declarations = parseSteadyDeclarations(source);
   const statements = statementsAbout(source, classIri);
   if (statements.length === 0) {
     throw new Error(
