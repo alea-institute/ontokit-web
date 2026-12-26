@@ -302,6 +302,7 @@ function ClassDetailContent({
 
   const editInitializedRef = useRef(false);
   const loadedFormRef = useRef<object | null>(null);
+  const savedFormRef = useRef<object | null>(null);
 
   // Toast for error feedback
   const toast = useToast();
@@ -367,6 +368,7 @@ function ClassDetailContent({
     classIri,
     classDetail,
     loadedFormRef,
+    savedFormRef,
     detailLoadedAt: detailResult?.loadedAt,
     toForm,
     canEdit: !!canEdit && !!onUpdateClass,
@@ -431,6 +433,7 @@ function ClassDetailContent({
     detail: classDetail,
     isEditing,
     loadedRef: loadedFormRef,
+    savedRef: savedFormRef,
     form: {
       labels: editLabels, comments: editComments, parentIris: editParentIris,
       parentLabels: editParentLabels, annotations: editAnnotations,

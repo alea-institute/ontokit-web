@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { mergeForm } from "@/lib/editor/mergeForm";
+import { commonBase, mergeForm } from "@/lib/editor/mergeForm";
 
 interface UseFormRefreshOptions<D, F extends object> {
   /** The entity as last loaded. */
@@ -10,6 +10,8 @@ interface UseFormRefreshOptions<D, F extends object> {
    * restores a draft sets this to the draft's own base.
    */
   loadedRef: RefObject<object | null>;
+  /** The form as last saved, until its entity loads again. */
+  savedRef: RefObject<object | null>;
   /** The form's fields as they stand now. */
   form: F;
   toForm: (detail: D) => F;
@@ -23,7 +25,7 @@ interface UseFormRefreshOptions<D, F extends object> {
  * writes the whole form, so a field left stale would undo that change.
  * Entries the author has changed keep the author's value.
  */
-export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedRef, ...rest }: UseFormRefreshOptions<D, F>) {
+export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedRef, savedRef, ...rest }: UseFormRefreshOptions<D, F>) {
   const latest = useRef(rest);
 
   // Runs before the effect below, which needs this render's fields.
@@ -31,6 +33,7 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedR
   useEffect(() => {
     if (!isEditing) {
       loadedRef.current = null;
+      savedRef.current = null;
       return;
     }
     if (!detail) return;
@@ -40,7 +43,11 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, loadedR
     loadedRef.current = next;
     if (!previous) return;
 
-    const changes = mergeForm(previous, form, next);
-    if (Object.keys(changes).length > 0) apply(changes);
-  }, [detail, isEditing, loadedRef]);
+    const base = commonBase(previous, savedRef.current, next) as F;
+    const changes = mergeForm(base, form, next);
+    const hasSave = base === savedRef.current;
+    if (hasSave) savedRef.current = null;
+    // After a save, a waiting draft must move to the new base even if nothing in it changes.
+    if (hasSave || Object.keys(changes).length > 0) apply(changes);
+  }, [detail, isEditing, loadedRef, savedRef]);
 }

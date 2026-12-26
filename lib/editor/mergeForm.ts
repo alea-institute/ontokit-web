@@ -115,6 +115,16 @@ function mergeList(base: unknown[], mine: unknown[], theirs: unknown[]): unknown
   return merged;
 }
 
+/**
+ * What `mine` and `theirs` both build on. Once the author has saved, that is the
+ * `saved` form: compared with the older `loaded` one, the author's own save looks like
+ * someone else's change, and a text extended since then would be kept twice. An answer
+ * that does not hold the save yet still builds on `loaded`.
+ */
+export function commonBase(loaded: object, saved: object | null | undefined, theirs: object): object {
+  return saved && Object.keys(mergeForm(loaded, loaded, theirs)).length > 0 ? saved : loaded;
+}
+
 /** The fields of `mine` that must change to take in `theirs`, with their merged values. */
 export function mergeForm<F extends object>(base: F, mine: F, theirs: F): Partial<F> {
   const changes: Partial<F> = {};

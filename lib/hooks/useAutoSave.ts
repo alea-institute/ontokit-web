@@ -7,7 +7,7 @@ import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { annotationsToSave } from "@/lib/ontology/annotationUpdates";
 import { RELATIONSHIP_PROPERTY_IRIS } from "@/lib/ontology/annotationProperties";
 import type { SaveOrigin, UpdateClassHandler } from "@/lib/editor/autoSave";
-import { mergeForm } from "@/lib/editor/mergeForm";
+import { commonBase, mergeForm } from "@/lib/editor/mergeForm";
 import { useOpenForm } from "@/lib/editor/openForms";
 
 export type SaveStatus = "idle" | "draft" | "saving" | "saved" | "error";
@@ -20,6 +20,8 @@ interface UseAutoSaveOptions {
   classDetail: OWLClassDetail | null;
   /** The form as last loaded, kept with each draft so that a later restore can tell what the author changed. */
   loadedFormRef?: React.RefObject<object | null>;
+  /** The form as last saved, for the edits that go on from it. */
+  savedFormRef?: React.RefObject<object | null>;
   /** When `classDetail` was requested, on the `performance.now()` clock. */
   detailLoadedAt?: number;
   /** The form that a class fills in. */
@@ -93,6 +95,7 @@ export function useAutoSave({
   classIri,
   classDetail,
   loadedFormRef,
+  savedFormRef,
   detailLoadedAt,
   toForm,
   canEdit,
@@ -160,6 +163,8 @@ export function useAutoSave({
   // Discard draft for current classIri (used by Cancel)
   const discardDraft = useCallback(() => {
     editGenerationRef.current++;
+    // The form goes back to what was loaded, so its last save is a change to take in.
+    if (savedFormRef) savedFormRef.current = null;
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     if (!classIri || !branch) return;
     const key = draftKey(projectId, branch, classIri);
@@ -169,7 +174,7 @@ export function useAutoSave({
     setValidationError(null);
     setRestoredDraft(null);
     editStateRef.current = null;
-  }, [classIri, branch, projectId, clearDraft, editStateRef]);
+  }, [classIri, branch, projectId, savedFormRef, clearDraft, editStateRef]);
 
   // Save edit state to draft store (Tier 1: instant, local)
   const triggerSave = useCallback(() => {
@@ -248,11 +253,15 @@ export function useAutoSave({
         await onSuggestSave(classIri, payload, label);
       } else if (onUpdateClass) {
         const { base } = draft;
+        const saved = savedFormRef?.current;
         const loadedAt = classDetailRef.current ? detailLoadedAtRef.current : undefined;
         if (base && toForm && loadedAt !== undefined) {
           await onUpdateClass(classIri, payload, {
             loadedAt,
-            rebase: (current) => toPayload({ ...draft, ...mergeForm(base as EditState, draft, toForm(current)) }, current),
+            rebase: (current) => {
+              const theirs = toForm(current);
+              return toPayload({ ...draft, ...mergeForm(commonBase(base, saved, theirs) as EditState, draft, theirs) }, current);
+            },
           });
         } else {
           await onUpdateClass(classIri, payload);
@@ -262,6 +271,7 @@ export function useAutoSave({
       // cannot distinguish edits made in the same clock tick.
       const ownsDraft = getDraft(key) === draft;
       if (ownsDraft) clearDraft(key);
+      if (savedFormRef && mountedRef.current && scopeRef.current === scope) savedFormRef.current = draft;
       if (!isCurrent() || !ownsDraft) return true;
       setSaveStatus("saved");
 
@@ -289,7 +299,7 @@ export function useAutoSave({
     } finally {
       if (flushingRef.current === scope) flushingRef.current = null;
     }
-  }, [classIri, branch, projectId, canEdit, saveMode, toForm, onUpdateClass, onSuggestSave, getDraft, clearDraft]);
+  }, [classIri, branch, projectId, canEdit, saveMode, savedFormRef, toForm, onUpdateClass, onSuggestSave, getDraft, clearDraft]);
 
   useOpenForm(flushToGit, classIri && branch ? draftKey(projectId, branch, classIri) : null);
 
