@@ -10,16 +10,18 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePar
 const session: Session = { user: { id: 'owner', name: 'Owner' }, accessToken: 'fixture-token', expires: '2099-01-01T00:00:00Z' };
 const repo = { owner: 'example', name: 'ontology', full_name: 'example/ontology', default_branch: 'develop', private: true, description: 'Test vocabulary', html_url: 'https://github.com/example/ontology' };
 const integration = { id: 'github', repo_owner: repo.owner, repo_name: repo.name, repo_url: repo.html_url, default_branch: repo.default_branch, ontology_file_path: 'source.ttl', turtle_file_path: 'output.ttl', sync_enabled: true, sync_status: 'idle', webhooks_enabled: false, github_hook_id: null, connected_by_user_id: 'owner', last_sync_at: '2026-09-01T12:00:00Z' };
-function mount(options: { token?: boolean; connected?: boolean; syncStatus?: string; legacy?: boolean; ontologyFilePath?: string | null } = {}) {
+function mount(options: { token?: boolean; connected?: boolean; syncStatus?: string; legacy?: boolean; ontologyFilePath?: string | null; next?: Session } = {}) {
   let failure: 'repos' | 'scan' | 'connect' | 'remove' | null = null;
   let repos = [repo];
+  let slowSearch: (query: string | null) => Promise<Response> | undefined = () => undefined;
   class Socket extends EventTarget { static OPEN = 1; static CONNECTING = 0; readyState = 1; close = vi.fn(); }
   vi.stubGlobal('WebSocket', Socket);
   const confirm = vi.fn().mockReturnValue(true); vi.stubGlobal('confirm', confirm);
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = new URL(String(input)).pathname;
-    if (path.includes('github')) expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
-    if (path.endsWith('/github-repos')) return failure === 'repos' ? new Response('Repositories refused', { status: 403 }) : jsonResponse({ items: repos, total: repos.length });
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path === '/api/auth/session') return jsonResponse(options.next);
+    if (path.includes('github')) expect(new Headers(init?.headers).get('Authorization')).toMatch(options.next ? /^Bearer (fixture|next)-token$/ : /^Bearer fixture-token$/);
+    if (path.endsWith('/github-repos')) return failure === 'repos' ? new Response('Repositories refused', { status: 403 }) : (await slowSearch(new URL(String(input)).searchParams.get('q'))) ?? jsonResponse({ items: repos, total: repos.length });
     if (path.endsWith('/github/scan-files')) return failure === 'scan' ? new Response('Scan refused', { status: 403 }) : jsonResponse({ items: [{ path: 'source.ttl', size: 12, format: 'turtle' }], total: 1 });
     if (path.endsWith('/github-integration')) {
       if (init?.method === 'POST') return failure === 'connect' ? new Response('Connect refused', { status: 403 }) : jsonResponse(integration);
@@ -37,8 +39,8 @@ function mount(options: { token?: boolean; connected?: boolean; syncStatus?: str
   });
   vi.stubGlobal('fetch', fetcher);
   const { wrapper: QueryWrapper, client } = llmHookHarness();
-  const view = render(<SessionProvider session={session} refetchOnWindowFocus={false}><QueryWrapper><ToastProvider><ProjectSettingsPage /></ToastProvider></QueryWrapper></SessionProvider>);
-  return { ...view, client, fetcher, confirm, fail: (value: typeof failure) => { failure = value; }, repos: (value: typeof repos) => { repos = value; } };
+  const view = render(<SessionProvider session={session} refetchOnWindowFocus={!!options.next}><QueryWrapper><ToastProvider><ProjectSettingsPage /></ToastProvider></QueryWrapper></SessionProvider>);
+  return { ...view, client, fetcher, confirm, fail: (value: typeof failure) => { failure = value; }, repos: (value: typeof repos) => { repos = value; }, slowSearch: (value: typeof slowSearch) => { slowSearch = value; } };
 }
 async function section() { const heading = await screen.findByRole('heading', { name: 'GitHub Integration' }); return within(heading.closest('section')!); }
 async function setup(harness: ReturnType<typeof mount>) {
@@ -107,6 +109,56 @@ describe('repository connections through settings, the actual output picker and 
     fireEvent.click(ui.getByRole('button', { name: 'Connect to GitHub' })); await ui.findByRole('button', { name: /example\/ontology/ });
     expect((ui.getByPlaceholderText('Search by name...') as HTMLInputElement).value).toBe('');
     expect(ui.getByRole('button', { name: 'Connect Repository' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('keeps the newest search on screen when an older one answers last', async () => {
+    const h = mount(); const ui = await setup(h); await ui.findByText(repo.full_name);
+    let answerOld: (response: Response) => void = () => {};
+    h.slowSearch(query => query === 'ont' ? new Promise(resolve => { answerOld = resolve; }) : undefined);
+    const search = ui.getByPlaceholderText('Search by name...');
+    fireEvent.change(search, { target: { value: 'ont' } });
+    await waitFor(() => expect(String(h.fetcher.mock.calls.at(-1)![0])).toContain('q=ont'));
+    h.repos([{ ...repo, full_name: 'example/court' }]); fireEvent.change(search, { target: { value: 'court' } });
+    await waitFor(() => expect(String(h.fetcher.mock.calls.at(-1)![0])).toContain('q=court'));
+    await act(async () => answerOld(jsonResponse({ items: [repo], total: 1 })));
+    expect(await ui.findByText('example/court')).toBeDefined(); expect(ui.queryByText(repo.full_name)).toBeNull();
+  });
+
+  it('starts over when another account signs in, and drops a search on its way', async () => {
+    const h = mount({ next: { ...session, user: { id: 'second', name: 'Second' }, accessToken: 'next-token' } }); const ui = await setup(h);
+    fireEvent.click(await ui.findByText(repo.full_name));
+    fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'ont' } });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(h.fetcher.mock.calls.some(([, init]) => new Headers(init?.headers).get('Authorization') === 'Bearer next-token')).toBe(true));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    expect(screen.queryByText(repo.full_name)).toBeNull();
+    expect(h.fetcher.mock.calls.some(([url]) => String(url).includes('q=ont'))).toBe(false);
+    expect((await section()).getByRole('button', { name: 'Connect to GitHub' })).toBeDefined();
+  });
+
+  it('keeps the search and the choice when the session token refreshes', async () => {
+    const h = mount({ next: { ...session, accessToken: 'next-token' } }); const ui = await setup(h);
+    const search = ui.getByPlaceholderText('Search by name...') as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'ont' } });
+    await waitFor(() => expect(String(h.fetcher.mock.calls.at(-1)![0])).toContain('q=ont'));
+    fireEvent.click(await ui.findByText(repo.full_name));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(h.fetcher.mock.calls.some(([, init]) => new Headers(init?.headers).get('Authorization') === 'Bearer next-token')).toBe(true));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(search.isConnected).toBe(true); expect(search.value).toBe('ont');
+    expect(ui.getByRole('button', { name: 'Connect Repository' })).toBeDefined();
+  });
+
+  it('opens with the full list after a search is cancelled on its way', async () => {
+    const h = mount(); let ui = await setup(h); await ui.findByText(repo.full_name);
+    let answer: (response: Response) => void = () => {};
+    h.slowSearch(query => query === 'ont' ? new Promise(resolve => { answer = resolve; }) : undefined);
+    fireEvent.change(ui.getByPlaceholderText('Search by name...'), { target: { value: 'ont' } });
+    await waitFor(() => expect(String(h.fetcher.mock.calls.at(-1)![0])).toContain('q=ont'));
+    fireEvent.click(ui.getByRole('button', { name: 'Cancel' }));
+    await act(async () => answer(jsonResponse({ items: [{ ...repo, full_name: 'example/ont' }], total: 1 })));
+    ui = await setup(h);
+    expect(await ui.findByText(repo.full_name)).toBeDefined(); expect(ui.queryByText('example/ont')).toBeNull();
   });
 
   it('prevents connecting when the repository scan fails', async () => {
