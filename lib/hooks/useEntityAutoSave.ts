@@ -103,6 +103,7 @@ export function useEntityAutoSave({
     const draft = getDraft(key);
     if (draft) {
       setRestoredDraft(draft);
+      setSaveStatus("draft");
     }
   }, [entityIri, branch, projectId, getDraft, ownerId]);
 
