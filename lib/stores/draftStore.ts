@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+import { persist, createJSONStorage, type PersistStorage } from "zustand/middleware";
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import type { RelationshipGroup } from "@/components/editor/standard/RelationshipSection";
 import type { PropertyType, PropertyAssertion } from "@/lib/ontology/entityDetailExtractors";
@@ -96,6 +96,50 @@ function openDrafts(ownerId: string | null, all: Record<string, Drafts>) {
   return { ownerId, drafts, otherDrafts };
 }
 
+type StoredDrafts = Pick<DraftState, "drafts" | "otherDrafts">;
+
+/**
+ * Each tab holds its own copy of the drafts, and several tabs share one stored
+ * copy. A tab writes only the drafts it changed, so that it does not erase one
+ * that another tab stored after this tab last read them.
+ */
+function sharedStorage(): PersistStorage<StoredDrafts> | undefined {
+  const stored = createJSONStorage<StoredDrafts>(() => localStorage);
+  if (!stored) return undefined;
+  let known: Record<string, Drafts> = {};
+  const byAccount = (state: Partial<StoredDrafts> | undefined) =>
+    allDrafts({ ownerId: null, drafts: state?.drafts ?? {}, otherDrafts: state?.otherDrafts ?? {} });
+
+  return {
+    getItem: (name) => {
+      const value = stored.getItem(name) as ReturnType<PersistStorage<StoredDrafts>["getItem"]> & { state?: StoredDrafts } | null;
+      known = byAccount(value?.state);
+      return value;
+    },
+    setItem: (name, value) => {
+      const mine = byAccount(value.state);
+      const theirs = byAccount((stored.getItem(name) as { state?: StoredDrafts } | null)?.state);
+      for (const account of new Set([...Object.keys(known), ...Object.keys(mine)])) {
+        const [before = {}, now = {}] = [known[account], mine[account]];
+        const kept = { ...theirs[account] };
+        for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
+          if (before[key] === now[key]) continue;
+          if (now[key]) kept[key] = now[key];
+          else delete kept[key];
+        }
+        theirs[account] = kept;
+      }
+      known = mine;
+      const { drafts, otherDrafts } = openDrafts(null, theirs);
+      return stored.setItem(name, { ...value, state: { drafts, otherDrafts } });
+    },
+    removeItem: (name) => {
+      known = {};
+      return stored.removeItem(name);
+    },
+  };
+}
+
 export const useDraftStore = create<DraftState>()(
   persist(
     (set, get) => ({
@@ -140,7 +184,7 @@ export const useDraftStore = create<DraftState>()(
     }),
     {
       name: "ontokit-drafts",
-      storage: createJSONStorage(() => localStorage),
+      storage: sharedStorage(),
       // The owner is not kept: a reload shows an account's drafts only once its session is known.
       partialize: (state) => {
         const { drafts, otherDrafts } = openDrafts(null, allDrafts(state));
