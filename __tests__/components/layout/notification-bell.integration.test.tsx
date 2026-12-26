@@ -287,6 +287,17 @@ describe("NotificationBell through notification API", () => {
     expect(screen.queryByText("1")).toBeNull();
   });
 
+  it("drops the notice about a failed mark-all once the panel closes", async () => {
+    fetchMock.mockResolvedValueOnce(listing(item({ is_read: false }))).mockResolvedValueOnce(response({ detail: "Unavailable" }, 403));
+    render(<NotificationBell />);
+    await open();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Mark all as read" })); });
+    expect(screen.getByRole("alert")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    await open();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   describe("older notifications", () => {
     let stored: Notification[];
     let ignoresSkip: boolean;
