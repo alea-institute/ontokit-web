@@ -228,8 +228,8 @@ describe("ClassDetailPanel secondary reads", () => {
       }
     });
     await act(async () => refreshed.resolveSecondary());
-    await expandPanels();
-    expectResults("Refreshed");
+    // The panels stay open through the refresh.
+    await waitFor(() => expectResults("Refreshed"));
   });
 
   it("starts public reads during detail loading for an anonymous selection", async () => {
