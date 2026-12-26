@@ -317,8 +317,9 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
       {/* Label; a moved class says where it came from, or went, on a second line */}
       <span className="flex min-w-0 flex-1 flex-col">
         <span
+          dir="auto"
           className={cn(
-            "truncate text-sm",
+            "truncate text-left text-sm",
             node.deprecated && "line-through",
             review?.ghost && "italic text-slate-500 line-through decoration-slate-500 dark:text-slate-400",
             review && !review.ghost && settled && "text-slate-500 dark:text-slate-400",

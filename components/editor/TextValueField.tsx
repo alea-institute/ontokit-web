@@ -28,7 +28,8 @@ export function TextValueField({ value, onValueChange, oneLine = false, rows, cl
   const [hasLines, setHasLines] = useState(false);
   if (!hasLines && /[\r\n]/.test(value)) setHasLines(true);
 
-  const shared = { ...props, value, className: `min-w-0 flex-1 ${className}` };
+  // Each text reads in its own direction, so Arabic or Hebrew keeps its punctuation in place.
+  const shared = { ...props, value, dir: "auto", className: `min-w-0 flex-1 ${className}` };
   if (oneLine && !hasLines) {
     return <input type="text" {...shared} onChange={(event) => onValueChange(event.target.value)} />;
   }

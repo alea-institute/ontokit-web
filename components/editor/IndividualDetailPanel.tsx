@@ -511,7 +511,7 @@ function IndividualDetailContent({
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white truncate">
-                {displayLabel}
+                <bdi>{displayLabel}</bdi>
                 {detail.deprecated && (
                   <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-400">
                     <AlertTriangle className="mr-1 h-3 w-3" />Deprecated
@@ -568,7 +568,7 @@ function IndividualDetailContent({
               <div className="space-y-1">
                 {(reviewDetail?.literals(LABEL_IRI, detail.labels) ?? detail.labels).map((l, i) => (
                   <div key={i} className="flex items-center gap-2">
-                    <span className="text-sm text-slate-700 dark:text-slate-300">{l.value}</span>
+                    <bdi className="text-sm text-slate-700 dark:text-slate-300">{l.value}</bdi>
                   </div>
                 ))}
               </div>
@@ -593,7 +593,7 @@ function IndividualDetailContent({
               <div className="space-y-1">{(reviewDetail?.literals(DEFINITION_IRI, detail.definitions) ?? detail.definitions).map((d, i) => (
                 <div key={i} className="flex items-center gap-2">
                   {d.lang && <LanguageFlag lang={d.lang} />}
-                  <span className="text-sm text-slate-700 dark:text-slate-300">{d.value}</span>
+                  <bdi className="text-sm text-slate-700 dark:text-slate-300">{d.value}</bdi>
                 </div>
               ))}</div>
               {reviewDetail?.rows(DEFINITION_IRI)}
@@ -617,7 +617,7 @@ function IndividualDetailContent({
               <div className="space-y-1">{(reviewDetail?.literals(COMMENT_IRI, detail.comments) ?? detail.comments).map((c, i) => (
                 <div key={i} className="flex items-center gap-2">
                   {c.lang && <LanguageFlag lang={c.lang} />}
-                  <span className="text-sm text-slate-700 dark:text-slate-300">{c.value}</span>
+                  <bdi className="text-sm text-slate-700 dark:text-slate-300">{c.value}</bdi>
                 </div>
               ))}</div>
               {reviewDetail?.rows(COMMENT_IRI)}
@@ -771,7 +771,7 @@ function IndividualDetailContent({
                   </div>
                   <div className="min-w-0 flex-1 flex items-center gap-2">
                     {a.lang && <LanguageFlag lang={a.lang} />}
-                    <span className="text-sm text-slate-700 dark:text-slate-300">{a.value}</span>
+                    <bdi className="text-sm text-slate-700 dark:text-slate-300">{a.value}</bdi>
                     {a.datatype && (
                       <span className="shrink-0 rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400" title={a.datatype}>{getLocalName(a.datatype)}</span>
                     )}
@@ -839,7 +839,7 @@ function IndividualDetailContent({
                         </div>
                         <div className="min-w-0 flex-1 flex items-center gap-2">
                           {v.lang && <LanguageFlag lang={v.lang} />}
-                          <span className="text-sm text-slate-700 dark:text-slate-300">{v.value}</span>
+                          <bdi className="text-sm text-slate-700 dark:text-slate-300">{v.value}</bdi>
                           {v.datatype && <DatatypeTag datatype={v.datatype} />}
                         </div>
                       </div>

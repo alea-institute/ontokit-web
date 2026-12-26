@@ -179,6 +179,13 @@ describe("EntityTreeNodeRow", () => {
     expect(screen.getByLabelText("Add subclass")).toBeDefined();
   });
 
+  it("shows each label in its own direction, from the same edge", () => {
+    render(<EntityTreeNodeRow {...baseProps} node={makeNode({ label: "בית משפט (עליון)." })} />);
+    const label = screen.getByText("בית משפט (עליון).");
+    expect(label.dir).toBe("auto");
+    expect(label.className).toContain("text-left");
+  });
+
   it("applies line-through for deprecated nodes", () => {
     render(
       <EntityTreeNodeRow

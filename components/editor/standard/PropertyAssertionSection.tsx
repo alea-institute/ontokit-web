@@ -68,7 +68,7 @@ export function PropertyAssertionSection({
               ) : (
                 <>
                   {a.lang && <LanguageFlag lang={a.lang} />}
-                  <span className="text-sm text-slate-700 dark:text-slate-300">{a.value}</span>
+                  <bdi className="text-sm text-slate-700 dark:text-slate-300">{a.value}</bdi>
                   {a.datatype && (
                     <span className="shrink-0 rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400" title={a.datatype}>
                       {getLocalName(a.datatype)}
