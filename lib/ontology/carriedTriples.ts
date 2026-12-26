@@ -7,7 +7,7 @@
  */
 
 import { parseObjectTerm, resolveTerm, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
-import { literalKey, parseStatement, XSD_BOOLEAN, XSD_STRING, type Entry } from "@/lib/ontology/turtleStatement";
+import { objectKey, parseStatement, XSD_BOOLEAN, XSD_STRING, type Entry } from "@/lib/ontology/turtleStatement";
 import {
   escapeRegex,
   iriTurtleForms,
@@ -73,15 +73,14 @@ export function carriedEntries(
     objects.filter(({ object }) => !isHeld(predicateIri, object)).map(({ token }) => `${predicate.text} ${token.text}`));
 }
 
-function literalTriples(entries: Entry[]): Set<string> {
-  return new Set(entries.flatMap(({ predicateIri, objects }) =>
-    objects.filter(({ object }) => literalKey(object) !== null).map(({ key }) => `${predicateIri} ${key}`)));
+function tripleKeys(entries: Entry[]): string[] {
+  return entries.flatMap(({ predicateIri, objects }) => objects.map(({ key }) => `${predicateIri} ${key}`));
 }
 
 /**
- * Drop the `owl:Axiom` provenance of literals a save deleted.
+ * Drop the `owl:Axiom` annotations of values a save deleted.
  *
- * An axiom goes only when it annotates a literal that `subjectIri` had among
+ * An axiom goes only when it annotates a value that `subjectIri` had among
  * its `existing` entries and lacks in `newBlock`. Terms compare by meaning, so an axiom
  * may quote a literal differently from the block. An axiom that shares a line
  * with other content stays rather than risk erasing that content.
@@ -92,13 +91,15 @@ export function pruneOrphanedAxioms(
   { existing, newBlock }: { existing: Entry[]; newBlock: string },
   declarations: ParsedDeclarations,
 ): string {
-  const kept = literalTriples(parseStatement(newBlock, declarations).entries);
-  const deleted = new Set([...literalTriples(existing)].filter((triple) => !kept.has(triple)));
+  const kept = new Set(tripleKeys(parseStatement(newBlock, declarations).entries));
+  const deleted = new Set(tripleKeys(existing).filter((triple) => !kept.has(triple)));
   if (deleted.size === 0) return source;
 
   const { prefixes, base } = declarations;
   // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- forms are quoted by escapeRegex before interpolation
   const mentionsAxiom = new RegExp(iriTurtleForms(OWL_AXIOM_IRI, prefixes, base).map(escapeRegex).join("|"), "u");
+  if (!mentionsAxiom.test(source)) return source;
+
   const lines = source.split("\n");
   const remove = new Set<number>();
 
@@ -132,9 +133,9 @@ function axiomParts(statement: string, { prefixes, base }: ParsedDeclarations) {
       if (predicateIri === OWL_ANNOTATED_SOURCE_IRI) parts.source = String(object.value);
       if (predicateIri === OWL_ANNOTATED_PROPERTY_IRI) parts.property = String(object.value);
       if (predicateIri === OWL_ANNOTATED_TARGET_IRI) {
-        const key = literalKey(object);
-        if (key === null) return null;
-        parts.targets.push(key);
+        // Two `[…]` with the same text are two nodes, so the text cannot tell which one this is.
+        if (/^[[(]/.test(item)) return null;
+        parts.targets.push(objectKey(object));
       }
     }
   }
