@@ -56,6 +56,34 @@ it("leaves no draft behind after two saves whose entity loads again first", asyn
   expect(useDraftStore.getState().drafts).toEqual({});
 });
 
+it.each([["", "Second"], [" and the author types on", "Third"]])("keeps the second text when the first save's reload arrives during the second save%s", async (_, text) => {
+  let during: Parameters<typeof open>[0] = () => {};
+  let show!: (next: Form) => void;
+  const { result } = open((set) => { show = set.detail; during(set); });
+  await type(result, "First");
+  await act(async () => { await result.current.flushToGit(); });
+
+  during = (set) => { set.mine(form(text)); set.detail(form("First")); };
+  await type(result, "Second");
+  await act(async () => { await result.current.flushToGit(); });
+  expect(result.current.mine).toEqual(form(text));
+  act(() => show(form("Second")));
+  expect(result.current.mine).toEqual(form(text));
+});
+
+it("moves a draft to the first save's text when the second save fails", async () => {
+  let during: Parameters<typeof open>[0] = () => {};
+  const { result } = open((set) => during(set));
+  await type(result, "First");
+  await act(async () => { await result.current.flushToGit(); });
+
+  during = (set) => { set.detail(form("First")); throw new Error("Refused"); };
+  await type(result, "Second");
+  await act(async () => { await result.current.flushToGit(); });
+  expect(result.current.mine).toEqual(form("Second"));
+  expect(Object.values(useDraftStore.getState().drafts)).toMatchObject([{ ...form("Second"), base: form("First") }]);
+});
+
 it("still takes in another author's change that arrives during a save", async () => {
   const { result } = open((set) => set.detail(form("Mine", "Theirs")));
   await type(result, "Mine");

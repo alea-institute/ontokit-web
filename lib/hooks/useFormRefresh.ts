@@ -29,6 +29,8 @@ interface UseFormRefreshOptions<D, F extends object> {
  */
 export function useFormRefresh<D, F extends object>({ detail, isEditing, isSaving = false, loadedRef, savedRef, ...rest }: UseFormRefreshOptions<D, F>) {
   const latest = useRef(rest);
+  // Whether a reload confirmed the previous save while the next one ran.
+  const confirmedRef = useRef(false);
 
   // Runs before the effect below, which needs this render's fields.
   useEffect(() => { latest.current = rest; });
@@ -36,11 +38,23 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, isSavin
     if (!isEditing) {
       loadedRef.current = null;
       savedRef.current = null;
+      confirmedRef.current = false;
       return;
     }
-    // Until the save ends, nothing tells it apart from someone else's change.
-    if (!detail || isSaving) return;
+    if (!detail) return;
     const { form, toForm, apply } = latest.current;
+    // Until the save ends, nothing tells it apart from someone else's change.
+    if (isSaving) {
+      // But a reload that only confirms the save before this one is no news. Held back, it would undo this one.
+      const saved = savedRef.current as F | null;
+      const next = toForm(detail);
+      if (saved && loadedRef.current && Object.keys(mergeForm(saved, saved, next)).length === 0) {
+        loadedRef.current = next;
+        savedRef.current = null;
+        confirmedRef.current = true;
+      }
+      return;
+    }
     const previous = loadedRef.current as F | null;
     const next = toForm(detail);
     loadedRef.current = next;
@@ -51,6 +65,7 @@ export function useFormRefresh<D, F extends object>({ detail, isEditing, isSavin
     const hasSave = base === savedRef.current;
     if (hasSave) savedRef.current = null;
     // After a save, a waiting draft must move to the new base even if nothing in it changes.
-    if (hasSave || Object.keys(changes).length > 0) apply(changes);
+    if (hasSave || confirmedRef.current || Object.keys(changes).length > 0) apply(changes);
+    confirmedRef.current = false;
   }, [detail, isEditing, isSaving, loadedRef, savedRef]);
 }
