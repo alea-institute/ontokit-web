@@ -7,6 +7,7 @@
 
 import {
   ABSOLUTE_IRI,
+  decodeIriEscapes,
   parseDeclarations,
   iterateStatements,
   type ParsedDeclarations,
@@ -36,9 +37,7 @@ const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 function resolveIri(token: string, prefixes: PrefixMap, base?: string): string {
   // Full IRI: <...>
   if (token.startsWith("<") && token.endsWith(">")) {
-    const inner = token.slice(1, -1)
-      .replace(/\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})/g, (_escape, short, long) =>
-        String.fromCodePoint(Number.parseInt(short ?? long, 16)));
+    const inner = decodeIriEscapes(token.slice(1, -1));
     return base && !ABSOLUTE_IRI.test(inner) ? base + inner : inner;
   }
 
