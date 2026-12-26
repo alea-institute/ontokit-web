@@ -1442,7 +1442,7 @@ function ProjectSettings() {
               {/* Action buttons */}
               {canManage && (
                 <div className="flex flex-col gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <Button
                       onClick={() => handleRunNormalization(true)}
                       variant="outline"
@@ -1540,7 +1540,7 @@ function ProjectSettings() {
               id="ontology-index"
               className="mb-8 rounded-lg border border-slate-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800"
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Database className="h-5 w-5 text-slate-500" />
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
@@ -1661,14 +1661,14 @@ function ProjectSettings() {
                       key={jr.id}
                       className="rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-600 dark:bg-slate-700/50"
                     >
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-x-2">
                             <span className="font-medium text-slate-900 dark:text-white">
                               {jr.user?.name || jr.user?.email || jr.user_id}
                             </span>
                             {jr.user?.email && jr.user?.name && (
-                              <span className="text-sm text-slate-500 dark:text-slate-400">
+                              <span className="max-w-full break-words text-sm text-slate-500 dark:text-slate-400">
                                 ({jr.user.email})
                               </span>
                             )}
@@ -2207,7 +2207,7 @@ function ProjectSettings() {
               </h2>
 
               {!showDeleteConfirm ? (
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="font-medium text-slate-900 dark:text-white">
                       Delete this project
@@ -3540,7 +3540,7 @@ function EmbeddingSettingsSection({
           </label>
 
           {/* Save button */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button onClick={handleSave} disabled={isSaving}>
               {isSaving ? "Saving..." : "Save Configuration"}
             </Button>
