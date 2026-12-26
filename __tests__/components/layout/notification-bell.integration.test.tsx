@@ -131,22 +131,40 @@ describe("NotificationBell through notification API", () => {
     expect(String(fetchMock.mock.calls[2][0])).toContain("/notifications/read-all");
   });
 
-  it("waits for mark-read before navigating and updates the unread badge", async () => {
+  it("opens a notification without waiting for mark-read, then updates the unread badge", async () => {
     let finish!: (result: Response) => void;
     fetchMock.mockResolvedValueOnce(listing(item({ is_read: false, target_url: "/pr-party?card=7" })))
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     render(<NotificationBell />);
     await open();
     fireEvent.click(screen.getByText("Review update"));
-    expect(boundary.push).not.toHaveBeenCalled();
+    expect(boundary.push).toHaveBeenCalledExactlyOnceWith("/pr-party?card=7");
     expect(screen.queryByText("Review update")).toBeNull();
+    expect(screen.getByText("1")).toBeDefined();
     expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
     expect(String(fetchMock.mock.calls[1][0])).toContain("/notice-1/read");
     await act(async () => finish(new Response(null, { status: 204 })));
-    await waitFor(() => expect(boundary.push).toHaveBeenCalledWith("/pr-party?card=7"));
     expect(screen.queryByText("1")).toBeNull();
+    expect(boundary.push).toHaveBeenCalledOnce();
     await open();
     expect(screen.queryByRole("button", { name: "Mark all as read" })).toBeNull();
+  });
+
+  it("tells the next page's bell once a notification opened from this one is read", async () => {
+    let finish!: (result: Response) => void;
+    fetchMock.mockResolvedValueOnce(listing(item({ is_read: false })))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(listing(item({ is_read: false })))
+      .mockResolvedValueOnce(listing(item()));
+    const first = render(<NotificationBell />);
+    await open();
+    fireEvent.click(screen.getByText("Review update"));
+    first.unmount();
+    render(<NotificationBell />);
+    expect(await screen.findByText("1")).toBeDefined();
+    await act(async () => finish(new Response(null, { status: 204 })));
+    await waitFor(() => expect(screen.queryByText("1")).toBeNull());
+    expect(boundary.push).toHaveBeenCalledOnce();
   });
 
   it("still navigates on a mark-read failure and retains the unread item for retry", async () => {

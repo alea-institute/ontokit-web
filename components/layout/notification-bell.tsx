@@ -143,11 +143,10 @@ export function NotificationBell() {
   const unreadId = useId();
   const router = useRouter();
 
-  const handleNotificationClick = async (id: string, url: string, isRead: boolean) => {
+  // Opening never waits for the server: a late answer would move someone who has gone elsewhere.
+  const handleNotificationClick = (id: string, url: string, isRead: boolean) => {
     setIsOpen(false);
-    if (!isRead) {
-      await markAsRead(id);
-    }
+    if (!isRead) void markAsRead(id);
     router.push(url);
   };
 

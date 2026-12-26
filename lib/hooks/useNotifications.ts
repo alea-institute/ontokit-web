@@ -52,6 +52,11 @@ export function useNotifications(): UseNotificationsReturn {
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const scopeRef = useRef(0);
   const requestRef = useRef(0);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // A renewed session for the same person keeps the list on screen while it reloads.
   const reader = session?.accessToken ? session.user?.id ?? session.accessToken : null;
@@ -145,6 +150,8 @@ export function useNotifications(): UseNotificationsReturn {
     const scope = scopeRef.current;
     try {
       await notificationsApi.markAsRead(id, session.accessToken);
+      // The page it opened has a bell of its own, which may have counted this one as unread.
+      if (!mountedRef.current) window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
       if (scope !== scopeRef.current) return;
       setNotificationState((prev) => {
         const notification = prev.notifications.find((item) => item.id === id);
