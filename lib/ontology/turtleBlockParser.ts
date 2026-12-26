@@ -8,6 +8,7 @@
 import {
   ABSOLUTE_IRI,
   decodeIriEscapes,
+  declarationsAt,
   parseDeclarations,
   iterateStatements,
   type ParsedDeclarations,
@@ -318,7 +319,8 @@ function subjectIndex(source: string): SubjectIndex {
   for (const statement of iterateStatements(source)) {
     const subject = SUBJECT.exec(statement.text)?.[0];
     if (!subject) continue;
-    const iri = resolveIri(subject, declarations.prefixes, declarations.base);
+    const { prefixes, base } = declarationsAt(declarations, statement.start);
+    const iri = resolveIri(subject, prefixes, base);
     const known = statements.get(iri);
     if (known) known.push(statement);
     else statements.set(iri, [statement]);
@@ -347,7 +349,7 @@ export function parseBlockTriples(
   const statements = statementsAbout(source, entityIri);
   const { declarations } = subjectIndex(source);
   return statements.length === 0 ? null
-    : statements.flatMap(({ text }) => parseBlockText(text, declarations) ?? []);
+    : statements.flatMap(({ start, text }) => parseBlockText(text, declarationsAt(declarations, start)) ?? []);
 }
 
 /** Parse the triples of one subject block, given the document's declarations. */
