@@ -427,6 +427,8 @@ export function TurtleEditor({
           automaticLayout: true,
           tabSize: 2,
           insertSpaces: true,
+          // Monaco would ask to strip U+2028 and U+2029 from every literal in the file.
+          unusualLineTerminators: "off",
           padding: { top: 8, bottom: 8 },
           // Performance optimizations
           folding: false,

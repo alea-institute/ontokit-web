@@ -173,6 +173,12 @@ describe("TurtleEditor", () => {
     expect(options.fontSize).toBe(16);
   });
 
+  it("leaves the line separators inside literals to the author", () => {
+    // Monaco's default asks to remove U+2028 and U+2029 from the whole file.
+    render(<TurtleEditor value={'ex:A rdfs:label "one\u2028two" .'} />);
+    expect((capturedProps.options as Record<string, unknown>).unusualLineTerminators).toBe("off");
+  });
+
   it("sets lineNumbers to 'off' when prop is false", () => {
     render(<TurtleEditor value="" lineNumbers={false} />);
     const options = capturedProps.options as Record<string, unknown>;
