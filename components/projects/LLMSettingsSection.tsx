@@ -724,7 +724,7 @@ export function LLMSettingsSection({
 
       {/* Error / success messages */}
       {error && (
-        <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
       )}
       {success && (
         <p className="text-sm text-green-600 dark:text-green-400">{success}</p>

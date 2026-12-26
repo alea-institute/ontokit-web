@@ -47,7 +47,7 @@ describe("updatePropertyInTurtle", () => {
 
     expect(result).toContain('rdfs:label "has new component"@en');
     expect(result).not.toContain('rdfs:label "has component"@en');
-    expect(result).toContain(snippet.slice(snippet.indexOf("prov:wasGeneratedBy")));
+    expect(result).toContain(snippet.slice(snippet.indexOf("prov:wasGeneratedBy"), snippet.lastIndexOf(" .")));
     expect(result).toContain('rdfs:label "model-1"');
     expect(result).toContain('rdfs:label "sub-properties"');
   });

@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { TreeNodeContextMenu, type OnClassSuggest } from "@/components/editor/TreeNodeContextMenu";
 import type { EntityTreeNode as EntityTreeNodeType } from "@/lib/ontology/types";
-import type { DragState } from "@/lib/hooks/useTreeDragDrop";
+import type { DragState, TreeRowDndData } from "@/lib/hooks/useTreeDragDrop";
 
 const CHANGE_MARKERS = {
   added: { label: "Added", Icon: Plus, color: "text-green-600 dark:text-green-400" },
@@ -27,6 +27,8 @@ const UNKNOWN_CHANGE_MARKER = {
 
 interface EntityTreeNodeProps {
   node: EntityTreeNodeType;
+  /** The IRIs of the rows this one sits beneath, one per line. */
+  parentPath?: string;
   depth: number;
   selectedIri?: string | null;
   /** The selected row, when one entity can show in several places; wins over `selectedIri`. */
@@ -78,6 +80,7 @@ export function treeItemId(iri: string) {
 
 export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
   node,
+  parentPath,
   depth,
   selectedIri,
   selectedRowId,
@@ -134,12 +137,18 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
 
   // Drag-and-drop hooks (only when dragState is provided)
   const isDndEnabled = !!dragState;
+  // A class with two parents has a row under each. An identifier of its own lets
+  // each row be dragged, and dropped on, as the one the author points at.
+  const path = parentPath === undefined ? node.iri : `${parentPath}\n${node.iri}`;
+  const dndData = { iri: node.iri, parentIri: parentPath?.split("\n").pop() ?? null } satisfies TreeRowDndData;
   const { attributes: dragAttributes, listeners: dragListeners, setNodeRef: setDragRef } = useDraggable({
-    id: node.iri,
+    id: path,
+    data: dndData,
     disabled: !isDndEnabled,
   });
   const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: node.iri,
+    id: path,
+    data: dndData,
     disabled: !isDndEnabled,
   });
 
@@ -195,9 +204,13 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
   if (node.isGroupHeader) {
     return (
       <div>
-        <button
+        {/* A row like any other: the tree holds the focus, so this is not a tab stop. */}
+        <div
           onClick={handleToggle}
-          className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700/50"
+          className={cn(
+            "flex w-full cursor-pointer select-none items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700/50",
+            isFocused && "tree-item-focused",
+          )}
           role="treeitem"
           id={treeItemId(node.iri)}
           aria-selected={false}
@@ -213,7 +226,7 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
           <span className="ml-auto font-normal text-slate-400">
             {node.children.length}
           </span>
-        </button>
+        </div>
         {node.isExpanded && node.children.length > 0 && (
           <div>
             {node.children.map((child, index) => (
@@ -450,6 +463,7 @@ export const EntityTreeNodeRow = memo(function EntityTreeNodeRow({
           <EntityTreeNodeRow
             key={child.rowId ?? child.iri}
             node={child}
+            parentPath={path}
             depth={depth + 1}
             selectedIri={selectedIri}
             selectedRowId={selectedRowId}

@@ -2,8 +2,8 @@ import { projectOntologyApi } from "@/lib/api/client";
 import { revisionsApi } from "@/lib/api/revisions";
 import type { EntityType } from "@/lib/ontology/iriGeneration";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
+import { statementsAbout } from "@/lib/ontology/turtleBlockParser";
 import { generateTurtleSnippet, isProvPrefixBoundToProvO } from "@/lib/ontology/turtleSnippetGenerator";
-import { findBlock, parseDeclarations } from "@/lib/ontology/turtleUtils";
 
 export type GeneratedEntityPersistenceMode =
   | "direct"
@@ -78,8 +78,7 @@ export function createGeneratedEntityPersistenceQueue(): GeneratedEntityPersiste
 }
 
 function entityAlreadyExists(source: string, iri: string): boolean {
-  const { prefixes, base } = parseDeclarations(source);
-  return findBlock(source.split("\n"), iri, prefixes, base) !== null;
+  return statementsAbout(source, iri).length > 0;
 }
 
 function requireBranch(branch: string | null | undefined, context: string): string {
@@ -167,6 +166,7 @@ export async function persistGeneratedEntity(
     ...entity,
     ontologyPrefix,
     ontologyNamespace,
+    source,
     provenance: entity.provenance
       ? { ...entity.provenance, declarePrefix: !isProvPrefixBoundToProvO(source) }
       : undefined,

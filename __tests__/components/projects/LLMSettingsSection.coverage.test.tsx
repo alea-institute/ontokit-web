@@ -132,6 +132,7 @@ describe("LLM settings through the real hook, API client, and BYO store", () => 
     change(/Monthly budget/, "15");
     save();
     await screen.findByText(String(message));
+    expect(screen.getByText(String(message)).closest('[role="alert"]')).not.toBeNull();
     expect(updates).toHaveLength(1);
     expect((screen.getByLabelText(/Monthly budget/) as HTMLInputElement).value).toBe(String(15));
     expect(screen.queryByText("AI settings saved.")).toBeNull();

@@ -64,6 +64,21 @@ describe("individual panel real editing chain", () => {
     expect(triples.filter(t => t.predicate === ns + "custom").map(t => t.object)).toEqual(action === "change predicate" ? [{ type: "iri", value: ns + "reference" }] : []);
   });
 
+  it("removes a blank node and an empty value, and keeps the list beside them", async () => {
+    let output = source.replace(':age "42" ;', ':age "42", "" ; :knows [ rdfs:label "Unnamed"@en ], ( :other :friend ) ;');
+    const save = async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); };
+    render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={output} canEdit onUpdateIndividual={save} labelHints={hints} /></ToastProvider></TooltipProvider>);
+    fireEvent.click(within(screen.getByTitle(/Unnamed/).parentElement!).getByTitle("Remove"));
+    const ages = () => screen.getAllByTitle(ns + "age").map(property => property.nextElementSibling as HTMLElement);
+    fireEvent.click(within(ages().find(row => !row.textContent)!).getByTitle("Remove"));
+    await waitFor(() => expect(useDraftStore.getState().getDraft(key)).toMatchObject({ dataPropertyAssertions: [{ value: "42" }] }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved");
+    const parsed = extractIndividualDetail(output, iri)!;
+    expect(parsed.dataPropertyAssertions.map(({ value }) => value)).toEqual(["42"]);
+    expect(parsed.objectPropertyAssertions.map(({ targetIri }) => targetIri)).toEqual([ns + "friend", "( :other :friend )"]);
+  });
+
   it("removes one definition while preserving a second language and other annotations", async () => {
     let output = source.replace('skos:definition "Original definition"@en', 'skos:definition "Original definition"@en, "Définition conservée"@fr');
     const save = async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); };
@@ -93,7 +108,7 @@ describe("individual panel real editing chain", () => {
     const save = async (entity: string, data: TurtleIndividualUpdateData) => { output = updateIndividualInTurtle(output, entity, data); };
     render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={output} canEdit onUpdateIndividual={save} labelHints={hints} /></ToastProvider></TooltipProvider>);
     const row = screen.getByDisplayValue("Secondary").parentElement!;
-    fireEvent.click(within(row).getByRole("button", { name: "" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Remove label (fr)" }));
     await waitFor(() => expect(useDraftStore.getState().getDraft(key)?.labels).toEqual([{ value: "Relation", lang: "en" }, { value: "", lang: "en" }]));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved");
@@ -212,6 +227,10 @@ describe("individual panel real editing chain", () => {
     vi.mocked(projectOntologyApi.searchEntities).mockRejectedValueOnce(new Error("Offline"));
     const input = screen.getByPlaceholderText("Search classes...");
     fireEvent.focus(input); fireEvent.change(input, { target: { value: "offline" } });
+    await screen.findByText("The search failed, so matches may exist.");
+    expect(screen.queryByText("No results")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search again" }));
+    expect(document.activeElement).toBe(input);
     await screen.findByText("No results");
     fireEvent.mouseDown(document.body);
     expect(screen.queryByText("No results")).toBeNull();
@@ -267,4 +286,15 @@ describe("individual panel real editing chain", () => {
     expect(onUpdateIndividual.mock.calls[1][1].dataPropertyAssertions).toEqual([expect.objectContaining({ propertyIri: ns + "age", value: "42" })]);
   });
 
+
+  it("names every field and remove button in the form", async () => {
+    render(<TooltipProvider><ToastProvider><IndividualDetailPanel projectId="coverage-individual" individualIri={iri} sourceContent={source} canEdit onUpdateIndividual={vi.fn()} labelHints={hints} /></ToastProvider></TooltipProvider>);
+    expect((await screen.findAllByRole("textbox", { name: /^Label \(/ })).length).toBeGreaterThan(0);
+    // Placeholders vanish as someone types and repeat between rows, so they do not count.
+    const named = (element: Element) => element.getAttribute("aria-label") || element.getAttribute("aria-labelledby") || (element as HTMLInputElement).labels?.length;
+    expect([...document.querySelectorAll("input, textarea")].filter(field => !named(field)).map(field => field.outerHTML)).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /^(Remove)?$/ })).toEqual([]);
+    expect(screen.getByRole("textbox", { name: "Object property" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Data property value" })).toBeDefined();
+  });
 });

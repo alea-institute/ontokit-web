@@ -14,11 +14,23 @@ import {
   type ThemePreference,
 } from "@/lib/stores/editorModeStore";
 
+// Each account gets its own page state. A renewed token for the same account keeps
+// it, and an answer meant for another account has nowhere to land.
 export default function UserSettingsPage() {
+  const { data: session } = useSession();
+  return <AccountSettings key={session?.user?.id ?? session?.user?.email} />;
+}
+
+function AccountSettings() {
   const { data: session, status } = useSession();
 
-  const [identity, setIdentity] = useState<CommitIdentity | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // Null until the first load answers. A later token reloads behind the page.
+  const [loaded, setLoaded] = useState<{ identity: CommitIdentity | null } | null>(null);
+  const identity = loaded?.identity ?? null;
+  // A save makes any load that overlaps it out of date.
+  const saveCount = useRef(0);
+  const loadedRef = useRef(loaded);
+  useEffect(() => { loadedRef.current = loaded; }, [loaded]);
   // Kept apart from save errors: a later load clears its own banner and leaves theirs.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -32,59 +44,53 @@ export default function UserSettingsPage() {
   const isAuthenticated = status === "authenticated";
 
   useEffect(() => {
+    const accessToken = session?.accessToken;
+    if (status !== "authenticated" || !accessToken) return;
     // A refreshed token starts a new load; an answer to the old one must not overwrite it.
     let current = true;
     const fetchIdentity = async () => {
-      if (!session?.accessToken) {
-        setIsLoading(false);
-        return;
-      }
-      setIsLoading(true);
+      const savesAtStart = saveCount.current;
       try {
-        const loaded = await userSettingsApi.getCommitIdentity(session.accessToken);
+        const answer = await userSettingsApi.getCommitIdentity(accessToken);
         if (!current) return;
-        setIdentity(loaded);
         setLoadError(null);
+        if (savesAtStart === saveCount.current) setLoaded({ identity: answer });
       } catch {
         if (!current) return;
+        // Settings already on the page stay; only a page without them reports the failure.
+        if (loadedRef.current?.identity) return;
         setLoadError("Couldn't load your credit settings. Try again in a moment.");
-        setIdentity(null);
-      } finally {
-        if (current) setIsLoading(false);
+        setLoaded({ identity: null });
       }
     };
-
-    if (status !== "loading" && isAuthenticated) {
-      fetchIdentity();
-    } else if (status !== "loading" && !isAuthenticated) {
-      setIsLoading(false);
-    }
+    void fetchIdentity();
     return () => { current = false; };
-  }, [session?.accessToken, status, isAuthenticated]);
+  }, [session?.accessToken, status]);
 
   const handleToggleVerifiedEmail = async (useVerified: boolean) => {
     if (!session?.accessToken) return;
     if (successTimer.current) clearTimeout(successTimer.current);
+    saveCount.current++;
     setIsSavingIdentity(true);
     setSaveError(null);
     setSuccessMessage(null);
     try {
-      setIdentity(
-        await userSettingsApi.updateCommitIdentity(
-          { use_verified_email: useVerified },
-          session.accessToken,
-        ),
+      const saved = await userSettingsApi.updateCommitIdentity(
+        { use_verified_email: useVerified },
+        session.accessToken,
       );
+      setLoaded({ identity: saved });
       setSuccessMessage("Credit settings updated");
       successTimer.current = setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Couldn't update credit settings");
     } finally {
+      saveCount.current++;
       setIsSavingIdentity(false);
     }
   };
 
-  if (isLoading || status === "loading") {
+  if (status === "loading" || (isAuthenticated && session?.accessToken && !loaded)) {
     return (
       <>
         <Header />

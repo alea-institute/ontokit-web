@@ -64,6 +64,20 @@ describe("source editor integration through real TurtleEditor and lint API", () 
     expect(navigate).toHaveBeenCalledExactlyOnceWith(issue.subject_iri);
   });
 
+  it("opens the entity on the clicked line when another has the same problem", async () => {
+    const other = { ...issue, id: "other", subject_iri: "https://example.org/Other" };
+    fetcher.mockResolvedValue(json({ items: [other, issue] }));
+    const navigate = vi.fn();
+    render(<OntologySourceEditor {...props} initialValue={`${content}\nex:Other a <http://www.w3.org/2002/07/owl#Class> .`} onNavigateToClass={navigate} />);
+    await screen.findAllByText(issue.message);
+    await waitFor(() => expect(IndexWorker.instances.at(-1)?.postMessage).toHaveBeenCalledWith(expect.objectContaining({ issues: [expect.objectContaining({ id: "other" }), expect.anything()] })));
+    const worker = IndexWorker.instances.at(-1)!;
+    const message = worker.postMessage.mock.calls.at(-1)![0] as IndexWorkerMessage;
+    act(() => worker.onmessage?.({ data: processMessage(message) } as MessageEvent<IndexWorkerResult>));
+    mountEditor().clickDiagnostic(); // line 2, which defines ex:Thing
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(issue.subject_iri);
+  });
+
   it("orders lint issues by real indexed source lines and navigates the selected issue", async () => {
     vi.stubGlobal("Worker", class {
       onmessage: ((event: MessageEvent<IndexWorkerResult>) => void) | null = null;
@@ -157,6 +171,28 @@ describe("source editor integration through real TurtleEditor and lint API", () 
     expect(recovered.terminate).toHaveBeenCalled();
   });
 
+  it("indexes a burst of typing once at its start and once after it stops", async () => {
+    render(<OntologySourceEditor {...props} />);
+    mountEditor();
+    await screen.findByText(issue.message);
+    await waitFor(() => expect(IndexWorker.instances.at(-1)?.postMessage).toHaveBeenCalledWith(expect.objectContaining({ issues: [expect.objectContaining({ id: issue.id })] })));
+    vi.useFakeTimers();
+    try {
+      const before = IndexWorker.instances.length;
+      const typed = ["#", "# ", "# a", "# ab", "# abc"].map(text => `${text}\n${content}`);
+      for (const value of typed) {
+        fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+        act(() => { vi.advanceTimersByTime(100); });
+      }
+      expect(IndexWorker.instances).toHaveLength(before + 1);
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(IndexWorker.instances).toHaveLength(before + 2);
+      expect(IndexWorker.instances.at(-1)!.postMessage).toHaveBeenCalledWith(expect.objectContaining({ content: typed.at(-1) }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fulfills an imperative scroll queued before the local worker index arrives", async () => {
     const ref = createRef<OntologySourceEditorRef>();
     render(<OntologySourceEditor {...props} ref={ref} />);
@@ -196,6 +232,24 @@ describe("source editor integration through real TurtleEditor and lint API", () 
     fireEvent.click(screen.getByRole("button", { name: "Revert" }));
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(`${content}\n# changed`);
     expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("saves only the edited line of a file with mixed line ends", async () => {
+    const mixed = content.replace("\n", "\r\n") + "\nex:B a ex:Thing .\nex:C a ex:Thing .\n";
+    const save = vi.fn().mockResolvedValue(undefined);
+    const ref = createRef<OntologySourceEditorRef>();
+    render(<OntologySourceEditor {...props} initialValue={mixed} onSave={save} ref={ref} />);
+    await screen.findByText(issue.message);
+    // Monaco holds one kind of line end, so it must be given one kind.
+    const held = bridge.props.value as string;
+    expect(held).toBe(mixed.replaceAll("\r\n", "\n"));
+    act(() => (bridge.props.onChange as (text: string) => void)(held.replace("ex:C a", "ex:C  a")));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(save).toHaveBeenCalledExactlyOnceWith(mixed.replace("ex:C a", "ex:C  a"));
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    act(() => (bridge.props.onChange as (text: string) => void)(held));
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+    expect(ref.current!.getValue()).toBe(mixed.replace("ex:C a", "ex:C  a"));
   });
 
   it("avoids requests and workers for an empty unbound editor while exposing a usable ref", () => {

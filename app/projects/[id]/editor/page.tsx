@@ -17,6 +17,7 @@ import { readReviewParams, writeReviewParams } from "@/lib/review/reviewUrl";
 import { AddEntityDialog, type NewEntityInfo } from "@/components/editor/AddEntityDialog";
 import { useToast } from "@/lib/context/ToastContext";
 import { ModeSwitcher } from "@/components/editor/ModeSwitcher";
+import { ClassCount } from "@/components/editor/ClassCount";
 import { ViewerEditorSwitcher } from "@/components/editor/ViewerEditorSwitcher";
 import { readSelectionFromSearchParams } from "@/lib/utils/selectionUrl";
 import { DeveloperEditorLayout } from "@/components/editor/developer/DeveloperEditorLayout";
@@ -32,8 +33,9 @@ import { ConnectionStatus } from "@/components/ui/ConnectionStatus";
 import { useEditorModeStore } from "@/lib/stores/editorModeStore";
 import { useSelectionStore } from "@/lib/stores/selectionStore";
 import { revisionsApi } from "@/lib/api/revisions";
-import { projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
+import { ApiError, projectOntologyApi, type ClassUpdatePayload } from "@/lib/api/client";
 import { getLocalName } from "@/lib/utils";
+import { isSinglePaneViewport } from "@/lib/editor/mobilePane";
 import type { AcceptedSuggestionProvenance } from "@/lib/ontology/suggestionProvenance";
 import { generateTurtleSnippet } from "@/lib/ontology/turtleSnippetGenerator";
 import {
@@ -44,15 +46,20 @@ import {
   type GeneratedEntityInput,
   type GeneratedEntityPersistenceMode,
 } from "@/lib/editor/generatedEntityPersistence";
+import { saveOpenForms } from "@/lib/editor/openForms";
 import { saveSuggestionUpdate } from "@/lib/editor/suggestionSessionPersistence";
+import { isSameOrDescendant } from "@/lib/ontology/superclasses";
 import { updateClassInTurtle } from "@/lib/ontology/turtleClassUpdater";
 import { removeClassFromTurtle } from "@/lib/ontology/turtleClassRemover";
 import { updatePropertyInTurtle, type TurtlePropertyUpdateData } from "@/lib/ontology/turtlePropertyUpdater";
 import { updateIndividualInTurtle, type TurtleIndividualUpdateData } from "@/lib/ontology/turtleIndividualUpdater";
-import { iterateCodeLines, matchBaseDeclaration, matchPrefixDeclaration } from "@/lib/ontology/turtleUtils";
+import { describesEntity, isUsableIri, parseDeclarations } from "@/lib/ontology/turtleUtils";
 import {
   detectPatternFromIriIndex,
+  numericAfter,
+  numericLocalName,
   type IriSuffixPattern,
+  type NumericFormat,
 } from "@/lib/ontology/iriGeneration";
 import { commonPrefixes } from "@/lib/editor/languages/turtle";
 
@@ -61,6 +68,7 @@ import { KeyboardShortcutDialog } from "@/components/editor/KeyboardShortcutDial
 import { SuggestionSubmitDialog } from "@/components/editor/SuggestionSubmitDialog";
 import { useSuggestionSession } from "@/lib/hooks/useSuggestionSession";
 import { useSuggestionBeacon } from "@/lib/hooks/useSuggestionBeacon";
+import { ResumeFailureBanner } from "@/components/editor/ResumeFailureBanner";
 import { DeleteImpactAnalysis } from "@/components/editor/DeleteImpactAnalysis";
 import { RemoteSyncIndicator } from "@/components/editor/RemoteSyncIndicator";
 import { ShareButton } from "@/components/editor/ShareButton";
@@ -84,6 +92,9 @@ import {
  * gate the bare-key suggestion shortcuts so they only fire — and only consume
  * the event — when the user is actually reviewing a suggestion (H-1).
  */
+const ENTITY_IRI_IN_USE = "An entity with this IRI already exists. Change the label or the IRI.";
+const INVALID_ENTITY_IRI = "This IRI is not valid. Enter a full address with no spaces, such as https://example.org/Name.";
+
 function suggestionCardHasFocus(): boolean {
   return !!document.activeElement?.closest('[role="listitem"]');
 }
@@ -318,6 +329,7 @@ export default function EditorPage() {
   // IRI pattern detection
   const [iriPattern, setIriPattern] = useState<IriSuffixPattern>("uuid");
   const [nextNumeric, setNextNumeric] = useState<number | undefined>(undefined);
+  const [numericFormat, setNumericFormat] = useState<NumericFormat | undefined>(undefined);
   const [ontologyNamespace, setOntologyNamespace] = useState("http://example.org/ont#");
   const [ontologyPrefix, setOntologyPrefix] = useState<string | undefined>(undefined);
   const iriPatternDetectedRef = useRef(false);
@@ -515,25 +527,14 @@ export default function EditorPage() {
     if (iriPatternDetectedRef.current || sourceIriIndex.size === 0 || !sourceContent) return;
     iriPatternDetectedRef.current = true;
 
-    const internalNamespaces = new Set<string>();
-    const prefixMap = new Map<string, string>();
+    const { prefixes, base } = parseDeclarations(sourceContent);
+    const prefixMap = new Map(Object.entries(prefixes));
     const externalNamespaces = new Set(commonPrefixes.map((p) => p.namespace));
-
-    for (const { text: line, inLiteral } of iterateCodeLines(sourceContent)) {
-      if (inLiteral) continue;
-      const base = matchBaseDeclaration(line);
-      if (base) {
-        internalNamespaces.add(base);
-      }
-      const declaration = matchPrefixDeclaration(line);
-      if (declaration) {
-        const { prefix: pfx, namespace: ns } = declaration;
-        prefixMap.set(pfx, ns);
-        if (!externalNamespaces.has(ns)) {
-          internalNamespaces.add(ns);
-        }
-      }
-    }
+    const ownNamespaces = [...prefixMap.values()].filter((ns) => !externalNamespaces.has(ns));
+    // The base leads when names can be added to it. `https://example.org/ont`
+    // names the document, so it comes after the prefixes.
+    const internalNamespaces = new Set(!base ? ownNamespaces
+      : /[/#]$/.test(base) ? [base, ...ownNamespaces] : [...ownNamespaces, base]);
 
     const defaultNs = prefixMap.get("") ?? [...internalNamespaces][0];
     if (defaultNs) {
@@ -551,6 +552,7 @@ export default function EditorPage() {
     setIriPattern(result.pattern);
     if (result.nextNumeric !== undefined) {
       setNextNumeric(result.nextNumeric);
+      setNumericFormat(result.numericFormat);
     }
   }, [sourceIriIndex, sourceContent]);
 
@@ -573,27 +575,73 @@ export default function EditorPage() {
     setAddEntityDialogOpen(true);
   }, [nodes]);
 
+  // The text the new entity joins: the open editor, else its kept draft, else the saved source.
+  const checkNewEntityIri = useCallback((iri: string) => {
+    if (!isUsableIri(iri)) return INVALID_ENTITY_IRI;
+    const current = (canEdit && (sourceEditorRef.current?.getValue() ?? sourceDraft?.content)) || sourceContent;
+    return describesEntity(current, iri) ? ENTITY_IRI_IN_USE : null;
+  }, [canEdit, sourceDraft, sourceContent]);
+
   const handleEntityConfirm = useCallback(
     async (entity: NewEntityInfo) => {
       if (!canSuggest) return;
       // Trust gate (R8): the dialog already disables Create, but the confirm
       // path is the one the server would refuse, so it carries the guard too.
       if (trustGate.locked) return;
-      const snippet = generateTurtleSnippet({
+      const snippetFor = (source: string) => generateTurtleSnippet({
         iri: entity.iri,
         label: entity.label,
         entityType: entity.entityType,
         parentIri: entity.parentIri,
-        ontologyPrefix,
-        ontologyNamespace,
+        source,
       });
 
-      if (canEdit && sourceEditorRef.current) {
-        sourceEditorRef.current.insertAtEnd(snippet);
+      // The forms read the entity from the source, and the draft marks it as
+      // unsaved, so Source offers to save or revert it.
+      const addToSource = (content: string, revision: string | null) => {
+        const snippet = snippetFor(content);
+        if (canEdit) setSourceDraft({ content: content + snippet, baseContent: content, baseRevision: revision });
+        if (content === sourceContent) setSourceContent(content + snippet);
+        else setSourceSnapshot(content + snippet, revision!);
+      };
+
+      if (isSuggestionMode) {
+        // A suggester has no Save button for the source. Like a form edit, the
+        // entity goes to the suggestion at once, or it would be lost on leaving.
+        try {
+          if (resumeAcceptanceLockedReason) throw new Error(resumeAcceptanceLockedReason);
+          if (!activeBranch) throw new Error("No branch selected");
+          const content = sourceContent || (await revisionsApi.getFileAtVersion(
+            projectId, activeBranch, session?.accessToken, project?.git_ontology_path,
+          )).content;
+          if (describesEntity(content, entity.iri)) throw new Error(ENTITY_IRI_IN_USE);
+          const next = content + snippetFor(content);
+          await saveSuggestionUpdate({
+            isSessionActive: Boolean(suggestionSession.sessionId),
+            session: suggestionSession,
+            content: next,
+            entityIri: entity.iri,
+            entityLabel: entity.label,
+            onSaved: () => {
+              setSourceContent(next);
+              toast.success(`Suggested new entity "${entity.label}"`);
+              setSourceIriIndex(new Map());
+              iriPatternDetectedRef.current = false;
+            },
+          });
+        } catch (err) {
+          toast.error("Entity not added", err instanceof Error ? err.message : undefined);
+          return;
+        }
+      } else if (canEdit && sourceEditorRef.current) {
+        sourceEditorRef.current.insertAtEnd(snippetFor(sourceEditorRef.current.getValue()));
       } else if (canEdit && sourceDraft) {
+        const snippet = snippetFor(sourceDraft.content);
         setSourceDraft({ ...sourceDraft, content: sourceDraft.content + snippet });
+        // While the draft holds nothing but added entities, the forms read them too.
+        if (sourceDraft.content === sourceContent) setSourceContent(sourceContent + snippet);
       } else if (sourceContent) {
-        setSourceContent((prev) => prev + snippet);
+        addToSource(sourceContent, sourceRevision);
       } else {
         // Source not yet loaded — fetch it first to avoid overwriting with just the snippet
         if (!projectId || !canWrite || !activeBranch) return;
@@ -604,18 +652,26 @@ export default function EditorPage() {
             session?.accessToken,
             project?.git_ontology_path
           );
-          setSourceSnapshot(response.content + snippet, response.revision);
+          if (describesEntity(response.content, entity.iri)) {
+            toast.error(ENTITY_IRI_IN_USE);
+            return;
+          }
+          addToSource(response.content, response.revision);
         } catch {
           toast.error("Failed to load source before adding entity");
           return;
         }
       }
 
+      // The pattern is detected once per saved source, so a number used here
+      // would be offered again to the next entity, and merge the two.
+      setNextNumeric((next) => (next === undefined ? next : numericAfter(entity.iri, next)));
+
       if (entity.entityType === "class") {
         addOptimisticNode(entity.iri, entity.label, entity.parentIri);
       }
     },
-    [canSuggest, trustGate.locked, ontologyPrefix, ontologyNamespace, addOptimisticNode, sourceContent, sourceDraft, projectId, session, canEdit, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft],
+    [canSuggest, trustGate.locked, addOptimisticNode, sourceContent, sourceRevision, sourceDraft, projectId, session, canEdit, isSuggestionMode, resumeAcceptanceLockedReason, suggestionSession, canWrite, activeBranch, project, toast, setSourceContent, setSourceSnapshot, setSourceDraft, setSourceIriIndex],
   );
 
   const generatedEntityAccessToken = session?.accessToken;
@@ -738,6 +794,32 @@ export default function EditorPage() {
     return { content: response.content, revision: response.revision };
   }, [activeBranch, project?.git_ontology_path, projectId, session?.accessToken, setSourceSnapshot, sourceContent, sourceRevision]);
 
+  const saveEntitySource = useCallback(async (
+    content: string,
+    commitMessage: string,
+    snapshot: { content: string; revision: string },
+  ) => {
+    await saveDirectSource(content, commitMessage, snapshot.revision);
+    // This save also committed any entities added since the last one. A draft
+    // that holds nothing else is no longer unsaved.
+    setSourceDrafts((current) => {
+      if (current.get(sourceDraftScope)?.content !== snapshot.content) return current;
+      const next = new Map(current);
+      next.delete(sourceDraftScope);
+      return next;
+    });
+  }, [saveDirectSource, sourceDraftScope]);
+
+  // Undoing a draft in Source also takes back the entities it added.
+  const handleSourceDraftChange = useCallback((draft: SourceDraft | undefined) => {
+    if (!draft && sourceDraft && sourceDraft.baseRevision === sourceRevision && sourceDraft.baseContent !== sourceContent) {
+      setSourceContent(sourceDraft.baseContent);
+      setSourceIriIndex(new Map());
+      loadRootClasses();
+    }
+    setSourceDraft(draft);
+  }, [sourceDraft, sourceRevision, sourceContent, setSourceContent, setSourceIriIndex, loadRootClasses, setSourceDraft]);
+
   const refreshAfterDirectEntitySave = useCallback(() => {
     setDetailRefreshKey((key) => key + 1);
     setSourceIriIndex(new Map());
@@ -818,11 +900,7 @@ export default function EditorPage() {
         );
       }
 
-      await saveDirectSource(
-        modifiedSource,
-        `Delete class ${deleteTargetLabel}`,
-        snapshot.revision,
-      );
+      await saveEntitySource(modifiedSource, `Delete class ${deleteTargetLabel}`, snapshot);
       toast.success(`Deleted "${deleteTargetLabel}"`);
       // Reload tree to ensure consistency
       loadRootClasses();
@@ -837,7 +915,7 @@ export default function EditorPage() {
       // Reload tree to restore state
       loadRootClasses();
     }
-  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [deleteTargetIri, deleteTargetLabel, session?.accessToken, canWrite, activeBranch, removeOptimisticNode, toast, loadRootClasses, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update class (form-based editing)
   // Routes through source save: modifies the Turtle text and commits via PUT /source
@@ -853,18 +931,19 @@ export default function EditorPage() {
 
     // Apply the update to the Turtle source text
     const modifiedSource = updateClassInTurtle(snapshot.content, classIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
 
     // Save via the source endpoint (the only project-level write path)
     const label = data.labels[0]?.value || getLocalName(classIri);
     const commitMessage = `Update class ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
 
     // Update the tree node label in-place (preserves expansion state)
     updateNodeLabel(classIri, label);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, updateNodeLabel, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, updateNodeLabel, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update property (form-based editing)
   const handleUpdateProperty = useCallback(async (propertyIri: string, data: TurtlePropertyUpdateData) => {
@@ -878,13 +957,14 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updatePropertyInTurtle(snapshot.content, propertyIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(propertyIri);
     const commitMessage = `Update property ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle update individual (form-based editing)
   const handleUpdateIndividual = useCallback(async (individualIri: string, data: TurtleIndividualUpdateData) => {
@@ -898,13 +978,14 @@ export default function EditorPage() {
     const snapshot = await getDirectSourceSnapshot();
 
     const modifiedSource = updateIndividualInTurtle(snapshot.content, individualIri, data);
+    if (modifiedSource === snapshot.content) return; // Nothing to commit.
     const label = data.labels[0]?.value || getLocalName(individualIri);
     const commitMessage = `Update individual ${label}`;
 
-    await saveDirectSource(modifiedSource, commitMessage, snapshot.revision);
+    await saveEntitySource(modifiedSource, commitMessage, snapshot);
     toast.success(`Updated "${label}"`);
     refreshAfterDirectEntitySave();
-  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveDirectSource, refreshAfterDirectEntitySave]);
+  }, [canWrite, activeBranch, toast, getDirectSourceSnapshot, saveEntitySource, refreshAfterDirectEntitySave]);
 
   // Handle suggestion-mode class update
   // Instead of directly committing, sends modified source to the suggestion branch
@@ -924,6 +1005,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateClassInTurtle(source, classIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(classIri);
 
     await saveSuggestionUpdate({
@@ -957,6 +1039,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updatePropertyInTurtle(source, propertyIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(propertyIri);
 
     await saveSuggestionUpdate({
@@ -989,6 +1072,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = updateIndividualInTurtle(source, individualIri, data);
+    if (modifiedSource === source) return;
     const label = data.labels[0]?.value || getLocalName(individualIri);
 
     await saveSuggestionUpdate({
@@ -1039,6 +1123,7 @@ export default function EditorPage() {
     }
 
     const modifiedSource = modify(source);
+    if (modifiedSource === source) return;
 
     const saved = await anonymousSuggestion.saveToSession(modifiedSource, entityIri, label);
     if (!saved) {
@@ -1119,6 +1204,13 @@ export default function EditorPage() {
     }
   }, [proposeRequested, isLoading, status, project, canPropose, anonymousSuggestion.isActive, handleProposeEdit, searchParamsString, router, pathname]);
 
+  // A form saves when the author leaves it, so its last edit may still be
+  // waiting. A submission without that edit would be missing it silently.
+  const submitAfterSaving = useCallback(async (openDialog: () => void) => {
+    if (await saveOpenForms()) openDialog();
+    else toast.error("Your last edit is not saved yet", "Check the open form, then submit again.");
+  }, [toast]);
+
   // Handle "Submit Proposal" — called by CreditModal for EVERY exit path
   // (save / skip / dismiss). The honeypot value is forwarded verbatim so the
   // server-side control (filled honeypot -> silent fake success) actually
@@ -1180,6 +1272,24 @@ export default function EditorPage() {
       updatedParentIris = [...new Set(updatedParentIris)];
     }
 
+    // The tree checks only the rows it has loaded, so a class can look like a
+    // free place to drop while it sits below the moved class out of sight.
+    const parentsOf = (iri: string) =>
+      projectOntologyApi.getClassDetail(projectId, iri, session?.accessToken, classSourceBranch).then(
+        ({ parent_iris }) => parent_iris,
+        (error) => {
+          // A class from another ontology has no detail here, so no parents to follow.
+          if (error instanceof ApiError && error.status === 404) return [];
+          throw error;
+        },
+      );
+    // An undo gives back parents the class had, so it needs no check.
+    for (const parent of restoreParentIris ? [] : updatedParentIris) {
+      if (!detail.parent_iris.includes(parent) && await isSameOrDescendant(parent, classIri, parentsOf)) {
+        throw new Error("A class cannot move below itself. Choose a class outside its own subclasses.");
+      }
+    }
+
     // Build ClassUpdatePayload from the fetched detail
     const payload: ClassUpdatePayload = {
       labels: detail.labels,
@@ -1227,7 +1337,6 @@ export default function EditorPage() {
   const reviewActive = reviewState.active;
   const reviewActions = useRef<ReviewActions | null>(null);
   const [reviewBranch, setReviewBranch] = useState<string>();
-  const [reviewBarHeight, setReviewBarHeight] = useState(0);
   // The review provider writes the URL itself, so this only points the editor at the branch.
   const switchBranchForReview = useCallback((branchName: string) => {
     // Review's code can load after the tree has opened a link's class; entering keeps that class.
@@ -1489,7 +1598,7 @@ export default function EditorPage() {
         actionsRef={reviewActions}
       >
       <Header />
-      <main id="main-content" className={`min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900${reviewActive ? " md:flex md:h-[calc(100vh-4rem-1px)] md:min-h-0 md:flex-col md:overflow-hidden" : ""}`} style={{ "--review-bar-h": `${reviewBarHeight}px` } as React.CSSProperties}>
+      <main id="main-content" className="min-h-[calc(100vh-4rem)] bg-slate-100 dark:bg-slate-900 md:flex md:h-[calc(100vh-4rem-1px)] md:min-h-0 md:flex-col md:overflow-hidden">
         {sourceRevisionConflict && (
           <SourceRevisionConflictBanner
             conflict={sourceRevisionConflict}
@@ -1511,7 +1620,7 @@ export default function EditorPage() {
               >
                 {project.name}
               </h1>
-              <span className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400">{totalClasses} classes</span>
+              <ClassCount total={totalClasses} className="text-sm text-slate-500 max-md:text-xs dark:text-slate-400" />
               {/* Viewer / Editor switcher */}
               <ViewerEditorSwitcher projectId={projectId} />
               {/* Standard / Developer mode switcher — stays on phones so a stored Developer preference is never a dead end */}
@@ -1552,7 +1661,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-amber-600 hover:bg-amber-700"
-                  onClick={() => setSubmitDialogOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setSubmitDialogOpen(true))}
                   disabled={suggestionSession.status === "saving" || suggestionSession.status === "submitting"}
                 >
                   <Lightbulb className="h-4 w-4" />
@@ -1569,7 +1678,7 @@ export default function EditorPage() {
                   variant="primary"
                   size="sm"
                   className="gap-2 bg-emerald-600 hover:bg-emerald-700 max-md:min-h-11 max-md:flex-1 max-md:justify-center"
-                  onClick={() => setCreditModalOpen(true)}
+                  onClick={() => void submitAfterSaving(() => setCreditModalOpen(true))}
                 >
                   <Pencil className="h-4 w-4" />
                   Submit Proposal
@@ -1596,7 +1705,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions`}>
                   <Button variant="ghost" size="sm" className="gap-2 text-amber-700 dark:text-amber-400">
                     <Lightbulb className="h-4 w-4" />
-                    <span className="hidden sm:inline">My Suggestions</span>
+                    <span className="max-sm:sr-only">My Suggestions</span>
                   </Button>
                 </Link>
               )}
@@ -1606,7 +1715,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/suggestions/review`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <Eye className="h-4 w-4" />
-                    <span className="hidden sm:inline">Review</span>
+                    <span className="max-sm:sr-only">Review</span>
                     <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
                       {pendingSuggestionCount}
                     </span>
@@ -1661,7 +1770,7 @@ export default function EditorPage() {
                       title="Ontology normalization recommended"
                     >
                       <RefreshCw className="h-4 w-4" />
-                      <span className="hidden sm:inline">Normalize</span>
+                      <span className="max-sm:sr-only">Normalize</span>
                     </Button>
                   </Link>
                 )}
@@ -1674,7 +1783,7 @@ export default function EditorPage() {
                   className="gap-2"
                 >
                   <Activity className="h-4 w-4" />
-                  <span className="hidden sm:inline">Health</span>
+                  <span className="max-sm:sr-only">Health</span>
                   {lintSummary && lintSummary.total_issues > 0 && (
                     <span className={`rounded-full px-1.5 py-0.5 text-xs font-medium ${
                       lintSummary.error_count > 0
@@ -1692,7 +1801,7 @@ export default function EditorPage() {
                 <Link href={`/projects/${projectId}/pull-requests`}>
                   <Button variant="ghost" size="sm" className="gap-2">
                     <GitPullRequest className="h-4 w-4" />
-                    <span className="hidden sm:inline">PRs</span>
+                    <span className="max-sm:sr-only">PRs</span>
                     {openPRCount > 0 && (
                       <span className="rounded-full bg-primary-100 px-1.5 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
                         {openPRCount}
@@ -1724,27 +1833,29 @@ export default function EditorPage() {
           </div>
         </div>
 
-        {isResumeReadOnly && suggestionSession.error && (
-          <div role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-            {suggestionSession.error} The editor is read-only. Return to My Suggestions to try again.
-          </div>
+        {isResumeReadOnly && (
+          <ResumeFailureBanner
+            key={resumeSessionParam}
+            error={suggestionSession.error}
+            suggestionsHref={`/projects/${projectId}/suggestions`}
+            onRetry={suggestionSession.retryResume}
+          />
         )}
 
         {/* Review bar — present only in review mode; the panes below give up its height. */}
-        {reviewActive && <ReviewBarSlot onHeightChange={setReviewBarHeight} />}
+        {reviewActive && <ReviewBarSlot />}
 
         {/* Main Editor Layout — mode-dependent */}
         {/* Phones: the page itself scrolls instead of fixed-height panes. */}
-        {/* In review the panes take what the header rows and the review bar leave, however those wrap. */}
-        <div className={reviewActive
-          ? "relative flex max-md:h-auto max-md:min-h-[calc(100dvh-4rem)] md:min-h-0 md:flex-1"
-          : "relative flex h-[calc(100vh-4rem-3.5rem-var(--review-bar-h,0px))] max-md:h-auto max-md:min-h-[calc(100dvh-4rem)]"}>
+        {/* The panes take what the header rows and the review bar leave, however those wrap. */}
+        <div className="relative flex max-md:h-auto max-md:min-h-[calc(100dvh-4rem)] md:min-h-0 md:flex-1">
           <div className="flex-1 flex min-w-0 overflow-hidden max-md:overflow-visible">
             {editorMode === "developer" ? (
               <div className="flex min-w-0 flex-1 flex-col">
                 <DeveloperEditorLayout
                   projectId={projectId}
                   accessToken={session?.accessToken}
+                  userId={session?.user?.id}
                   activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                   classSourceBranch={reviewActive ? undefined : classSourceBranch}
                   canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1785,7 +1896,7 @@ export default function EditorPage() {
                   sourceEditorRef={sourceEditorRef}
                   sourceRevision={sourceRevision}
                   sourceDraft={sourceDraft}
-                  onSourceDraftChange={setSourceDraft}
+                  onSourceDraftChange={handleSourceDraftChange}
                   onSaveSource={handleSaveSource}
                   onAddEntity={handleAddEntity}
                   onDeleteClass={handleDeleteClass}
@@ -1832,6 +1943,7 @@ export default function EditorPage() {
               <StandardEditorLayout
                 projectId={projectId}
                 accessToken={session?.accessToken}
+                userId={session?.user?.id}
                 activeBranch={isAnonymousProposalMode && anonymousSuggestion.branch ? anonymousSuggestion.branch : activeBranch}
                 classSourceBranch={reviewActive ? undefined : classSourceBranch}
                 canEdit={reviewActive ? false : isAnonymousProposalMode ? true : !!canEdit}
@@ -1903,7 +2015,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Health Check (available in both modes) */}
           {showHealthCheck && (
-            <div className="w-96 flex-shrink-0">
+            <div className="w-96 flex-shrink-0 max-md:absolute max-md:inset-0 max-md:z-30 max-md:w-full">
               <HealthCheckPanel
                 projectId={projectId}
                 accessToken={session?.accessToken}
@@ -1911,6 +2023,8 @@ export default function EditorPage() {
                 isOpen={showHealthCheck}
                 onClose={() => setShowHealthCheck(false)}
                 onNavigateToClass={(iri, subjectType) => {
+                  // On a phone the panel covers the entity it opens.
+                  if (isSinglePaneViewport()) setShowHealthCheck(false);
                   if (entityNavigationRef.current) {
                     entityNavigationRef.current(iri, subjectType);
                   } else {
@@ -1924,6 +2038,7 @@ export default function EditorPage() {
 
           {/* Right Panel - Revision History (available in both modes) */}
           <RevisionHistoryPanel
+            key={session?.user?.id}
             projectId={projectId}
             accessToken={session?.accessToken}
             isOpen={showHistory}
@@ -1947,8 +2062,10 @@ export default function EditorPage() {
           open={addEntityDialogOpen}
           onOpenChange={setAddEntityDialogOpen}
           onConfirm={handleEntityConfirm}
+          checkIri={checkNewEntityIri}
           iriPattern={iriPattern}
           nextNumeric={nextNumeric}
+          nextNumericName={nextNumeric === undefined ? undefined : numericLocalName(nextNumeric, numericFormat)}
           ontologyNamespace={ontologyNamespace}
           parentIri={addEntityParentIri}
           parentLabel={addEntityParentLabel}

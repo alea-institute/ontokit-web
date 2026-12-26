@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Trash2, Search, ChevronDown } from "lucide-react";
 import { cn, getLocalName } from "@/lib/utils";
+import { SearchFailure } from "@/components/editor/shared/SearchFailure";
 import { projectOntologyApi, type EntitySearchResult } from "@/lib/api/client";
 import {
   SEE_ALSO_IRI,
@@ -139,6 +140,7 @@ export function RelationshipSection({
                   onClick={() => { onRemoveTarget?.(gIdx, tIdx); onSaveNeeded?.(); }}
                   className="shrink-0 rounded-sm p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                   title="Remove"
+                  aria-label={`Remove ${target.label || getLocalName(target.iri)} from ${group.property_label}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -147,6 +149,7 @@ export function RelationshipSection({
 
             {/* Ghost row: inline entity search for adding new target */}
             <RelationshipEntitySearch
+              label={`Add to ${group.property_label}`}
               projectId={projectId}
               accessToken={accessToken}
               branch={branch}
@@ -198,6 +201,8 @@ function RelationshipPropertyPicker({
   const [query, setQuery] = useState("");
   const [apiResults, setApiResults] = useState<EntitySearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -223,6 +228,7 @@ function RelationshipPropertyPicker({
     if (!query.trim()) {
       setApiResults([]);
       setIsSearching(false);
+      setSearchFailed(false);
       return;
     }
     let cancelled = false;
@@ -236,15 +242,24 @@ function RelationshipPropertyPicker({
           branch,
           "property",
         );
-        if (!cancelled) setApiResults(response.results);
+        if (cancelled) return;
+        setApiResults(response.results);
+        setSearchFailed(false);
       } catch {
-        if (!cancelled) setApiResults([]);
+        if (cancelled) return;
+        setApiResults([]);
+        setSearchFailed(true);
       } finally {
         if (!cancelled) setIsSearching(false);
       }
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, projectId, accessToken, branch]);
+  }, [query, projectId, accessToken, branch, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    containerRef.current?.querySelector("input")?.focus();
+  };
 
   const filteredBuiltIn = BUILT_IN_RELATIONSHIP_PROPERTIES.filter((p) => {
     if (!query.trim()) return true;
@@ -275,6 +290,7 @@ function RelationshipPropertyPicker({
                 if (e.key === "Escape") setIsOpen(false);
               }}
               placeholder="Search properties..."
+              aria-label="Relationship property"
               className="flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden dark:text-white dark:placeholder:text-slate-500"
             />
           </div>
@@ -334,11 +350,13 @@ function RelationshipPropertyPicker({
                       </button>
                     ))}
                   </>
+                ) : searchFailed ? (
+                  <SearchFailure onRetry={retrySearch} />
                 ) : null}
               </div>
             )}
 
-            {filteredBuiltIn.length === 0 && apiResults.length === 0 && !isSearching && query.trim() && (
+            {filteredBuiltIn.length === 0 && apiResults.length === 0 && !isSearching && !searchFailed && query.trim() && (
               <p className="py-2 text-center text-xs text-slate-500 dark:text-slate-400">
                 No matching properties
               </p>
@@ -353,6 +371,7 @@ function RelationshipPropertyPicker({
 // ── Inline Entity Search (ghost row for adding targets) ──
 
 interface RelationshipEntitySearchProps {
+  label: string;
   projectId: string;
   accessToken?: string;
   branch?: string;
@@ -361,6 +380,7 @@ interface RelationshipEntitySearchProps {
 }
 
 function RelationshipEntitySearch({
+  label,
   projectId,
   accessToken,
   branch,
@@ -370,6 +390,8 @@ function RelationshipEntitySearch({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<EntitySearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -377,6 +399,7 @@ function RelationshipEntitySearch({
     if (!query.trim()) {
       setResults([]);
       setIsSearching(false);
+      setSearchFailed(false);
       return;
     }
     let cancelled = false;
@@ -392,15 +415,23 @@ function RelationshipEntitySearch({
         if (!cancelled) {
           const excludeSet = new Set(excludeIris || []);
           setResults(response.results.filter((r) => !excludeSet.has(r.iri)));
+          setSearchFailed(false);
         }
       } catch {
-        if (!cancelled) setResults([]);
+        if (cancelled) return;
+        setResults([]);
+        setSearchFailed(true);
       } finally {
         if (!cancelled) setIsSearching(false);
       }
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, projectId, accessToken, branch, excludeIris]);
+  }, [query, projectId, accessToken, branch, excludeIris, searchAttempt]);
+
+  const retrySearch = () => {
+    setSearchAttempt((attempt) => attempt + 1);
+    containerRef.current?.querySelector("input")?.focus();
+  };
 
   useEffect(() => {
     if (!isFocused) return;
@@ -438,7 +469,8 @@ function RelationshipEntitySearch({
           }
         }}
         placeholder="Search entities to add..."
-        className="flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500"
+        aria-label={label}
+        className="min-w-0 flex-1 rounded-md border border-dashed border-slate-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-slate-400 focus:border-primary-500 focus:border-solid focus:outline-hidden focus:ring-1 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:placeholder:text-slate-500"
       />
       {/* Placeholder to align with the delete button column */}
       <div className="shrink-0 rounded-sm p-1">
@@ -482,6 +514,8 @@ function RelationshipEntitySearch({
                   );
                 })}
               </div>
+            ) : searchFailed ? (
+              <SearchFailure onRetry={retrySearch} />
             ) : (
               <p className="py-4 text-center text-sm text-slate-500 dark:text-slate-400">
                 No results found

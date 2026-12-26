@@ -384,4 +384,11 @@ describe("PRDetail real API and child integration", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(polls).toBe(3);
   });
+
+  it("names the comment boxes", async () => {
+    mount();
+    expect((await screen.findByRole("textbox", { name: "Comment" })).getAttribute("placeholder")).toBe("Leave a comment...");
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("textbox", { name: "Review comment" })).toBeDefined();
+  });
 });

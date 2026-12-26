@@ -415,7 +415,7 @@ describe("literal", () => {
     expect(literal("hello", "en")).toBe('"hello"@en');
   });
 
-  it.each(["en-US", "zh-Hant-TW", "grc", "de-1996"])(
+  it.each(["en-US", "zh-Hant-TW", "grc", "de-1996", "x-canon", "X-House-Style", "i-klingon", "en-x-legalese"])(
     "accepts common BCP 47 language tag %s",
     (lang) => {
       expect(literal("hello", lang)).toBe(`"hello"@${lang}`);
@@ -442,6 +442,11 @@ describe("literal", () => {
     "en US",
     "en\nex:injected",
     "a",
+    "a-b",
+    "x",
+    "x-",
+    "i",
+    "i-toolongsubtag",
     "toolongprimary",
     "en-123456789",
   ])("rejects malformed or unsafe language tag %j", (lang) => {
@@ -467,6 +472,13 @@ describe("isIriValue", () => {
   it("returns false for plain strings", () => {
     expect(isIriValue("hello world")).toBe(false);
   });
+
+  it.each(["https://example.org/a (archived)", "http://example.org/a, page 3", "urn:x y", "https://example.org/<id>", "http://a\nb"])(
+    "returns false for text that opens with an address: %j",
+    (text) => {
+      expect(isIriValue(text)).toBe(false);
+    },
+  );
 
   it("returns false for prefixed names", () => {
     expect(isIriValue("ex:Foo")).toBe(false);

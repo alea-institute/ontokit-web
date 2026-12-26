@@ -133,6 +133,7 @@ describe("ProjectForm", () => {
     await user.click(screen.getByRole("button", { name: "Create Project" }));
 
     expect(await screen.findByText("Server error")).toBeDefined();
+    expect(screen.getByText("Server error").closest('[role="alert"]')).not.toBeNull();
   });
 
   it("displays generic error for non-Error throws", async () => {

@@ -15,6 +15,9 @@ interface UseTreeSearchReturn {
   searchQuery: string;
   searchResults: EntitySearchResult[] | null;
   isSearching: boolean;
+  /** The latest search did not finish; `searchResults` is empty but says nothing. */
+  searchFailed: boolean;
+  retrySearch: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   toggleSearch: () => void;
   closeSearch: () => void;
@@ -41,7 +44,9 @@ export function useTreeSearch({
   const [settledSearch, setSettledSearch] = useState<{
     context: NonNullable<typeof searchContext>;
     results: EntitySearchResult[];
+    failed: boolean;
   } | null>(null);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const activeResults =
     settledSearch?.context === searchContext ? settledSearch.results : null;
   const isSearching = searchContext !== null && activeResults === null;
@@ -78,7 +83,8 @@ export function useTreeSearch({
     const { projectId, query, accessToken, branch } = searchContext;
     let isCurrent = true;
     const timer = setTimeout(async () => {
-      let results: EntitySearchResult[];
+      let results: EntitySearchResult[] = [];
+      let failed = false;
       try {
         const response = await projectOntologyApi.searchEntities(
           projectId,
@@ -88,21 +94,29 @@ export function useTreeSearch({
         );
         results = response.results;
       } catch {
-        results = [];
+        failed = true;
       }
-      if (isCurrent) setSettledSearch({ context: searchContext, results });
+      if (isCurrent) setSettledSearch({ context: searchContext, results, failed });
     }, 300);
     return () => {
       isCurrent = false;
       clearTimeout(timer);
     };
-  }, [searchContext]);
+  }, [searchContext, searchAttempt]);
+
+  const retrySearch = useCallback(() => {
+    setSettledSearch(null);
+    setSearchAttempt((attempt) => attempt + 1);
+    searchInputRef.current?.focus();
+  }, []);
 
   return {
     showSearch,
     searchQuery,
     searchResults: isSearching ? pendingSearchResults : activeResults,
     isSearching,
+    searchFailed: activeResults !== null && !!settledSearch?.failed,
+    retrySearch,
     searchInputRef,
     toggleSearch,
     closeSearch,

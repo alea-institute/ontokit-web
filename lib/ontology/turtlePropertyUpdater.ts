@@ -16,16 +16,16 @@ import {
   parseDeclarations,
   reverseMap,
   toTurtle,
-  findBlock,
   literal,
   annotationObject,
   isStructuralObjectText,
-  parseExistingTurtleBlock,
   OWL_DEPRECATED_IRI,
   RDF_TYPE_IRI,
 } from "@/lib/ontology/turtleUtils";
-import { carriedEntries, holdsIri, isPlainText, isTrue } from "@/lib/ontology/carriedTriples";
-import type { ParsedObject } from "@/lib/ontology/turtleBlockParser";
+import { carriedEntries, holdsIri, isPlainText, isTrue, withoutSettledFlag } from "@/lib/ontology/carriedTriples";
+import { patchStatements } from "@/lib/ontology/turtleBlockPatch";
+import { blockText, entriesOf, parseStatements } from "@/lib/ontology/turtleStatement";
+import { statementsAbout, type ParsedObject } from "@/lib/ontology/turtleBlockParser";
 import {
   extractPropertyDetail,
   type ParsedPropertyDetail,
@@ -81,18 +81,19 @@ function genPropertyBlock(
   iri: string,
   data: TurtlePropertyUpdateData,
   rev: Map<string, string>,
-  carriedPredicateObjects: string[] = [],
+  writesKind: boolean,
+  carriedPredicateObjects: string[],
 ): string {
   const subject = toTurtle(iri, rev);
   const po: string[] = [];
 
-  // rdf:type — primary type + characteristics on same line with commas
-  const typeTokens = [toTurtle(PROPERTY_TYPE_MAP[data.propertyType], rev)];
+  // rdf:type — the property kind, if there is one to write, and the characteristics on one line
+  const typeTokens = writesKind ? [toTurtle(PROPERTY_TYPE_MAP[data.propertyType], rev)] : [];
   for (const ch of data.characteristics) {
     const curie = CHARACTERISTIC_CURIE_MAP[ch];
     if (curie) typeTokens.push(toTurtle(ch, rev));
   }
-  po.push(`a ${typeTokens.join(", ")}`);
+  if (typeTokens.length) po.push(`a ${typeTokens.join(", ")}`);
 
   if (data.deprecated) {
     po.push(`${toTurtle("http://www.w3.org/2002/07/owl#deprecated", rev)} true`);
@@ -165,15 +166,7 @@ function genPropertyBlock(
 
   po.push(...carriedPredicateObjects);
 
-  if (po.length <= 1) {
-    return `${subject} ${po[0]} .`;
-  }
-
-  const lines = [`${subject} ${po[0]} ;`];
-  for (let i = 1; i < po.length; i++) {
-    lines.push(`    ${po[i]}${i === po.length - 1 ? " ." : " ;"}`);
-  }
-  return lines.join("\n");
+  return blockText(subject, po);
 }
 
 const OWL_INVERSE_OF_IRI = "http://www.w3.org/2002/07/owl#inverseOf";
@@ -201,6 +194,8 @@ function heldByForm(data: TurtlePropertyUpdateData, detail: ParsedPropertyDetail
   const primaryTypes = Object.values(PROPERTY_TYPE_MAP);
 
   return (predicate: string, object: ParsedObject): boolean => {
+    // The writer skips a blank value, so it has to be carried.
+    if (object.type === "literal" && !object.value.trim()) return false;
     switch (predicate) {
       case RDF_TYPE_IRI: {
         const type = String(object.value);
@@ -215,7 +210,7 @@ function heldByForm(data: TurtlePropertyUpdateData, detail: ParsedPropertyDetail
       case DEFINITION_IRI:
         return isPlainText(object);
       case OWL_DEPRECATED_IRI:
-        return isTrue(object) || !!data.deprecated;
+        return data.deprecated !== undefined && (isTrue(object) || data.deprecated);
       case OWL_INVERSE_OF_IRI:
         return object.value === detail?.inverseOf && holdsIri(data.inverseOf ? [data.inverseOf] : [], object);
     }
@@ -237,25 +232,24 @@ export function updatePropertyInTurtle(
   data: TurtlePropertyUpdateData,
 ): string {
   const declarations = parseDeclarations(source);
-  const { prefixes, base } = declarations;
-  const rev = reverseMap(prefixes);
-  const lines = source.split("\n");
-
-  const block = findBlock(lines, propertyIri, prefixes, base);
-  if (!block) {
+  const statements = statementsAbout(source, propertyIri);
+  if (statements.length === 0) {
     throw new Error(
       `Could not find property "${propertyIri}" in ontology source.`,
     );
   }
 
-  const existing = parseExistingTurtleBlock(
-    lines.slice(block.startLine, block.endLine + 1).join("\n"),
-  );
+  const parsed = parseStatements(statements, declarations);
+  const existing = entriesOf(parsed);
+  const settled = withoutSettledFlag(data, existing);
   const detail = extractPropertyDetail(source, propertyIri);
-  const carriedPredicateObjects = carriedEntries(existing, declarations, heldByForm(data, detail));
-  const newBlock = genPropertyBlock(propertyIri, data, rev, carriedPredicateObjects);
-  const before = lines.slice(0, block.startLine);
-  const after = lines.slice(block.endLine + 1);
-
-  return [...before, newBlock, ...after].join("\n");
+  const newBlock = genPropertyBlock(
+    propertyIri,
+    settled,
+    reverseMap(declarations.prefixes),
+    // An `rdf:Property` states no kind. Unless the author picked one, neither does the save.
+    !detail?.kindAssumed || data.propertyType !== detail.propertyType,
+    carriedEntries(existing, heldByForm(settled, detail)),
+  );
+  return patchStatements(source, parsed, newBlock, declarations);
 }

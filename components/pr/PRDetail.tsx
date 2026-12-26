@@ -739,6 +739,7 @@ function PRDetailForReader({
                     value={newComment}
                     onChange={(e) => setNewComment(e.target.value)}
                     placeholder="Leave a comment..."
+                    aria-label="Comment"
                     rows={3}
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-hidden dark:border-slate-600 dark:bg-slate-700"
                   />
@@ -857,9 +858,9 @@ function PRDetailForReader({
                         {/* File header */}
                         <button
                           onClick={toggleExpanded}
-                          className="flex w-full items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/50"
+                          className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/50"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto">
                             {file.patch ? (
                               isExpanded ? (
                                 <ChevronDown className="h-4 w-4 flex-shrink-0 text-slate-400" />
@@ -877,17 +878,20 @@ function PRDetailForReader({
                               file.change_type === "renamed" && "text-blue-600"
                             )} />
                             <div className="min-w-0 text-left">
-                              <span className="font-mono text-sm truncate block">
+                              <span className="block break-all font-mono text-sm">
                                 {file.path}
                               </span>
                               {file.change_type === "renamed" && file.old_path && (
-                                <span className="text-xs text-slate-500">
+                                <span className="block break-all text-xs text-slate-500">
                                   renamed from {file.old_path}
                                 </span>
                               )}
                             </div>
+                          </div>
+                          {/* On a phone this row sits under the name, in line with it. */}
+                          <div className="flex flex-auto items-center gap-2 pl-14 text-sm sm:pl-0">
                             <span className={cn(
-                              "flex-shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium",
+                              "mr-auto flex-shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium",
                               file.change_type === "added" && "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
                               file.change_type === "deleted" && "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
                               file.change_type === "modified" && "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
@@ -895,8 +899,6 @@ function PRDetailForReader({
                             )}>
                               {file.change_type}
                             </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-sm">
                             {file.additions > 0 && (
                               <span className="text-green-600 dark:text-green-400">
                                 +{file.additions}

@@ -4,6 +4,18 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import type { DragStartEvent, DragEndEvent, DragOverEvent } from "@dnd-kit/core";
 import type { ClassTreeNode } from "@/lib/ontology/types";
 
+/** What a tree row tells drag-and-drop: a class with two parents has a row under each. */
+export interface TreeRowDndData {
+  iri: string;
+  /** The class this row sits beneath, or null at the root. */
+  parentIri: string | null;
+}
+
+/** The entity behind a dragged row or a drop target. */
+function iriOf(item: { id: string | number; data?: { current?: Partial<TreeRowDndData> } }): string {
+  return item.data?.current?.iri ?? String(item.id);
+}
+
 export type DragMode = "move" | "add";
 
 export interface DragState {
@@ -142,6 +154,9 @@ export function useTreeDragDrop({
 
   const [undoAction, setUndoAction] = useState<UndoAction | null>(null);
 
+  // The parent of the dragged row; undefined when the row does not say.
+  const draggedParentRef = useRef<string | null | undefined>(undefined);
+
   // Alt-key tracking for drag mode
   const altKeyRef = useRef(false);
 
@@ -223,7 +238,8 @@ export function useTreeDragDrop({
       if (isDescendantOf(nodes, draggedIri, targetIri)) return false;
 
       // Check if target is already the current parent (in tree structure)
-      const currentParent = findParentIri(nodes, draggedIri);
+      const currentParent = draggedParentRef.current === undefined
+        ? findParentIri(nodes, draggedIri) : draggedParentRef.current;
       if (currentParent === targetIri) return false;
 
       return true;
@@ -235,12 +251,13 @@ export function useTreeDragDrop({
     (event: DragStartEvent) => {
       if (!canEdit) return;
 
-      const iri = event.active.id as string;
+      const iri = iriOf(event.active);
       const node = findNode(nodes, iri);
 
       // Don't allow dragging the currently editing node
       if (editingIri && editingIri === iri) return;
 
+      draggedParentRef.current = (event.active.data?.current as TreeRowDndData | undefined)?.parentIri;
       setDragState({
         draggedIri: iri,
         draggedLabel: node?.label ?? iri,
@@ -255,7 +272,7 @@ export function useTreeDragDrop({
 
   const handleDragOver = useCallback(
     (event: DragOverEvent) => {
-      const targetIri = event.over?.id as string | null;
+      const targetIri = event.over ? iriOf(event.over) : null;
       const draggedIri = dragState.draggedIri;
       if (!draggedIri) return;
 
@@ -275,7 +292,7 @@ export function useTreeDragDrop({
       cancelAutoExpand();
 
       const draggedIri = dragState.draggedIri;
-      const targetId = event.over?.id as string | null;
+      const targetId = event.over ? iriOf(event.over) : null;
 
       if (!draggedIri || !targetId) {
         setDragState({
@@ -306,7 +323,8 @@ export function useTreeDragDrop({
       }
 
       // Find current parent in tree
-      const currentTreeParent = findParentIri(nodes, draggedIri);
+      const currentTreeParent = draggedParentRef.current === undefined
+        ? findParentIri(nodes, draggedIri) : draggedParentRef.current;
       const draggedNode = findNode(nodes, draggedIri);
       const mode = dragState.dragMode;
 

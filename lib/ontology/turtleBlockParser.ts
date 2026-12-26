@@ -8,9 +8,10 @@
 import {
   ABSOLUTE_IRI,
   parseDeclarations,
-  findBlock,
+  iterateStatements,
   type ParsedDeclarations,
   type PrefixMap,
+  type TurtleStatement,
 } from "@/lib/ontology/turtleUtils";
 
 // ── Types ─────────────────────────────────────────────────────────────
@@ -96,6 +97,8 @@ function parseLiteral(raw: string): ParsedObject {
         case "n": value += "\n"; break;
         case "r": value += "\r"; break;
         case "t": value += "\t"; break;
+        case "b": value += "\b"; break;
+        case "f": value += "\f"; break;
         case "\\": value += "\\"; break;
         case '"': value += '"'; break;
         case "'": value += "'"; break;
@@ -127,12 +130,6 @@ function parseLiteral(raw: string): ParsedObject {
   return { type: "literal", value };
 }
 
-/**
- * Tokenize a Turtle block body (everything after the subject) into
- * predicate-object groups separated by ; and objects separated by ,.
- *
- * Returns a flat array of tokens with special markers for ; and , and .
- */
 /** Index just past the quoted literal opening at `start`, without its suffix. */
 function endOfString(text: string, start: number): number {
   const quote = text.startsWith(text[start].repeat(3), start) ? text[start].repeat(3) : text[start];
@@ -173,8 +170,18 @@ function endOfName(text: string, start: number): number {
   return Math.min(end, text.length);
 }
 
-function tokenizeBlock(text: string): string[] {
-  const tokens: string[] = [];
+/** One token of Turtle: a term, or one of `;` `,` `.`. Comments are skipped. */
+export interface TurtleToken {
+  /** The token as written, with no space around the `^^` of a typed literal. */
+  text: string;
+  /** Where it stands in the tokenized text; `end` is just past it. */
+  start: number;
+  end: number;
+}
+
+/** Split Turtle into terms and the `;` `,` `.` between them, with a nested `[…]` or `(…)` as one term. */
+export function tokenizeTurtle(text: string): TurtleToken[] {
+  const tokens: TurtleToken[] = [];
   let i = 0;
 
   while (i < text.length) {
@@ -192,17 +199,14 @@ function tokenizeBlock(text: string): string[] {
     // Read numeric tokens before punctuation so decimal points stay in the value.
     const numeric = /^[+-]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)[eE][+-]?[0-9]+|[0-9]*\.[0-9]+|[0-9]+)(?=$|[\s;,\]().#])/.exec(text.slice(i));
     if (numeric) {
-      tokens.push(numeric[0]);
+      tokens.push({ text: numeric[0], start: i, end: i + numeric[0].length });
       i += numeric[0].length;
       continue;
     }
 
     // Statement terminators
-    if (c === ";") { tokens.push(";"); i++; continue; }
-    if (c === ",") { tokens.push(","); i++; continue; }
-    if (c === ".") {
-      // Check it's not inside an IRI (shouldn't be since we handle <...>)
-      tokens.push(".");
+    if (c === ";" || c === "," || c === ".") {
+      tokens.push({ text: c, start: i, end: i + 1 });
       i++;
       continue;
     }
@@ -211,7 +215,7 @@ function tokenizeBlock(text: string): string[] {
     if (c === "<") {
       let end = i + 1;
       while (end < text.length && text[end] !== ">") end++;
-      tokens.push(text.slice(i, end + 1));
+      tokens.push({ text: text.slice(i, end + 1), start: i, end: end + 1 });
       i = end + 1;
       continue;
     }
@@ -233,7 +237,7 @@ function tokenizeBlock(text: string): string[] {
         suffix = `^^${text.slice(start, end)}`;
       }
 
-      tokens.push(text.slice(i, close) + suffix);
+      tokens.push({ text: text.slice(i, close) + suffix, start: i, end });
       i = end;
       continue;
     }
@@ -241,7 +245,7 @@ function tokenizeBlock(text: string): string[] {
     // Blank node [] or collection ()
     if (c === "[" || c === "(") {
       const end = endOfNested(text, i);
-      tokens.push(text.slice(i, end));
+      tokens.push({ text: text.slice(i, end), start: i, end });
       i = end;
       continue;
     }
@@ -249,7 +253,7 @@ function tokenizeBlock(text: string): string[] {
     // Prefixed name, keyword, or bare value
     const end = endOfName(text, i);
     if (end > i) {
-      tokens.push(text.slice(i, end));
+      tokens.push({ text: text.slice(i, end), start: i, end });
       i = end;
     } else {
       i++;
@@ -259,8 +263,12 @@ function tokenizeBlock(text: string): string[] {
   return tokens;
 }
 
+function tokenizeBlock(text: string): string[] {
+  return tokenizeTurtle(text).map((token) => token.text);
+}
+
 /** Read one object token as an IRI, literal or boolean. */
-function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): ParsedObject {
+export function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): ParsedObject {
   if (tok === "true" || tok === "false") return { type: "boolean", value: tok === "true" };
   if (tok.startsWith('"') || tok.startsWith("'")) {
     const literal = parseLiteral(tok);
@@ -268,6 +276,8 @@ function parseObjectToken(tok: string, prefixes: PrefixMap, base?: string): Pars
       ? { ...literal, datatype: resolveIri(literal.datatype, prefixes, base) }
       : literal;
   }
+  // An empty collection is no blank node: it is the IRI `rdf:nil`.
+  if (/^\(\s*\)$/.test(tok)) return { type: "iri", value: "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil" };
   // Blank nodes and collections surface as their own text (see isStructuralObjectText).
   if (tok.startsWith("[") || tok.startsWith("(")) return { type: "iri", value: tok };
   if (tok.startsWith("<") || tok.includes(":")) return { type: "iri", value: resolveIri(tok, prefixes, base) };
@@ -289,24 +299,56 @@ export function parseObjectTerm(text: string, prefixes: PrefixMap, base?: string
   return parseObjectToken(tokenizeBlock(text)[0] ?? "", prefixes, base);
 }
 
+/** The first term of a statement: `<…>`, or a prefixed name up to a character no name can hold. */
+const SUBJECT = /^(?:<[^>]*>|(?:\\[^]|[^\s\\;,#"'<[\](])+)/;
+
+interface SubjectIndex {
+  source: string;
+  declarations: ParsedDeclarations;
+  statements: Map<string, TurtleStatement[]>;
+}
+
+// Opening and saving a form look up the entity, then each property it uses.
+// A scan per lookup took seconds on a large file, so the last text's is kept.
+let latest: SubjectIndex | undefined;
+
+function subjectIndex(source: string): SubjectIndex {
+  if (latest?.source === source) return latest;
+  const declarations = parseDeclarations(source);
+  const statements = new Map<string, TurtleStatement[]>();
+  for (const statement of iterateStatements(source)) {
+    const subject = SUBJECT.exec(statement.text)?.[0];
+    if (!subject) continue;
+    const iri = resolveIri(subject, declarations.prefixes, declarations.base);
+    const known = statements.get(iri);
+    if (known) known.push(statement);
+    else statements.set(iri, [statement]);
+  }
+  latest = { source, declarations, statements };
+  return latest;
+}
+
 /**
- * Parse all predicate-object pairs from a subject block in Turtle source.
+ * Every statement about `iri`, in source order. Turtle lets an entity be
+ * described in several places, and all of them count.
+ */
+export function statementsAbout(source: string, iri: string): TurtleStatement[] {
+  return subjectIndex(source).statements.get(iri) ?? [];
+}
+
+/**
+ * Parse all predicate-object pairs the Turtle source states about an entity.
  *
- * Returns null if the entity block cannot be found.
+ * Returns null if the source has no statement about it.
  */
 export function parseBlockTriples(
   source: string,
   entityIri: string,
 ): ParsedTriple[] | null {
-  const { prefixes, base } = parseDeclarations(source);
-  const lines = source.split("\n");
-
-  const block = findBlock(lines, entityIri, prefixes, base);
-  if (!block) return null;
-
-  // Extract block text (everything from subject line to terminal .)
-  const blockLines = lines.slice(block.startLine, block.endLine + 1);
-  return parseBlockText(blockLines.join("\n"), { prefixes, base });
+  const statements = statementsAbout(source, entityIri);
+  const { declarations } = subjectIndex(source);
+  return statements.length === 0 ? null
+    : statements.flatMap(({ text }) => parseBlockText(text, declarations) ?? []);
 }
 
 /** Parse the triples of one subject block, given the document's declarations. */
