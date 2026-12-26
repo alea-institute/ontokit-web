@@ -16,9 +16,13 @@ interface ParentClassPickerProps {
   excludeIris: string[];
   /** IRI of the current class, which ranks the results and rules out its own subclasses */
   contextIri?: string;
+  /** Classes that will move under the chosen parent, which rules out their subclasses. Keep the array stable. */
+  movedIris?: string[];
   onSelect: (iri: string, label: string) => void;
   onClose: () => void;
 }
+
+const NONE: string[] = [];
 
 export function ParentClassPicker({
   projectId,
@@ -26,6 +30,7 @@ export function ParentClassPicker({
   branch,
   excludeIris,
   contextIri,
+  movedIris = NONE,
   onSelect,
   onClose,
 }: ParentClassPickerProps) {
@@ -89,14 +94,18 @@ export function ParentClassPicker({
         // Filter out already-selected parents
         const excludeSet = new Set(excludeIris);
         const found = response.results.filter((r) => !excludeSet.has(r.iri));
-        const { below, unknown } = contextIri
-          ? await findBelow(contextIri, found.map((r) => r.iri), (iri) =>
-              cancelled ? Promise.reject(new Error("Search replaced")) : lookups.lookUp(iri), childLists.lookUp)
-          : { below: new Set<string>(), unknown: new Set<string>() };
+        const below = new Set<string>();
+        const unknown = new Set<string>();
+        for (const moved of contextIri ? [contextIri, ...movedIris] : movedIris) {
+          const checked = await findBelow(moved, found.map((r) => r.iri), (iri) =>
+            cancelled ? Promise.reject(new Error("Search replaced")) : lookups.lookUp(iri), childLists.lookUp);
+          for (const iri of checked.below) below.add(iri);
+          for (const iri of checked.unknown) unknown.add(iri);
+        }
         if (cancelled) return;
         // With no result checked, there is nothing to offer.
         if (found.length > 0 && unknown.size === found.length) throw new Error("No result could be checked");
-        setUnavailable(new Map([...[...below].map((iri) => [iri, "below"] as const), ...[...unknown].map((iri) => [iri, "unknown"] as const)]));
+        setUnavailable(new Map([...[...unknown].map((iri) => [iri, "unknown"] as const), ...[...below].map((iri) => [iri, "below"] as const)]));
         setResults(found);
         setSearchFailed(false);
       } catch {
@@ -108,7 +117,7 @@ export function ParentClassPicker({
       }
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); lookups.dropWaiting(); childLists.dropWaiting(); };
-  }, [query, projectId, accessToken, branch, contextIri, excludeIris, searchAttempt, lookups, childLists]);
+  }, [query, projectId, accessToken, branch, contextIri, movedIris, excludeIris, searchAttempt, lookups, childLists]);
 
   const retrySearch = () => {
     setSearchAttempt((attempt) => attempt + 1);
@@ -244,7 +253,9 @@ export function ParentClassPicker({
                   </p>
                   {unavailable.has(result.iri) && (
                     <p className="text-xs text-slate-600 dark:text-slate-300">
-                      {unavailable.get(result.iri) === "below" ? "Sits below this class, so it cannot be its parent" : "Could not check where this class sits"}
+                      {unavailable.get(result.iri) === "unknown" ? "Could not check where this class sits"
+                        : movedIris.length > 0 ? "Sits below a class being moved, so it cannot be the new parent"
+                        : "Sits below this class, so it cannot be its parent"}
                     </p>
                   )}
                 </div>

@@ -27,6 +27,8 @@ export interface PrefixMap {
 export interface ParsedDeclarations {
   prefixes: PrefixMap;
   base?: string;
+  /** A prefix or the base that changes meaning after a statement has used the first one. */
+  redeclared?: string;
 }
 
 export interface BlockRange {
@@ -180,10 +182,16 @@ interface Directive {
   end: number;
 }
 
+/** An IRI may spell a character as `\u00E9` or `\U000000E9` (Turtle UCHAR). */
+export function decodeIriEscapes(iri: string): string {
+  return iri.replace(/\\u([0-9A-Fa-f]{4})|\\U(00(?:0[0-9A-Fa-f]|10)[0-9A-Fa-f]{4})/g, (_, short, long) =>
+    String.fromCodePoint(Number.parseInt(short ?? long, 16)));
+}
+
 function directiveAt(source: string, offset: number): Directive | null {
   DIRECTIVE_AT.lastIndex = offset;
   const match = DIRECTIVE_AT.exec(source);
-  return match && { prefix: match[1], iri: match[2], end: DIRECTIVE_AT.lastIndex };
+  return match && { prefix: match[1], iri: decodeIriEscapes(match[2]), end: DIRECTIVE_AT.lastIndex };
 }
 
 /**
@@ -322,6 +330,9 @@ export function* iterateCodeLines(source: string): Generator<CodeLine> {
 export function parseDeclarations(source: string): ParsedDeclarations {
   const prefixes: PrefixMap = {};
   let base: string | undefined;
+  let redeclared: string | undefined;
+  let lastEnd = 0;
+  let hasStatement = false;
 
   // Directives sit at the top of nearly every file. Stop after the last text
   // that looks like one, so a hover in a large ontology stays cheap.
@@ -334,14 +345,36 @@ export function parseDeclarations(source: string): ParsedDeclarations {
   for (const { 0: token, index } of source.slice(0, end + 1).matchAll(DIRECTIVE_OR_OPAQUE)) {
     const directive = /^[@pb]/i.test(token) ? directiveAt(source, index) : null;
     if (!directive) continue;
+    hasStatement ||= /^(?:\s|#[^\n]*(?:\n|$))*[^\s#]/.test(source.slice(lastEnd, index));
+    lastEnd = directive.end;
     const iri = resolveIriReference(directive.iri, base);
     // `<>` without a base names nothing, and an empty namespace would match every IRI.
     if (!iri) continue;
+    const earlier = directive.prefix === undefined ? base : prefixes[directive.prefix];
+    if (hasStatement && earlier && earlier !== iri) {
+      redeclared ??= directive.prefix === undefined ? "base address" : `prefix "${directive.prefix}:"`;
+    }
     if (directive.prefix === undefined) base = iri;
     else prefixes[directive.prefix] = iri;
   }
 
-  return { prefixes, base };
+  return { prefixes, base, redeclared };
+}
+
+/**
+ * The declarations an edit may rely on. Every name is read with the last
+ * declaration, so a name with two meanings would change the wrong entity.
+ * @throws Error if a prefix or the base changes meaning partway through
+ */
+export function parseSteadyDeclarations(source: string): ParsedDeclarations {
+  const declarations = parseDeclarations(source);
+  if (declarations.redeclared) {
+    throw new Error(
+      `This file declares the ${declarations.redeclared} twice, with different meanings. ` +
+        "Give each meaning its own name in the source editor, then save again. Nothing was changed.",
+    );
+  }
+  return declarations;
 }
 
 export function reverseMap(prefixes: PrefixMap): Map<string, string> {

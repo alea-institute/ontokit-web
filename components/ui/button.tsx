@@ -1,4 +1,4 @@
-import { forwardRef, type ButtonHTMLAttributes } from "react";
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -8,6 +8,23 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "primary", size = "md", ...props }, ref) => {
+    const element = useRef<HTMLButtonElement>(null);
+    useImperativeHandle(ref, () => element.current!, []);
+
+    // A button that disables itself while its action runs loses keyboard focus to
+    // the page, or to the dialog around it. Take it back unless it moved elsewhere.
+    const hadFocus = useRef(false);
+    const disabled = !!props.disabled;
+    useLayoutEffect(() => {
+      const button = element.current!;
+      if (disabled) {
+        hadFocus.current = document.activeElement === button;
+      } else if (hadFocus.current) {
+        hadFocus.current = false;
+        if (document.activeElement?.contains(button)) button.focus({ preventScroll: true });
+      }
+    }, [disabled]);
+
     return (
       <button
         className={cn(
@@ -33,7 +50,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           },
           className
         )}
-        ref={ref}
+        ref={element}
         {...props}
       />
     );

@@ -173,4 +173,20 @@ describe("lint configuration HTTP integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run Lint" }));
     expect(requests.map(r => r.path).sort()).toEqual(["/api/v1/projects/lint/levels", "/api/v1/projects/lint/rules"]);
   });
+
+  it("does not show default choices as saved when the saved ones fail to load", async () => {
+    failPath = "/api/v1/projects/p/lint/config"; mount();
+    expect((await screen.findByRole("alert")).textContent).toBe("Lint request rejected");
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText(/^Rules \(/)).toBeNull();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus(); fireEvent.click(retry);
+    await waitFor(() => expect(retry.textContent).toBe("Trying again..."));
+    await waitFor(() => expect(retry.textContent).toBe("Try again"));
+    expect(document.activeElement).toBe(retry);
+    failPath = undefined;
+    fireEvent.click(retry);
+    expect((await screen.findAllByRole("switch")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Lint request rejected/)).toBeNull();
+  });
 });

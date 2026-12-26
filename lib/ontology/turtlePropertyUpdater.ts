@@ -13,7 +13,7 @@ import {
 } from "@/lib/ontology/annotationProperties";
 import type { LocalizedString, AnnotationUpdate } from "@/lib/api/client";
 import {
-  parseDeclarations,
+  parseSteadyDeclarations,
   reverseMap,
   toTurtle,
   literal,
@@ -231,7 +231,7 @@ export function updatePropertyInTurtle(
   propertyIri: string,
   data: TurtlePropertyUpdateData,
 ): string {
-  const declarations = parseDeclarations(source);
+  const declarations = parseSteadyDeclarations(source);
   const statements = statementsAbout(source, propertyIri);
   if (statements.length === 0) {
     throw new Error(

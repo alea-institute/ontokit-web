@@ -274,6 +274,16 @@ describe("EntitySearchCombobox", () => {
     expect(mockSearchEntities).toHaveBeenCalled();
   });
 
+  it("names its close button and says whether semantic search is on", () => {
+    render(<EntitySearchCombobox {...defaultProps} />);
+    const semantic = screen.getByRole("button", { name: "Toggle semantic search" });
+    expect(semantic.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(semantic);
+    expect(semantic.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+    expect(defaultProps.onClose).toHaveBeenCalledOnce();
+  });
+
   it("calls onClose when clicking outside the combobox", () => {
     render(
       <div>
