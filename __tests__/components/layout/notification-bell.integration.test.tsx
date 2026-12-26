@@ -287,6 +287,35 @@ describe("NotificationBell through notification API", () => {
     expect(screen.queryByText("1")).toBeNull();
   });
 
+  it("tells about a mark-all that failed while the panel was closed, until it closes again", async () => {
+    let fail!: () => void;
+    fetchMock.mockResolvedValueOnce(listing(item({ is_read: false })))
+      .mockImplementationOnce(() => new Promise((resolve) => { fail = () => resolve(response({ detail: "Unavailable" }, 403)); }));
+    render(<NotificationBell />);
+    await open();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Mark all as read" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    await act(async () => { fail(); });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await open();
+    expect(screen.getByRole("alert").textContent).toBe("Could not mark them as read. Try again.");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await open();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops the notice about a failed mark-all once the panel closes", async () => {
+    fetchMock.mockResolvedValueOnce(listing(item({ is_read: false }))).mockResolvedValueOnce(response({ detail: "Unavailable" }, 403));
+    render(<NotificationBell />);
+    await open();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Mark all as read" })); });
+    expect(screen.getByRole("alert")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    await open();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   describe("older notifications", () => {
     let stored: Notification[];
     let ignoresSkip: boolean;

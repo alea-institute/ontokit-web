@@ -156,6 +156,11 @@ export function NotificationBell() {
     setMarkAllState("busy");
     setMarkAllState((await markAllAsRead()) === false ? "failed" : "idle");
   };
+  // A notice the reader has seen goes when the panel closes. One that comes while it is closed waits.
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => setMarkAllState((state) => (state === "failed" ? "idle" : state));
+  }, [isOpen]);
 
   // Show nothing if no notifications hook data is available
   // (the hook already checks auth status)
